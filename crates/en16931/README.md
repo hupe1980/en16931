@@ -110,7 +110,8 @@ assert_eq!(report.fatal().map(|f| f.rule.as_str()).collect::<Vec<_>>(), ["BR-DE-
 - **Validation.** `validate` runs the core rules; `Profile::validate` and
   `Check` run a profile, with suppression (`without`) and re-levelling
   (`relevel`) recorded on the report. Every finding carries the rule id, its
-  severity, the business-term path and, where the crate knows a remedy, a hint.
+  severity, the business-term path, the authority's message verbatim (KoSIT's
+  in German) and, where the crate knows a remedy, a hint.
 - **Profiles.** Five ship, each with its checks and the authority releases
   they were verified against:
 
