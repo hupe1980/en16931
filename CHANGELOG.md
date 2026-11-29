@@ -59,8 +59,8 @@ invoice starts from its profile. Prompted by a consumer's feedback on 0.10.1.
 ### Fixed
 
 - No library reads the clock; a workspace lint holds it.
-- `url` 2.5.9 in the test harness (RUSTSEC-2026-0592; dev-only, via
-  `testcontainers`).
+- `url` 2.5.9 (RUSTSEC-2026-0592) and `rustix` 1.1.6 (RUSTSEC-2026-0486) in
+  the test harness; dev-only, via `testcontainers`.
 
 ## [0.10.1] — 2026-11-07
 

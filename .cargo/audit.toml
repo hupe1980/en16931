@@ -3,4 +3,5 @@
 [advisories]
 ignore = [
     "RUSTSEC-2026-0440", # astral-tokio-tar unmaintained; dev-only via testcontainers 0.28
+    "RUSTSEC-2026-0543", # chrono unmaintained; dev-only via testcontainers 0.28 (serde_with)
 ]
