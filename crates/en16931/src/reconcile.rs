@@ -544,7 +544,7 @@ mod tests {
 
     fn invoice(lines: Vec<InvoiceLine>) -> Invoice {
         let mut inv = Invoice::builder(
-            "urn:cen.eu:en16931:2017",
+            &crate::profiles::EN16931,
             "INV-1",
             Date::parse("2026-07-31").expect("date"),
             "380",

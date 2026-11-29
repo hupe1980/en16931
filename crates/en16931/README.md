@@ -17,7 +17,7 @@ I/O, no `unsafe`; two dependencies, and it builds for `wasm32`.
 
 ```toml
 [dependencies]
-en16931 = "0.10"
+en16931 = "0.11"
 rust_decimal = "1"
 ```
 
@@ -31,7 +31,7 @@ Two lines at two VAT rates, built, reconciled and validated:
 
 ```rust
 use en16931::invoice::{Party, PaymentInstructions, PostalAddress};
-use en16931::{Date, Identifier, InvoiceAmount, Percentage, Quantity, prelude::*};
+use en16931::{Date, Identifier, InvoiceAmount, Percentage, Quantity, prelude::*, profiles};
 use rust_decimal::dec;
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -50,7 +50,7 @@ let buyer = Party::new(
     .with_electronic_address(Identifier::eas("991-01234-56", "0204")?);
 
 let invoice = Invoice::builder(
-        "urn:cen.eu:en16931:2017",       // BT-24
+        &profiles::EN16931,             // BT-24 (and BT-23 where the profile needs it)
         "R-2026-0001",                   // BT-1
         Date::parse("2026-07-31")?,      // BT-2
         "380",                           // BT-3
@@ -110,7 +110,8 @@ assert_eq!(report.fatal().map(|f| f.rule.as_str()).collect::<Vec<_>>(), ["BR-DE-
 - **Validation.** `validate` runs the core rules; `Profile::validate` and
   `Check` run a profile, with suppression (`without`) and re-levelling
   (`relevel`) recorded on the report. Every finding carries the rule id, its
-  severity, the business-term path and, where the crate knows a remedy, a hint.
+  severity, the business-term path, the authority's message verbatim (KoSIT's
+  in German) and, where the crate knows a remedy, a hint.
 - **Profiles.** Five ship, each with its checks and the authority releases
   they were verified against:
 
@@ -158,8 +159,8 @@ The 1 339 syntax rules (`UBL-*`, `CII-*`) belong to `en16931-formats`.
 | `serde` | `Serialize` / `Deserialize`; types with invariants re-check them |
 | `svrl` | SVRL rendering of a report; no dependencies |
 | `sepa` | IBAN checks against the ISO 13616 registry, and `EN-SEPA-01` on BT-90 |
-| `chrono`, `time` | conversions to and from their date types |
-| `billing` | `billing_adapter::from_billing`: a [`billing`](https://crates.io/crates/billing) 0.16 document and a header to an invoice |
+| `time` | conversions to and from `time::Date` |
+| `billing` | `billing_adapter::from_billing`: a [`billing`](https://crates.io/crates/billing) 0.17 document and a header to an invoice |
 
 ## Documentation
 

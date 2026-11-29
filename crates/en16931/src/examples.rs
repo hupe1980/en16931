@@ -162,32 +162,24 @@ pub fn for_profile(profile: &Profile) -> Option<Invoice> {
         });
     }
 
-    let mut b = Invoice::builder(
-        profile.specification_id,
-        "RE-2026-0001",
-        date(2026, 7, 31),
-        "380",
-        "EUR",
-    )
-    .seller(seller)
-    .buyer(buyer)
-    .payment(PaymentInstructions::sepa_credit_transfer(
-        "DE02120300000000202051",
-        Some("BYLADEM1001"),
-    ))
-    .due_in_days(14)
-    // BR-DE-TMP-32 asks for a delivery date or period.
-    .invoicing_period(Period {
-        start: Some(date(2026, 7, 1)),
-        end: Some(date(2026, 7, 31)),
-    })
-    .line(line);
+    let mut b = Invoice::builder(profile, "RE-2026-0001", date(2026, 7, 31), "380", "EUR")
+        .seller(seller)
+        .buyer(buyer)
+        .payment(PaymentInstructions::sepa_credit_transfer(
+            "DE02120300000000202051",
+            Some("BYLADEM1001"),
+        ))
+        .due_in_days(14)
+        // BR-DE-TMP-32 asks for a delivery date or period.
+        .invoicing_period(Period {
+            start: Some(date(2026, 7, 1)),
+            end: Some(date(2026, 7, 31)),
+        })
+        .line(line);
     if xrechnung || peppol {
         // BR-DE-15 (the Leitweg-ID); Peppol's R003 wants BT-10 or BT-13.
-        b = b
-            .buyer_reference("991-01234-56")
-            // PEPPOL-EN16931-R001.
-            .business_process("urn:fdc:peppol.eu:2017:poacc:billing:01:1.0");
+        // BT-23 comes with the profile (`PEPPOL-EN16931-R001`).
+        b = b.buyer_reference("991-01234-56");
     }
     if cvd {
         b = b.contract_reference("V-2026-17");
@@ -446,28 +438,22 @@ fn annex(clause: &'static str, title: &'static str, invoice: Invoice) -> AnnexEx
 
 /// The invented header and parties every Annex A example carries.
 fn annex_header(number: &str) -> InvoiceBuilder {
-    Invoice::builder(
-        profiles::EN16931.specification_id,
-        number,
-        date(2026, 6, 30),
-        "380",
-        "EUR",
-    )
-    .seller(
-        Party::new(
-            "Seller GmbH",
-            address("Hauptstraße 1", "Musterstadt", "12345", "DE"),
+    Invoice::builder(&profiles::EN16931, number, date(2026, 6, 30), "380", "EUR")
+        .seller(
+            Party::new(
+                "Seller GmbH",
+                address("Hauptstraße 1", "Musterstadt", "12345", "DE"),
+            )
+            .with_vat_identifier("DE123456789"),
         )
-        .with_vat_identifier("DE123456789"),
-    )
-    .buyer(
-        Party::new(
-            "Buyer BV",
-            address("Kerkstraat 1", "Amsterdam", "1011 AB", "NL"),
+        .buyer(
+            Party::new(
+                "Buyer BV",
+                address("Kerkstraat 1", "Amsterdam", "1011 AB", "NL"),
+            )
+            .with_vat_identifier("NL123456789B01"),
         )
-        .with_vat_identifier("NL123456789B01"),
-    )
-    .due_in_days(30)
+        .due_in_days(30)
 }
 
 /// A line whose net price is its quotient — `quantity` and `rate` are

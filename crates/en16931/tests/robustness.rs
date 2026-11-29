@@ -3,6 +3,7 @@
 //! panicking, and its reports are deterministic and well-formed.
 
 mod generators;
+mod on_terms;
 
 use en16931::invoice::*;
 use en16931::{Date, InvoiceAmount, Quantity, profiles, validate};
@@ -103,6 +104,18 @@ proptest! {
     fn is_valid_means_no_fatal_findings(inv in any_invoice()) {
         let report = validate(&inv);
         prop_assert_eq!(report.is_valid(), report.fatal().count() == 0);
+    }
+
+    /// Every finding under every profile names a term its rule declares.
+    #[test]
+    fn every_finding_is_on_its_rules_terms(inv in any_invoice()) {
+        for p in profiles::ALL {
+            for f in p.validate(&inv).findings() {
+                if let Some(why) = on_terms::violation(f) {
+                    prop_assert!(false, "{}: {why}", p.id);
+                }
+            }
+        }
     }
 
     /// A finding's path carries an occurrence index only on a group that

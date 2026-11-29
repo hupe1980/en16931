@@ -81,7 +81,7 @@ fn address_is_empty(a: &crate::invoice::PostalAddress) -> bool {
         && blank(&a.subdivision)
 }
 
-rule!(BR_08, "BR-08", Fatal, Both, terms: [],
+rule!(BR_08, "BR-08", Fatal, Both, terms: [bt::SELLER_COUNTRY],
 "An Invoice shall contain the Seller postal address.",
 |inv, f| {
     if address_is_empty(&inv.seller.address) {
@@ -89,7 +89,7 @@ rule!(BR_08, "BR-08", Fatal, Both, terms: [],
     }
 });
 
-rule!(BR_10, "BR-10", Fatal, Both, terms: [],
+rule!(BR_10, "BR-10", Fatal, Both, terms: [bt::BUYER_COUNTRY],
 "An Invoice shall contain the Buyer postal address (BG-8).",
 |inv, f| {
     if address_is_empty(&inv.buyer.address) {
@@ -115,10 +115,10 @@ rule!(BR_63, "BR-63", Fatal, Both, terms: [bt::BUYER_ELECTRONIC_ADDRESS],
 
 rule!(BR_CO_09, "BR-CO-09", Fatal, Both,
 terms: [bt::SELLER_VAT_ID, bt::BUYER_VAT_ID, BtId(63)],
-"The Seller VAT identifier (BT-31), the Seller tax representative VAT identifier (BT-63) and \
- the Buyer VAT identifier (BT-48) shall have a prefix in accordance with ISO code ISO 3166-1 \
- alpha-2 by which the country of issue may be identified. Nevertheless, Greece may use the \
- prefix 'EL'.",
+"The Seller VAT identifier (BT-31), the Seller tax representative VAT identifier (BT-63) \
+ and the Buyer VAT identifier (BT-48) shall have a prefix in accordance with ISO code ISO \
+ 3166-1 alpha-2 by which the country of issue may be identified. Nevertheless, Greece may \
+ use the prefix ‘EL’.",
 |inv, f| {
     // `EL` (Greece) is not ISO 3166-1; the rule names the exception.
     let ok = |id: &str| {
@@ -248,7 +248,7 @@ rule!(BR_61, "BR-61", Fatal, Both, terms: [bt::PAYMENT_ACCOUNT],
 });
 
 rule!(BR_CL_16, "BR-CL-16", Fatal, ArtefactOnly, terms: [bt::PAYMENT_MEANS_CODE],
-"Payment means in an invoice MUST be coded using UNCL4461 code list.",
+"Payment means in an invoice MUST be coded using UNCL4461 code list",
 |inv, f| {
     if let Some(p) = &inv.payment
         && let Some(c) = &p.means_code
@@ -329,7 +329,7 @@ terms: [bt::LINE_CHARGE_REASON, bt::LINE_CHARGE_REASON_CODE],
 });
 
 rule!(BR_CL_19, "BR-CL-19", Fatal, ArtefactOnly, terms: [bt::ALLOWANCE_REASON_CODE],
-"Coded allowance reasons MUST belong to the UNCL 5189 code list.",
+"Coded allowance reasons MUST belong to the UNCL 5189 code list",
 |inv, f| {
     for (i, a) in inv.allowances.iter().enumerate() {
         if a.reason_code.as_ref().is_some_and(|c| !c.is_in(lists::ALLOWANCE_REASON_CODES)) {
@@ -339,7 +339,7 @@ rule!(BR_CL_19, "BR-CL-19", Fatal, ArtefactOnly, terms: [bt::ALLOWANCE_REASON_CO
 });
 
 rule!(BR_CL_20, "BR-CL-20", Fatal, ArtefactOnly, terms: [bt::CHARGE_REASON_CODE],
-"Coded charge reasons MUST belong to the UNCL 7161 code list.",
+"Coded charge reasons MUST belong to the UNCL 7161 code list",
 |inv, f| {
     for (i, c) in inv.charges.iter().enumerate() {
         if c.reason_code.as_ref().is_some_and(|c| !c.is_in(lists::CHARGE_REASON_CODES)) {
@@ -371,7 +371,7 @@ rule!(BR_65, "BR-65", Fatal, Both, terms: [bt::ITEM_CLASSIFICATION_ID],
 });
 
 rule!(BR_CL_14, "BR-CL-14", Fatal, ArtefactOnly, terms: [bt::SELLER_COUNTRY, bt::BUYER_COUNTRY],
-"Country codes in an invoice MUST be coded using ISO code list 3166-1.",
+"Country codes in an invoice MUST be coded using ISO code list 3166-1",
 |inv, f| {
     for (addr, path) in [
         (&inv.seller.address, Path::group_term(Group::Seller, bt::SELLER_COUNTRY)),
@@ -398,7 +398,7 @@ rule!(BR_CL_06, "BR-CL-06", Fatal, ArtefactOnly, terms: [bt::VAT_POINT_DATE_CODE
 
 rule!(BR_CL_22, "BR-CL-22", Fatal, ArtefactOnly, terms: [bt::EXEMPTION_REASON_CODE],
 "Tax exemption reason code identifier scheme identifier MUST belong to the CEF VATEX code \
- list.",
+ list",
 |inv, f| {
     // Case-insensitive, the only such code-list rule: the released artefact
     // compares `upper-case(.)`, against §6.5.8's "exactly as shown". CEN's
@@ -522,7 +522,7 @@ dec_rules! {
     BR_DEC_05, "BR-DEC-05", "the Document level charge amount (BT-99)";
     BR_DEC_06, "BR-DEC-06", "the Document level charge base amount (BT-100)";
     BR_DEC_09, "BR-DEC-09", "the Sum of Invoice line net amount (BT-106)";
-    BR_DEC_10, "BR-DEC-10", "the Sum of allowances on document level (BT-107)";
+    BR_DEC_10, "BR-DEC-10", "the Sum of allowanced on document level (BT-107)";
     BR_DEC_11, "BR-DEC-11", "the Sum of charges on document level (BT-108)";
     BR_DEC_12, "BR-DEC-12", "the Invoice total amount without VAT (BT-109)";
     BR_DEC_13, "BR-DEC-13", "the Invoice total VAT amount (BT-110)";
@@ -593,8 +593,8 @@ mod tests {
 // ── BG-10 payee, BG-11 tax representative ─────────────────────────────────────
 
 rule!(BR_17, "BR-17", Fatal, Both, terms: [BtId(59)],
-"The Payee name (BT-59) shall be provided in the Invoice, if the Payee (BG-10) is different \
- from the Seller (BG-4).",
+"The Payee name (BT-59) shall be provided in the Invoice, if the Payee (BG-10) is \
+ different from the Seller (BG-4)",
 |inv, f| {
     // As in the artefact: bound to the presence of BG-10, not a comparison
     // with BG-4.
@@ -606,8 +606,8 @@ rule!(BR_17, "BR-17", Fatal, Both, terms: [BtId(59)],
 });
 
 rule!(BR_18, "BR-18", Fatal, Both, terms: [BtId(62)],
-"The Seller tax representative name (BT-62) shall be provided in the Invoice, if the Seller \
- (BG-4) has a Seller tax representative party (BG-11).",
+"The Seller tax representative name (BT-62) shall be provided in the Invoice, if the \
+ Seller (BG-4) has a Seller tax representative party (BG-11)",
 |inv, f| {
     if let Some(r) = &inv.tax_representative
         && r.name.as_deref().is_none_or(str::is_empty)
@@ -616,7 +616,7 @@ rule!(BR_18, "BR-18", Fatal, Both, terms: [BtId(62)],
     }
 });
 
-rule!(BR_19, "BR-19", Fatal, Both, terms: [],
+rule!(BR_19, "BR-19", Fatal, Both, terms: [BtId(69)],
 "The Seller tax representative postal address (BG-12) shall be provided in the Invoice, if \
  the Seller (BG-4) has a Seller tax representative party (BG-11).",
 |inv, f| {
@@ -794,7 +794,7 @@ rule!(BR_IC_12, "BR-IC-12", Fatal, Both, terms: [bt::DELIVER_TO_COUNTRY],
 // ── Remaining code lists ──────────────────────────────────────────────────────
 
 rule!(BR_CL_15, "BR-CL-15", Fatal, ArtefactOnly, terms: [BtId(159)],
-"Country codes in an invoice MUST be coded using ISO code list 3166-1.",
+"Country codes in an invoice MUST be coded using ISO code list 3166-1",
 |inv, f| {
     // Context `cac:OriginCountry` — BT-159, the item's country of origin.
     // Same message as `BR-CL-14`, different term.
@@ -827,7 +827,7 @@ rule!(BR_CL_13, "BR-CL-13", Fatal, ArtefactOnly, terms: [bt::ITEM_CLASSIFICATION
 });
 
 rule!(BR_CL_21, "BR-CL-21", Fatal, ArtefactOnly, terms: [bt::ITEM_STANDARD_ID],
-"Item standard identifier scheme identifier MUST belong to the ISO 6523 ICD code list.",
+"Item standard identifier scheme identifier MUST belong to the ISO 6523 ICD code list",
 |inv, f| {
     for (i, line) in inv.lines.iter().enumerate() {
         if line
@@ -844,7 +844,7 @@ rule!(BR_CL_21, "BR-CL-21", Fatal, ArtefactOnly, terms: [bt::ITEM_STANDARD_ID],
 
 rule!(BR_CL_25, "BR-CL-25", Fatal, ArtefactOnly,
 terms: [bt::SELLER_ELECTRONIC_ADDRESS, bt::BUYER_ELECTRONIC_ADDRESS],
-"Endpoint identifier scheme identifier MUST belong to the CEF EAS code list.",
+"Endpoint identifier scheme identifier MUST belong to the CEF EAS code list",
 |inv, f| {
     for (party, path, _) in [
         (&inv.seller, Path::group_term(Group::Seller, bt::SELLER_ELECTRONIC_ADDRESS), 0),
@@ -859,8 +859,8 @@ terms: [bt::SELLER_ELECTRONIC_ADDRESS, bt::BUYER_ELECTRONIC_ADDRESS],
     }
 });
 
-rule!(BR_CL_26, "BR-CL-26", Fatal, ArtefactOnly, terms: [],
-"Delivery location identifier scheme identifier MUST belong to the ISO 6523 ICD code list.",
+rule!(BR_CL_26, "BR-CL-26", Fatal, ArtefactOnly, terms: [BtId(71)],
+"Delivery location identifier scheme identifier MUST belong to the ISO 6523 ICD code list",
 |inv, f| {
     if inv
         .delivery
@@ -932,15 +932,15 @@ rule!(BR_CL_11, "BR-CL-11", Fatal, ArtefactOnly, terms: [BtId(30), BtId(47), BtI
     }
 });
 
-rule!(BR_CL_24, "BR-CL-24", Fatal, ArtefactOnly, terms: [],
+rule!(BR_CL_24, "BR-CL-24", Fatal, ArtefactOnly, terms: [BtId(125)],
 "For Mime code in attribute use MIMEMediaType.",
 |inv, f| {
     // The six MIME types of §6.5.11.
-    for d in &inv.attachments {
+    for (i, d) in inv.attachments.iter().enumerate() {
         if let Some(a) = &d.attachment
             && !crate::Attachment::RECEIVER_MUST_ACCEPT.contains(&a.mime_code())
         {
-            f.at(Path::term(bt::SUPPORTING_DOCUMENT));
+            f.at(Path::at_term(Group::Attachment, i, BtId(125)));
         }
     }
 });
@@ -948,7 +948,7 @@ rule!(BR_CL_24, "BR-CL-24", Fatal, ArtefactOnly, terms: [],
 // ── The last four code lists ──────────────────────────────────────────────────
 
 rule!(BR_CL_05, "BR-CL-05", Fatal, ArtefactOnly, terms: [bt::VAT_ACCOUNTING_CURRENCY],
-"Tax currency code MUST be coded using ISO code list 4217 alpha-3.",
+"Tax currency code MUST be coded using ISO code list 4217 alpha-3",
 |inv, f| {
     if inv
         .vat_accounting_currency
@@ -979,7 +979,7 @@ rule!(BR_CL_07, "BR-CL-07", Fatal, ArtefactOnly, terms: [BtId(18), BtId(128)],
 });
 
 rule!(BR_CL_08, "BR-CL-08", Fatal, ArtefactOnly, terms: [BtId(21)],
-"Invoiced note subject code shall be coded using UNCL4451.",
+"Invoiced note subject code shall be coded using UNCL4451",
 |inv, f| {
     for n in &inv.notes {
         if n.subject_code
@@ -1039,5 +1039,5 @@ undecidable!(
 by_type!(
     BR_CL_03,
     "BR-CL-03",
-    "currencyID MUST be coded using ISO code list 4217 alpha-3."
+    "currencyID MUST be coded using ISO code list 4217 alpha-3"
 );

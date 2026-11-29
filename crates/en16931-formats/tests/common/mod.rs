@@ -139,7 +139,7 @@ pub fn maximal() -> Invoice {
     inv.kind = DocumentKind::Invoice;
     inv.specification_id =
         Some("urn:cen.eu:en16931:2017#compliant#urn:xoev-de:kosit:standard:xrechnung_3.0".into());
-    inv.business_process = Some("urn:fdc:peppol.eu:2017:poacc:billing:01:1.0".into());
+    inv.business_process = Some(en16931::profiles::PEPPOL_BILLING_PROCESS.into());
     inv.number = Some("RE-2026-0001".into());
     inv.issue_date = Some(d("2026-01-15"));
     inv.type_code = Some(Code::new("380"));
@@ -462,7 +462,7 @@ pub fn billing_invoice() -> Invoice {
         ..Default::default()
     };
     let header = Invoice::builder(
-        "urn:cen.eu:en16931:2017",
+        &en16931::profiles::EN16931,
         "R-2026-0001",
         d("2026-07-31"),
         "380",

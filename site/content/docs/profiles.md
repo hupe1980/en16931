@@ -68,15 +68,15 @@ use en16931::validation::profile::Restriction;
 // Ten of XRechnung's BR-DE rules are `Mandatory` restrictions and two are
 // `CodeValues`: twelve rules that are data, not code.
 let ids: Vec<_> = profiles::XRECHNUNG.restrictions.iter().map(Restriction::id).collect();
-assert!(ids.contains(&"BR-DE-3"));    // Seller city (BT-37) shall be present
+assert!(ids.contains(&"BR-DE-3"));    // Seller city (BT-37) is mandatory
 assert!(ids.contains(&"BR-DE-17"));   // BT-3 restricted to eight codes
 ```
 
-Each keeps its real published id, so a finding is lookup-able in KoSIT's index —
-and the path still names the business term:
+Each keeps its published id and KoSIT's own text, so a finding is lookup-able in
+KoSIT's index — and the path still names the business term:
 
 ```text
-[BR-DE-3] BG-4/BT-37 — Seller city (BT-37) shall be present
+[BR-DE-3] BG-4/BT-37 — Das Element "Seller city" (BT-37) muss übermittelt werden.
 ```
 
 A restriction model that pretended to cover *everything* would be worse than one

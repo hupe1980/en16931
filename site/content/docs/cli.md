@@ -24,7 +24,7 @@ syntax     valid
 schema     valid
 semantic   INVALID
   XRechnung 3.0 validation (EN 16931-1:2017+A1:2019) — 282 rule(s) checked, 1 finding(s), INVALID
-    fatal        [BR-DE-15] BT-10 — Buyer reference (BT-10) shall be present
+    fatal        [BR-DE-15] BT-10 — Das Element "Buyer reference" (BT-10) muss übermittelt werden.
     …
 $ echo $?
 1

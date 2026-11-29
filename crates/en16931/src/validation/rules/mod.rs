@@ -122,8 +122,8 @@ rule!(BR_11, "BR-11", Fatal, Both, terms: [bt::BUYER_COUNTRY],
     }
 });
 
-rule!(BR_16, "BR-16", Fatal, Both, terms: [],
-"An Invoice shall have at least one Invoice line (BG-25).",
+rule!(BR_16, "BR-16", Fatal, Both, terms: [bt::LINE_ID],
+"An Invoice shall have at least one Invoice line (BG-25)",
 |inv, f| {
     if inv.lines.is_empty() {
         f.at(Path::group(Group::Line));
@@ -253,7 +253,7 @@ rule!(BR_48, "BR-48", Fatal, Both, terms: [bt::VAT_RATE],
     }
 });
 
-rule!(BR_CO_18, "BR-CO-18", Fatal, Both, terms: [],
+rule!(BR_CO_18, "BR-CO-18", Fatal, Both, terms: [BtId(118)],
 "An Invoice shall at least have one VAT breakdown group (BG-23).",
 |inv, f| {
     if inv.vat_breakdown.is_empty() {
@@ -418,7 +418,7 @@ rule!(BR_CL_01, "BR-CL-01", Fatal, ArtefactOnly, terms: [bt::TYPE_CODE],
 });
 
 rule!(BR_CL_04, "BR-CL-04", Fatal, ArtefactOnly, terms: [bt::CURRENCY],
-"Invoice currency code MUST be coded using ISO code list 4217 alpha-3.",
+"Invoice currency code MUST be coded using ISO code list 4217 alpha-3",
 |inv, f| {
     if let Some(c) = &inv.currency
         && !c.is_blank()
@@ -429,7 +429,7 @@ rule!(BR_CL_04, "BR-CL-04", Fatal, ArtefactOnly, terms: [bt::CURRENCY],
 });
 
 rule!(BR_CL_17, "BR-CL-17", Fatal, ArtefactOnly, terms: [bt::VAT_CATEGORY],
-"Invoice tax categories MUST be coded using UNCL5305 code list.",
+"Invoice tax categories MUST be coded using UNCL5305 code list",
 |inv, f| {
     for (i, e) in inv.vat_breakdown.iter().enumerate() {
         if !e.category.is_blank() && !e.category.is_in(lists::VAT_CATEGORY_CODES) {
@@ -439,7 +439,7 @@ rule!(BR_CL_17, "BR-CL-17", Fatal, ArtefactOnly, terms: [bt::VAT_CATEGORY],
 });
 
 rule!(BR_CL_18, "BR-CL-18", Fatal, ArtefactOnly, terms: [bt::LINE_VAT_CATEGORY],
-"Invoice tax categories MUST be coded using UNCL5305 code list.",
+"Invoice tax categories MUST be coded using UNCL5305 code list",
 |inv, f| {
     for (i, line) in inv.lines.iter().enumerate() {
         if !line.vat.category.is_blank() && !line.vat.category.is_in(lists::VAT_CATEGORY_CODES) {
@@ -449,7 +449,7 @@ rule!(BR_CL_18, "BR-CL-18", Fatal, ArtefactOnly, terms: [bt::LINE_VAT_CATEGORY],
 });
 
 rule!(BR_CL_23, "BR-CL-23", Fatal, ArtefactOnly, terms: [bt::LINE_UNIT_CODE],
-"Unit code MUST be coded according to the UN/ECE Recommendation 20 with Rec 21 extension.",
+"Unit code MUST be coded according to the UN/ECE Recommendation 20 with Rec 21 extension",
 |inv, f| {
     for (i, line) in inv.lines.iter().enumerate() {
         if !line.unit_code.is_blank() && !line.unit_code.is_in(lists::UNIT_CODES) {

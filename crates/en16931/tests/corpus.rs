@@ -5,6 +5,7 @@
 //! fails on an unlisted gap and on a listed rule that has since been covered.
 
 mod common;
+mod on_terms;
 
 use en16931::invoice::*;
 use en16931::profiles;
@@ -51,7 +52,7 @@ fn base() -> Invoice {
     };
 
     Invoice::builder(
-        profiles::XRECHNUNG.specification_id,
+        &profiles::XRECHNUNG,
         "INV-2026-001",
         Date::parse("2026-06-30").unwrap(),
         Code::new("380"),
@@ -60,8 +61,6 @@ fn base() -> Invoice {
     .seller(party("Seller GmbH", "DE"))
     .buyer(party("Buyer BV", "NL"))
     .buyer_reference("04011000-12345-34")
-    // BT-23: Peppol `R001` / `R007`.
-    .business_process("urn:fdc:peppol.eu:2017:poacc:billing:01:1.0")
     // BT-72: satisfies XRechnung's `BR-DE-TMP-32`.
     .delivery(Delivery {
         date: Some(Date::parse("2026-06-30").unwrap()),
@@ -1639,6 +1638,46 @@ fn every_case_isolates_its_rule() {
             c.rule
         );
     }
+}
+
+/// Every finding every case produces names a term its rule declares
+/// (see `on_terms`).
+#[test]
+fn every_finding_is_on_its_rules_terms() {
+    let mut wrong = BTreeSet::new();
+    let mut exempt_hit = BTreeSet::new();
+    let mut note = |report: &en16931::ValidationReport| {
+        for f in report.findings() {
+            if let Some((id, _)) = on_terms::EXEMPT.iter().find(|(id, _)| *id == f.rule) {
+                exempt_hit.insert(*id);
+            }
+            if let Some(why) = on_terms::violation(f) {
+                wrong.insert(why);
+            }
+        }
+    };
+    for c in cases() {
+        let mut inv = c.start();
+        (c.mutate)(&mut inv);
+        note(&c.run(&inv));
+    }
+    for (_, inv) in family_cases() {
+        note(&validate(&inv));
+    }
+    for (_, inv) in vatex_cases() {
+        note(&profiles::PEPPOL_BIS_3.validate(&inv));
+    }
+    let exempt: BTreeSet<&str> = on_terms::EXEMPT.iter().map(|(id, _)| *id).collect();
+    assert_eq!(
+        exempt_hit, exempt,
+        "an exemption no case exercises is stale"
+    );
+    assert!(
+        wrong.is_empty(),
+        "{} findings are off their rule's terms:\n{}",
+        wrong.len(),
+        wrong.into_iter().collect::<Vec<_>>().join("\n")
+    );
 }
 
 /// Every VAT category family fires every row, and every `P010x` pairing fires.

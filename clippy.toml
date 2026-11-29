@@ -2,3 +2,11 @@
 # internal capitals. Backticking "ZUGFeRD" in prose would be wrong — it is the
 # name of a specification, not an item.
 doc-valid-idents = ["ZUGFeRD", "KoSIT", "OpenPeppol", "PDF/A", "XRechnung", "UN/CEFACT", "veraPDF", "PDFlib", "ChaCha20", "OpenSSL", "crates.io", ".."]
+
+# No library reads the clock: the same input gives the same output, and a caller
+# that injects time and I/O can embed the crates (`zugferd::embed`'s `/ModDate`
+# is BT-2, not now). A tool that needs the time says so with `#[expect]`.
+disallowed-methods = [
+    { path = "std::time::SystemTime::now", reason = "libraries do not read the clock; take the time as input" },
+    { path = "std::time::Instant::now", reason = "libraries do not read the clock; take the time as input" },
+]

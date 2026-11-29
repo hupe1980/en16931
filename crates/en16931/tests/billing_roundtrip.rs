@@ -86,7 +86,7 @@ fn header() -> Invoice {
         email: Some("rechnung@stadtwerke.example".to_owned()),
     };
     let mut inv = Invoice::builder(
-        profiles::XRECHNUNG.specification_id,
+        &profiles::XRECHNUNG,
         "R-2026-0001",
         Date::parse("2026-07-31").unwrap(),
         "380",
@@ -97,7 +97,7 @@ fn header() -> Invoice {
     .due_date(Date::parse("2026-08-14").unwrap())
     .build();
     inv.buyer_reference = Some("04011000-12345-34".to_owned());
-    inv.business_process = Some("urn:fdc:peppol.eu:2017:poacc:billing:01:1.0".to_owned());
+    inv.business_process = Some(en16931::profiles::PEPPOL_BILLING_PROCESS.to_owned());
     inv.delivery = Some(Delivery {
         date: Some(Date::parse("2026-07-31").unwrap()),
         ..Default::default()

@@ -245,6 +245,8 @@ pub enum Restriction {
         id: &'static str,
         /// Which term.
         term: &'static TermAccessor,
+        /// The authority's assert text, verbatim.
+        text: &'static str,
     },
     /// Cardinality `0..x → 0..0` — a conditional element must not be used.
     NotUsed {
@@ -252,6 +254,8 @@ pub enum Restriction {
         id: &'static str,
         /// Which term.
         term: &'static TermAccessor,
+        /// The authority's assert text, verbatim.
+        text: &'static str,
     },
     /// *"Mark defined values as not allowed"* — restrict a code list (e.g.
     /// `BR-DE-17` on BT-3). An absent or blank value fails it, as the
@@ -263,6 +267,8 @@ pub enum Restriction {
         term: &'static TermAccessor,
         /// The values that remain admissible.
         allowed: &'static [&'static str],
+        /// The authority's assert text, verbatim.
+        text: &'static str,
     },
 }
 
@@ -274,6 +280,16 @@ impl Restriction {
             Self::Mandatory { id, .. } | Self::NotUsed { id, .. } | Self::CodeValues { id, .. } => {
                 id
             }
+        }
+    }
+
+    /// The authority's assert text, verbatim — the message of its finding.
+    #[must_use]
+    pub const fn text(&self) -> &'static str {
+        match self {
+            Self::Mandatory { text, .. }
+            | Self::NotUsed { text, .. }
+            | Self::CodeValues { text, .. } => text,
         }
     }
 
@@ -291,25 +307,20 @@ impl Restriction {
     fn check(&self, inv: &Invoice, out: &mut Vec<Finding>) {
         let acc = self.term();
         for (path, value) in (acc.read)(inv) {
-            let (ok, why, hint) = match self {
-                Self::Mandatory { .. } => (
-                    value.as_deref().is_some_and(|v| !v.trim().is_empty()),
-                    format!("{} shall be present", acc.label()),
-                    None,
-                ),
-                Self::NotUsed { .. } => (
-                    // Blank counts as absent, as in `Mandatory`.
-                    value.as_deref().is_none_or(|v| v.trim().is_empty()),
-                    format!("{} shall not be used", acc.label()),
-                    None,
-                ),
+            let (ok, hint) = match self {
+                // Blank counts as absent, in both directions.
+                Self::Mandatory { .. } => {
+                    (value.as_deref().is_some_and(|v| !v.trim().is_empty()), None)
+                }
+                Self::NotUsed { .. } => {
+                    (value.as_deref().is_none_or(|v| v.trim().is_empty()), None)
+                }
                 Self::CodeValues { allowed, .. } => {
                     // KoSIT's asserts are general comparisons, false on an
                     // empty sequence, so `BR-DE-21` fires on a missing BT-24.
                     let v = value.as_deref().filter(|v| !v.trim().is_empty());
                     (
                         v.is_some_and(|v| allowed.contains(&v)),
-                        format!("{} shall be one of: {}", acc.label(), allowed.join(", ")),
                         v.and_then(|v| case_or_scope_hint(v, allowed)),
                     )
                 }
@@ -319,7 +330,7 @@ impl Restriction {
                     rule: self.id().to_owned(),
                     severity: Severity::Fatal,
                     path,
-                    message: why,
+                    message: self.text().to_owned(),
                     detail: None,
                     hint,
                 });
@@ -532,6 +543,23 @@ impl Profile {
             .chain(self.restrictions.iter().map(Restriction::id))
     }
 
+    /// Whether this profile evaluates `rule` (an id, any case, as [`explain`]
+    /// matches it).
+    ///
+    /// ```
+    /// use en16931::profiles;
+    ///
+    /// assert!(profiles::XRECHNUNG.runs("BR-DE-15"));
+    /// assert!(!profiles::EN16931.runs("PEPPOL-EN16931-R001"));
+    /// ```
+    ///
+    /// [`explain`]: crate::validation::rules::explain
+    #[must_use]
+    pub fn runs(&self, rule: &str) -> bool {
+        self.check_ids()
+            .any(|id| super::RuleId::new(id).matches(rule))
+    }
+
     /// Whether a document declaring this profile is an EN 16931 invoice.
     /// False exactly for a [`Core::Only`] selection (ZUGFeRD MINIMUM, BASIC WL).
     #[must_use]
@@ -583,7 +611,7 @@ impl Profile {
     pub fn missing_terms(&self, invoice: &Invoice) -> Vec<Missing> {
         let mut out = Vec::new();
         for r in self.restrictions {
-            let Restriction::Mandatory { id, term } = r else {
+            let Restriction::Mandatory { id, term, .. } = r else {
                 continue;
             };
             for (path, value) in (term.read)(invoice) {
@@ -746,15 +774,18 @@ mod restriction_tests {
             Restriction::Mandatory {
                 id: "T-MANDATORY",
                 term: &terms::BUYER_REFERENCE,
+                text: "BT-10 is required here.",
             },
             Restriction::NotUsed {
                 id: "T-NOTUSED",
                 term: &terms::SELLER_CITY,
+                text: "BT-37 is not used here.",
             },
             Restriction::CodeValues {
                 id: "T-CODES",
                 term: &terms::TYPE_CODE,
                 allowed: &["380"],
+                text: "BT-3 is 380 here.",
             },
         ],
         extra_rules: &[],
@@ -846,6 +877,7 @@ mod restriction_tests {
             .find(|f| f.rule == "T-MANDATORY")
             .expect("finding");
         assert_eq!(f.path.to_string(), "BT-10");
-        assert!(f.message.contains("Buyer reference"), "{}", f.message);
+        // The message is the restriction's own text.
+        assert_eq!(f.message, "BT-10 is required here.");
     }
 }

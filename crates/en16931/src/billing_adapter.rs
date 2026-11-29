@@ -1,5 +1,5 @@
 //! A derived [`billing::Document`] and a header become one invoice — behind the
-//! `billing` feature, against `billing` 0.16.
+//! `billing` feature, against `billing` 0.17.
 //!
 //! `billing` derives the amounts; the caller supplies the header (number, dates,
 //! BT-3, BT-24, parties, payment instructions, notes and so on).
@@ -8,7 +8,7 @@
 //! ```
 //! use billing::{Adjust, AdjustmentKind, AmountScale, Currency, Document, Line, Percent, Vat};
 //! use en16931::billing_adapter::from_billing;
-//! use en16931::{Date, Invoice};
+//! use en16931::{Date, Invoice, profiles};
 //! use rust_decimal::dec;
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -21,7 +21,7 @@
 //!
 //! // Everything `billing` does not derive. BT-5 may be stated if it agrees.
 //! let header = Invoice::builder(
-//!     "urn:cen.eu:en16931:2017", "R-2026-0001", Date::parse("2026-07-31")?, "380", "EUR",
+//!     &profiles::EN16931, "R-2026-0001", Date::parse("2026-07-31")?, "380", "EUR",
 //! )
 //! .due_in_days(14)
 //! .build();
@@ -102,8 +102,8 @@ pub enum SeamError {
 
     /// The document's amounts carry more decimals than EN 16931's two.
     #[error(
-        "the document is derived at {decimals} decimals; EN 16931 amounts have two — build it \
-         with `AmountScale::EN16931` rather than rounding here"
+        "BG-22: the document is derived at {decimals} decimals; EN 16931 amounts have two — \
+         build it with `AmountScale::EN16931` rather than rounding here"
     )]
     ScaleTooFine {
         /// The document's scale.
@@ -149,10 +149,32 @@ impl SeamError {
 /// [module docs](self) for the mapping and the refusals.
 ///
 /// # Errors
-/// A [`SeamError`] naming the term that cannot cross.
+/// A [`SeamError`] naming the term that cannot cross; [`SeamError::paths`]
+/// gives it as data, for a caller that reports it in its own words:
+///
+/// ```
+/// use billing::{AmountScale, Currency, Document, Line, Percent, Vat};
+/// use en16931::billing_adapter::{SeamError, from_billing};
+/// use en16931::{Date, Invoice, profiles};
+/// use rust_decimal::dec;
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let doc = Document::builder(Currency::EUR, AmountScale::EN16931)
+///     .default_vat(Vat::standard(Percent::new(dec!(19)))?)
+///     .line(Line::fixed("Grundpreis", dec!(400)))
+///     .build()?;
+/// let header = Invoice::builder(&profiles::EN16931, "R-1", Date::parse("2026-07-31")?, "380", "USD")
+///     .build();
+///
+/// let err = from_billing(&doc, header).unwrap_err();
+/// assert!(matches!(err, SeamError::DerivedInHeader(_)));
+/// assert_eq!(err.paths()[0].to_string(), "BT-5"); // the header says USD, the document EUR
+/// # Ok(()) }
+/// ```
 pub fn from_billing(doc: &billing::Document, header: Invoice) -> Result<Invoice, SeamError> {
     check_header(doc, &header)?;
-    let decimals = doc.scale().decimals;
+    let scale = doc.scale();
+    let decimals = scale.decimals;
     if decimals > 2 {
         return Err(SeamError::ScaleTooFine { decimals });
     }
@@ -171,7 +193,7 @@ pub fn from_billing(doc: &billing::Document, header: Invoice) -> Result<Invoice,
             .is_some_and(|c| c.as_str() == "381");
     if is_credit_note && doc.payable().is_negative() {
         return Err(SeamError::NegatedCreditNote {
-            payable: amount(doc.payable(), decimals)?,
+            payable: amount(doc.payable(), scale)?,
         });
     }
 
@@ -197,7 +219,7 @@ pub fn from_billing(doc: &billing::Document, header: Invoice) -> Result<Invoice,
             .ok_or_else(|| SeamError::VatFree(Path::at_term(group, target.len(), vat_term)))?;
         let (base_amount, percentage) = basis(adj.basis(), decimals)?;
         target.push(DocumentAllowanceCharge {
-            amount: amount(doc.adjustment_amount(i), decimals)?,
+            amount: amount(doc.adjustment_amount(i), scale)?,
             base_amount,
             percentage,
             vat,
@@ -208,8 +230,8 @@ pub fn from_billing(doc: &billing::Document, header: Invoice) -> Result<Invoice,
 
     for g in doc.vat_groups() {
         inv.vat_breakdown.push(VatBreakdown {
-            taxable_amount: amount(g.taxable_base(), decimals)?,
-            tax_amount: amount(g.tax(), decimals)?,
+            taxable_amount: amount(g.taxable_base(), scale)?,
+            tax_amount: amount(g.tax(), scale)?,
             category: Code::new(g.category().code()),
             // BT-119 is stated for every category, `O` included (0 %).
             rate: Some(Percentage::new(g.rate_percent().value())),
@@ -220,7 +242,7 @@ pub fn from_billing(doc: &billing::Document, header: Invoice) -> Result<Invoice,
 
     let accounting = doc
         .vat_accounting_total()
-        .map(|(currency, total)| Ok((currency, amount(total, decimals)?)))
+        .map(|(currency, total)| Ok((currency, amount(total, scale)?)))
         .transpose()?;
     inv.vat_accounting_currency = accounting.map(|(c, _)| Code::new(c.code()));
     let kinds = || {
@@ -230,20 +252,20 @@ pub fn from_billing(doc: &billing::Document, header: Invoice) -> Result<Invoice,
     };
     let has = |k: billing::AdjustmentKind| kinds().any(|x| x == k);
     inv.totals = DocumentTotals {
-        line_total: amount(doc.line_total(), decimals)?,
+        line_total: amount(doc.line_total(), scale)?,
         allowance_total: has(billing::AdjustmentKind::Allowance)
-            .then(|| amount(doc.allowance_total(), decimals))
+            .then(|| amount(doc.allowance_total(), scale))
             .transpose()?,
         charge_total: has(billing::AdjustmentKind::Charge)
-            .then(|| amount(doc.charge_total(), decimals))
+            .then(|| amount(doc.charge_total(), scale))
             .transpose()?,
-        taxable_total: amount(doc.tax_exclusive_total(), decimals)?,
-        vat_total: Some(amount(doc.vat_total(), decimals)?),
+        taxable_total: amount(doc.tax_exclusive_total(), scale)?,
+        vat_total: Some(amount(doc.vat_total(), scale)?),
         vat_total_accounting: accounting.map(|(_, a)| a),
-        gross_total: amount(doc.tax_inclusive_total(), decimals)?,
-        paid: non_zero(doc.prepaid(), decimals)?,
-        rounding: non_zero(doc.rounding(), decimals)?,
-        due: amount(doc.payable(), decimals)?,
+        gross_total: amount(doc.tax_inclusive_total(), scale)?,
+        paid: non_zero(doc.prepaid(), scale)?,
+        rounding: non_zero(doc.rounding(), scale)?,
+        due: amount(doc.payable(), scale)?,
     };
 
     for p in doc.payments() {
@@ -327,6 +349,7 @@ fn map_line(
     line: &billing::Line,
     decimals: u8,
 ) -> Result<InvoiceLine, SeamError> {
+    let scale = doc.scale();
     let vat = line
         .vat()
         .map(line_vat)
@@ -340,7 +363,7 @@ fn map_line(
     {
         let (base_amount, percentage) = basis(adj.basis(), decimals)?;
         let mapped = LineAllowanceCharge {
-            amount: amount(*reduced, decimals)?,
+            amount: amount(*reduced, scale)?,
             base_amount,
             percentage,
             reason: adj.reason().map(str::to_owned),
@@ -361,7 +384,7 @@ fn map_line(
         object_identifier: None,
         quantity: Quantity::new(line.quantity().value()),
         unit_code: Code::new(line.quantity().unit()),
-        net_amount: amount(doc.line_net(i), decimals)?,
+        net_amount: amount(doc.line_net(i), scale)?,
         period: None,
         allowances,
         charges,
@@ -402,18 +425,26 @@ fn basis(
     }
 }
 
-fn amount(a: billing::Amount, decimals: u8) -> Result<InvoiceAmount, SeamError> {
-    decimal(a.to_decimal(), decimals)
+/// `a` exactly at the document's scale (at most two decimals, checked on entry).
+fn amount(a: billing::Amount, scale: billing::AmountScale) -> Result<InvoiceAmount, SeamError> {
+    let too_fine = SeamError::ScaleTooFine {
+        decimals: scale.decimals,
+    };
+    let d = scale.decimal(a).map_err(|_| too_fine.clone())?;
+    InvoiceAmount::from_decimal_exact(d).map_err(|_| too_fine)
 }
 
 fn decimal(d: Decimal, decimals: u8) -> Result<InvoiceAmount, SeamError> {
     InvoiceAmount::from_decimal_exact(d).map_err(|_| SeamError::ScaleTooFine { decimals })
 }
 
-fn non_zero(a: billing::Amount, decimals: u8) -> Result<Option<InvoiceAmount>, SeamError> {
+fn non_zero(
+    a: billing::Amount,
+    scale: billing::AmountScale,
+) -> Result<Option<InvoiceAmount>, SeamError> {
     if a.is_zero() {
         Ok(None)
     } else {
-        amount(a, decimals).map(Some)
+        amount(a, scale).map(Some)
     }
 }

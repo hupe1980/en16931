@@ -71,6 +71,10 @@ pub fn watch(mut cmd: Command, what: &str) -> Output {
     };
     let stdout = drain(child.stdout.take().map(|p| Box::new(p) as _));
     let stderr = drain(child.stderr.take().map(|p| Box::new(p) as _));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the watchdog kills a child that runs too long"
+    )]
     let start = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().expect("wait") {

@@ -533,14 +533,15 @@ impl PaymentInstructions {
     }
 
     /// A SEPA direct debit: BT-81 = `59` (UNTDID 4461, *SEPA direct debit*) and
-    /// BG-19 with BT-89 (`mandate`), BT-90 (`creditor_id`) and, when given,
-    /// BT-91 (`debited_account` — XRechnung requires it, `BR-DE-31`).
+    /// BG-19 with BT-89 (`mandate`), BT-90 (`creditor_id`) and BT-91
+    /// (`debited_account`, the buyer's IBAN — XRechnung requires it, `BR-DE-31`).
+    /// A direct debit that must leave BT-91 out sets the field after.
     ///
     /// ```
     /// use en16931::invoice::PaymentInstructions;
     ///
     /// let pay = PaymentInstructions::sepa_direct_debit(
-    ///     "MANDATE-0001", "DE98ZZZ09999999999", Some("DE75512108001245126199"));
+    ///     "MANDATE-0001", "DE98ZZZ09999999999", "DE75512108001245126199");
     /// assert_eq!(pay.means_code.as_ref().map(|c| c.as_str()), Some("59"));
     /// assert_eq!(pay.mandate_reference(), Some("MANDATE-0001"));
     /// ```
@@ -548,14 +549,14 @@ impl PaymentInstructions {
     pub fn sepa_direct_debit(
         mandate: impl Into<String>,
         creditor_id: impl Into<String>,
-        debited_account: Option<&str>,
+        debited_account: impl Into<String>,
     ) -> Self {
         Self {
             means_code: Some(Code::new("59")),
             means: Some(PaymentMeans::DirectDebit(DirectDebit {
                 mandate_reference: Some(mandate.into()),
                 creditor_identifier: Some(creditor_id.into()),
-                debited_account: debited_account.map(str::to_owned),
+                debited_account: Some(debited_account.into()),
             })),
             ..Self::default()
         }
@@ -1180,20 +1181,45 @@ mod json {
 }
 
 impl Invoice {
-    /// Start building an invoice from BT-24, BT-1, BT-2, BT-3 and BT-5 (BR-01 …
-    /// BR-05). Everything else is set on the builder and checked by
-    /// [`crate::validation::validate`].
+    /// Start building an invoice for `profile`, from BT-1, BT-2, BT-3 and BT-5.
+    ///
+    /// BT-24 is the profile's specification identifier. BT-23 is Peppol's
+    /// billing process ([`PEPPOL_BILLING_PROCESS`](crate::profiles::PEPPOL_BILLING_PROCESS))
+    /// when the profile runs `PEPPOL-EN16931-R001` — XRechnung and Peppol BIS
+    /// — and absent otherwise; [`business_process`](InvoiceBuilder::business_process)
+    /// overrides it. Everything else is set on the builder and checked by
+    /// [`Profile::validate`](crate::Profile::validate).
+    ///
+    /// ```
+    /// use en16931::{Date, Invoice, profiles};
+    ///
+    /// let date = Date::parse("2026-07-31")?;
+    /// let xr = Invoice::builder(&profiles::XRECHNUNG, "R-1", date, "380", "EUR").build();
+    /// assert_eq!(xr.specification_id.as_deref(), Some(profiles::XRECHNUNG.specification_id));
+    /// assert_eq!(xr.business_process.as_deref(), Some(profiles::PEPPOL_BILLING_PROCESS));
+    ///
+    /// let core = Invoice::builder(&profiles::EN16931, "R-1", date, "380", "EUR").build();
+    /// assert_eq!(core.business_process, None);
+    /// # Ok::<(), en16931::ParseDateError>(())
+    /// ```
+    ///
+    /// A BT-24 no registered profile has is set on the built invoice's
+    /// [`specification_id`](Self::specification_id).
     #[must_use]
     pub fn builder(
-        specification_id: impl Into<String>,
+        profile: &crate::Profile,
         number: impl Into<String>,
         issue_date: Date,
         type_code: impl Into<Code>,
         currency: impl Into<Code>,
     ) -> InvoiceBuilder {
+        let business_process = profile
+            .runs("PEPPOL-EN16931-R001")
+            .then(|| crate::profiles::PEPPOL_BILLING_PROCESS.to_owned());
         InvoiceBuilder {
             inv: Invoice {
-                specification_id: Some(specification_id.into()),
+                specification_id: Some(profile.specification_id.to_owned()),
+                business_process,
                 number: Some(number.into()),
                 issue_date: Some(issue_date),
                 type_code: Some(type_code.into()),
@@ -1428,7 +1454,7 @@ mod tests {
     #[test]
     fn a_credit_note_reverses_the_document_without_touching_the_money() {
         let mut inv = Invoice::builder(
-            "urn:cen.eu:en16931:2017",
+            &crate::profiles::EN16931,
             "RE-2026-0042",
             Date::parse("2026-07-31").expect("date"),
             "380",
@@ -1537,7 +1563,11 @@ mod tests {
                 ..PaymentInstructions::default()
             }
         );
-        let dd = PaymentInstructions::sepa_direct_debit("M-1", "DE98ZZZ09999999999", None);
+        let dd = PaymentInstructions::sepa_direct_debit(
+            "M-1",
+            "DE98ZZZ09999999999",
+            "DE75512108001245126199",
+        );
         assert_eq!(
             dd,
             PaymentInstructions {
@@ -1545,7 +1575,7 @@ mod tests {
                 means: Some(PaymentMeans::DirectDebit(DirectDebit {
                     mandate_reference: Some("M-1".into()),
                     creditor_identifier: Some("DE98ZZZ09999999999".into()),
-                    debited_account: None,
+                    debited_account: Some("DE75512108001245126199".into()),
                 })),
                 ..PaymentInstructions::default()
             }
@@ -1571,7 +1601,7 @@ mod tests {
             .map(|m| m.term.0)
             .collect();
         let inv = Invoice::builder(
-            XRECHNUNG.specification_id,
+            &XRECHNUNG,
             "R-1",
             Date::parse("2026-07-31").expect("date"),
             "380",
@@ -1654,7 +1684,7 @@ impl InvoiceBuilder {
     ///
     /// ```
     /// # use en16931::{Invoice, Date};
-    /// let inv = Invoice::builder("urn:cen.eu:en16931:2017", "R-1",
+    /// let inv = Invoice::builder(&en16931::profiles::EN16931, "R-1",
     ///         Date::parse("2026-07-31")?, "380", "EUR")
     ///     .payment_terms("Zahlbar innerhalb 14 Tagen ohne Abzug")
     ///     .build();
@@ -1671,7 +1701,7 @@ impl InvoiceBuilder {
     ///
     /// ```
     /// # use en16931::{Invoice, Date};
-    /// let inv = Invoice::builder("urn:cen.eu:en16931:2017", "R-1",
+    /// let inv = Invoice::builder(&en16931::profiles::EN16931, "R-1",
     ///         Date::parse("2026-07-31")?, "380", "EUR")
     ///     .due_in_days(14)
     ///     .build();
@@ -1717,7 +1747,8 @@ impl InvoiceBuilder {
         self
     }
 
-    /// BT-23 — business process type. Required by Peppol (`R001`, format `R007`).
+    /// BT-23 — business process type, overriding what [`Invoice::builder`] set
+    /// from the profile. Required by Peppol (`R001`, format `R007`).
     #[must_use]
     pub fn business_process(mut self, value: impl Into<String>) -> Self {
         self.inv.business_process = Some(value.into());
@@ -1817,7 +1848,7 @@ impl InvoiceBuilder {
     ///
     /// ```
     /// # use en16931::{Date, Invoice, InvoiceNote};
-    /// let inv = Invoice::builder("urn:cen.eu:en16931:2017", "R-1",
+    /// let inv = Invoice::builder(&en16931::profiles::EN16931, "R-1",
     ///         Date::parse("2026-07-31")?, "380", "EUR")
     ///     .note("Vielen Dank für Ihren Auftrag")
     ///     .note(InvoiceNote::new("Steuerschuldnerschaft des Leistungsempfängers").with_subject("AAI"))
@@ -1868,7 +1899,7 @@ impl InvoiceBuilder {
     /// #                        rate: Some(Percentage::new(rate.into())) },
     /// #         item: Item { name: Some("x".into()), ..Default::default() } }
     /// # }
-    /// let inv = Invoice::builder("urn:cen.eu:en16931:2017", "R-1",
+    /// let inv = Invoice::builder(&en16931::profiles::EN16931, "R-1",
     ///         Date::parse("2026-07-31")?, "380", "EUR")
     ///     .line(line("1", "1000.00", 19))
     ///     .line(line("2", "500.00", 7))

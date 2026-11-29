@@ -16,7 +16,7 @@ fn amount(s: &str) -> InvoiceAmount {
 
 fn main() {
     let invoice = Invoice::builder(
-        "urn:cen.eu:en16931:2017",
+        &en16931::profiles::EN16931,
         "RE-2026-0042",
         Date::new(2026, 1, 15).expect("a real date"),
         Code::new("380"), // commercial invoice

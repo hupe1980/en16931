@@ -1,7 +1,7 @@
 //! [`Date`] — EN 16931-1 §6.5.9 `Date. Type`: an ISO 8601 calendar date
 //! (`YYYY-MM-DD`) with no time of day and no timezone.
 //!
-//! The `chrono` and `time` features add conversions in both directions.
+//! The `time` feature adds conversions in both directions.
 
 use core::fmt;
 use core::str::FromStr;
@@ -241,27 +241,6 @@ impl From<Date> for String {
     }
 }
 
-#[cfg(feature = "chrono")]
-impl TryFrom<chrono::NaiveDate> for Date {
-    type Error = ParseDateError;
-    /// # Errors
-    /// [`ParseDateError::NotACalendarDay`] for a year outside `0000..=9999`.
-    fn try_from(d: chrono::NaiveDate) -> Result<Self, Self::Error> {
-        use chrono::Datelike as _;
-        // Casts are safe: chrono's month is 1–12 and its day 1–31.
-        Self::new(d.year(), d.month() as u8, d.day() as u8)
-    }
-}
-
-#[cfg(feature = "chrono")]
-impl From<Date> for chrono::NaiveDate {
-    /// Infallible: every four-digit calendar day is a `NaiveDate`.
-    fn from(d: Date) -> Self {
-        chrono::NaiveDate::from_ymd_opt(d.year, u32::from(d.month), u32::from(d.day))
-            .expect("a four-digit calendar day is always a NaiveDate")
-    }
-}
-
 #[cfg(feature = "time")]
 impl TryFrom<time::Date> for Date {
     type Error = ParseDateError;
@@ -405,31 +384,6 @@ mod tests {
         v.sort();
         assert_eq!(v[0], d("2025-12-31"));
         assert_eq!(v[2], d("2026-03-01"));
-    }
-
-    #[cfg(feature = "chrono")]
-    #[test]
-    fn chrono_round_trips_in_both_directions() {
-        let d = Date::parse("2026-06-30").unwrap();
-        let out: chrono::NaiveDate = d.into();
-        assert_eq!(Date::try_from(out).expect("a calendar day"), d);
-    }
-
-    #[cfg(feature = "chrono")]
-    #[test]
-    fn chrono_dates_outside_four_digit_years_are_refused() {
-        for (y, m, d) in [(-1, 12, 31), (10_000, 1, 1)] {
-            let naive = chrono::NaiveDate::from_ymd_opt(y, m, d).expect("a chrono date");
-            assert!(
-                matches!(
-                    Date::try_from(naive),
-                    Err(ParseDateError::NotACalendarDay { .. })
-                ),
-                "{naive}"
-            );
-        }
-        let edge = chrono::NaiveDate::from_ymd_opt(9999, 12, 31).expect("a chrono date");
-        assert_eq!(Date::try_from(edge), Ok(Date::MAX));
     }
 
     #[cfg(feature = "time")]

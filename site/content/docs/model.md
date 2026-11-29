@@ -120,8 +120,8 @@ assert!(Date::parse("2026-06-01T00:00:00").is_err());  // §6.5.9: no time of da
 ```
 
 Three integers, no timezone. There is nothing to offset, and shifting BT-2 by a
-zone changes the VAT period it falls in. Enable the `chrono` or `time` feature
-for conversions; the default build carries neither.
+zone changes the VAT period it falls in. The `time` feature converts to and from
+`time::Date`; the default build carries none.
 
 ### `Percentage` — per cent, never a fraction
 

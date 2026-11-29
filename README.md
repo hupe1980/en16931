@@ -23,7 +23,7 @@ verdict and the proof. Add `en16931-formats` when a document has to cross a wire
 and a proof is a type:
 
 ```rust
-let invoice = Invoice::builder(profiles::EN16931.specification_id, "R-1", date, "380", "EUR")
+let invoice = Invoice::builder(&profiles::EN16931, "R-1", date, "380", "EUR")
     .seller(seller).buyer(buyer).due_in_days(14)
     .line(InvoiceLine::new("1", "Arbeitspreis", Quantity::new(dec!(1000)), "KWH",
         InvoiceAmount::parse("289.00")?, "S", Some(Percentage::new(dec!(19)))))
@@ -35,7 +35,7 @@ let proof = Validated::<En16931>::new(invoice)?;             // Err carries the 
 
 ```rust
 let report = profiles::XRECHNUNG.validate(&invoice);
-println!("{report}");   // fatal [BR-DE-15] BT-10 — Buyer reference (BT-10) shall be present
+println!("{report}");   // fatal [BR-DE-15] BT-10 — Das Element "Buyer reference" (BT-10) muss übermittelt werden.
 ```
 
 **Receive bytes and decide** — UBL, CII or a ZUGFeRD PDF; accept, reject or

@@ -239,6 +239,7 @@ pub fn restriction(o: &mut String, profile: &'static Profile, r: &'static Restri
         Restriction::CodeValues { .. } => "code list narrowed",
     };
     let _ = writeln!(o, "{}  [restriction]  {}", r.id(), profile.id);
+    let _ = writeln!(o, "\n  {}", r.text());
     let _ = writeln!(o, "\n  {kind}");
     let _ = writeln!(o, "  term: {:?}", r.term());
     if let Restriction::CodeValues { allowed, .. } = r {
@@ -633,7 +634,7 @@ pub fn catalogue(
                     // `Restriction::check` always writes `Fatal`.
                     "fatal",
                     "profile",
-                    restriction_text(r),
+                    r.text().to_owned(),
                 );
             }
             let _ = writeln!(
@@ -674,7 +675,7 @@ pub fn catalogue(
                     "severity": "fatal",
                     "source": "a profile narrowing (EN 16931-1 §7.3.2), not a rule",
                     "terms": [r.term().term.to_string()],
-                    "text": restriction_text(r),
+                    "text": r.text().to_owned(),
                     "restriction": restriction_kind(r),
                 })
             }));
@@ -700,19 +701,6 @@ const fn restriction_kind(r: &Restriction) -> &'static str {
         Restriction::Mandatory { .. } => "mandatory",
         Restriction::NotUsed { .. } => "not-used",
         Restriction::CodeValues { .. } => "code-values",
-    }
-}
-
-/// A restriction rendered as one sentence, using the term's `label()` as a
-/// finding does.
-fn restriction_text(r: &Restriction) -> String {
-    let label = r.term().label();
-    match r {
-        Restriction::Mandatory { .. } => format!("{label} shall be present."),
-        Restriction::NotUsed { .. } => format!("{label} shall not be used."),
-        Restriction::CodeValues { allowed, .. } => {
-            format!("{label} shall be one of: {}.", allowed.join(", "))
-        }
     }
 }
 

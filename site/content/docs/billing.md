@@ -5,7 +5,7 @@ description = "Turn a derived billing document and a header into an EN 16931 inv
 +++
 
 Behind `features = ["billing"]`, `en16931` combines a
-[`billing`](https://crates.io/crates/billing) 0.16 document with a header into
+[`billing`](https://crates.io/crates/billing) 0.17 document with a header into
 one semantic invoice. The division of labour is worth stating even if you use a
 different engine, because the same seams appear whatever produced the
 arithmetic:
@@ -19,7 +19,7 @@ arithmetic:
 
 ```rust
 let header = Invoice::builder(
-        "urn:cen.eu:en16931:2017", "R-2026-0001", Date::parse("2026-07-31")?, "380", "EUR",
+        &en16931::profiles::EN16931, "R-2026-0001", Date::parse("2026-07-31")?, "380", "EUR",
     )
     .seller(seller)
     .buyer(buyer)
@@ -30,7 +30,7 @@ let invoice = billing_adapter::from_billing(&document, header)?;
 validate(&invoice).into_result()?;
 ```
 
-The header is an ordinary `Invoice`. `billing` 0.16 states units as BT-130
+The header is an ordinary `Invoice`. `billing` 0.17 states units as BT-130
 codes and carries a VAT treatment on every line, so the call needs nothing else.
 
 ## Every amount is the document's
