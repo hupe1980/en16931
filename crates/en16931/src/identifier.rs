@@ -64,6 +64,21 @@ impl Identifier {
         }
     }
 
+    /// BT-34 / BT-49 — an e-mail address as the electronic address, EAS `EM`.
+    ///
+    /// ```
+    /// use en16931::Identifier;
+    ///
+    /// let seller = Identifier::email("rechnung@example.de");
+    /// assert_eq!(seller.scheme(), Some("EM"));
+    /// assert_eq!(seller.to_string(), "EM:rechnung@example.de");
+    /// ```
+    ///
+    /// The address is not checked; no rule constrains `EM` content.
+    pub fn email(address: impl Into<String>) -> Self {
+        Self::schemed(address, "EM")
+    }
+
     /// BT-34 / BT-49 — an electronic address with its EAS scheme checked
     /// (`BR-CL-25`), and its value too where the scheme's format is checkable.
     ///

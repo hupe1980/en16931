@@ -52,6 +52,11 @@ pub const PEPPOL: ArtefactRef = ArtefactRef {
 
 // ── EN 16931 core ─────────────────────────────────────────────────────────────
 
+/// BT-23 for Peppol BIS Billing 3.0 and XRechnung — the value
+/// `PEPPOL-EN16931-R001` asks for, which [`Invoice::builder`](crate::Invoice::builder)
+/// sets for every profile that runs it.
+pub const PEPPOL_BILLING_PROCESS: &str = "urn:fdc:peppol.eu:2017:poacc:billing:01:1.0";
+
 /// The core invoice model, with no usage specification on top.
 pub static EN16931: Profile = Profile {
     id: "EN 16931",
@@ -112,52 +117,64 @@ pub static XRECHNUNG: Profile = Profile {
     restrictions: &[
         Restriction::Mandatory {
             id: "BR-DE-1",
+            text: "Eine Rechnung (INVOICE) muss Angaben zu \"PAYMENT INSTRUCTIONS\" (BG-16) enthalten.",
             term: &t::PAYMENT_INSTRUCTIONS,
         },
         Restriction::Mandatory {
             id: "BR-DE-3",
+            text: "Das Element \"Seller city\" (BT-37) muss übermittelt werden.",
             term: &t::SELLER_CITY,
         },
         Restriction::Mandatory {
             id: "BR-DE-4",
+            text: "Das Element \"Seller post code\" (BT-38) muss übermittelt werden.",
             term: &t::SELLER_POST_CODE,
         },
         Restriction::Mandatory {
             id: "BR-DE-5",
+            text: "Das Element \"Seller contact point\" (BT-41) muss übermittelt werden.",
             term: &t::SELLER_CONTACT_POINT,
         },
         Restriction::Mandatory {
             id: "BR-DE-6",
+            text: "Das Element \"Seller contact telephone number\" (BT-42) muss übermittelt werden.",
             term: &t::SELLER_CONTACT_PHONE,
         },
         Restriction::Mandatory {
             id: "BR-DE-7",
+            text: "Das Element \"Seller contact email address\" (BT-43) muss übermittelt werden.",
             term: &t::SELLER_CONTACT_EMAIL,
         },
         Restriction::Mandatory {
             id: "BR-DE-8",
+            text: "Das Element \"Buyer city\" (BT-52) muss übermittelt werden.",
             term: &t::BUYER_CITY,
         },
         Restriction::Mandatory {
             id: "BR-DE-9",
+            text: "Das Element \"Buyer post code\" (BT-53) muss übermittelt werden.",
             term: &t::BUYER_POST_CODE,
         },
         // Unlike CEN's BR-48, BR-DE-14 has no exception for category `O`.
         Restriction::Mandatory {
             id: "BR-DE-14",
+            text: "Das Element \"VAT category rate\" (BT-119) muss übermittelt werden.",
             term: &t::VAT_RATE,
         },
         Restriction::Mandatory {
             id: "BR-DE-15",
+            text: "Das Element \"Buyer reference\" (BT-10) muss übermittelt werden.",
             term: &t::BUYER_REFERENCE,
         },
         Restriction::CodeValues {
             id: "BR-DE-17",
+            text: "Mit dem Element \"Invoice type code\" (BT-3) sollen ausschließlich folgende Codes aus der Codeliste UNTDID 1001 übermittelt werden: 326 (Partial invoice), 380 (Commercial invoice), 384 (Corrected invoice), 389 (Self-billed invoice) und 381 (Credit note),875 (Partial construction invoice), 876 (Partial final construction invoice), 877 (Final construction invoice).",
             term: &t::TYPE_CODE,
             allowed: XR_TYPE_CODES,
         },
         Restriction::CodeValues {
             id: "BR-DE-21",
+            text: "Das Element \"Specification identifier\" (BT-24) soll syntaktisch der Kennung des Standards XRechnung entsprechen.",
             term: &t::SPECIFICATION_ID,
             allowed: XR_SPEC_IDS,
         },
@@ -820,7 +837,7 @@ mod tests {
         // XRechnung permits BT-3 = 389 and Peppol does not.
         let peppol_invoice_codes = |c: &str| {
             let inv = crate::Invoice {
-                business_process: Some("urn:fdc:peppol.eu:2017:poacc:billing:01:1.0".to_owned()),
+                business_process: Some(PEPPOL_BILLING_PROCESS.to_owned()),
                 type_code: Some(crate::invoice::Code::new(c)),
                 ..Default::default()
             };

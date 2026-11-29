@@ -59,7 +59,7 @@ fn main() {
     .with_vat_identifier("DE987654321");
 
     let invoice = Invoice::builder(
-        "urn:cen.eu:en16931:2017",
+        &profiles::EN16931,
         "RE-2026-0042",
         Date::new(2026, 7, 31).expect("a real date"),
         "380",

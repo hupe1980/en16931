@@ -76,7 +76,7 @@ fn invoice(n: usize) -> Invoice {
         .collect();
 
     let mut inv = Invoice::builder(
-        profiles::EN16931.specification_id,
+        &profiles::EN16931,
         "INV-2026-001",
         Date::parse("2026-06-30").expect("date"),
         Code::new("380"),
@@ -85,7 +85,7 @@ fn invoice(n: usize) -> Invoice {
     .seller(party("Seller GmbH", "DE"))
     .buyer(party("Buyer BV", "NL"))
     .buyer_reference("04011000-12345-34")
-    .business_process("urn:fdc:peppol.eu:2017:poacc:billing:01:1.0")
+    .business_process(profiles::PEPPOL_BILLING_PROCESS)
     .due_date(Date::parse("2026-07-30").expect("date"))
     .totals(DocumentTotals {
         line_total,

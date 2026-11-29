@@ -1,4 +1,8 @@
 #![cfg(feature = "zugferd")]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test bounds how long a hostile input may take"
+)]
 
 //! `zugferd::embed` behaviour, and the veraPDF gate: every constructed PDF/A-3b
 //! input (blank page, built here) and every PDF/A-3 sample from the reference
@@ -364,14 +368,32 @@ fn the_relationship_defaults_to_alternative_and_source_is_offered() {
     assert!(got.divergence.is_empty());
 }
 
+/// With default options `/ModDate` is BT-2, not the clock: two embeds a
+/// second apart are byte-identical.
 #[test]
-fn a_fixed_time_gives_identical_output() {
-    let input = blank(SHAPES[3]);
+fn the_same_invoice_embeds_to_the_same_bytes() {
+    let input = blank(SHAPES[0]); // a classic xref: the dictionary is plain text
     let p = proof::<XRechnung>(&profiles::XRECHNUNG);
-    assert_eq!(
-        zugferd::embed(&input, &p, &fixed()).unwrap(),
-        zugferd::embed(&input, &p, &fixed()).unwrap()
+    let first = zugferd::embed(&input, &p, &EmbedOptions::default()).unwrap();
+    std::thread::sleep(Duration::from_millis(1_100));
+    let second = zugferd::embed(&input, &p, &EmbedOptions::default()).unwrap();
+    assert_eq!(first, second);
+
+    let d = p.invoice().issue_date.expect("BT-2");
+    let stamp = format!(
+        "D:{:04}{:02}{:02}000000+00'00'",
+        d.year(),
+        d.month(),
+        d.day()
     );
+    // The writer spells PDF strings in hex.
+    let hex: String = stamp.bytes().map(|b| format!("{b:02X}")).collect();
+    assert!(
+        first.windows(hex.len()).any(|w| w == hex.as_bytes()),
+        "/ModDate is BT-2 at midnight UTC: {stamp}"
+    );
+    // An explicit time still wins.
+    assert_ne!(zugferd::embed(&input, &p, &fixed()).unwrap(), first);
 }
 
 // ── refusals ──────────────────────────────────────────────────────────────

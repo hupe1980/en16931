@@ -14,8 +14,8 @@ business rule. This crate re-implements none of the 334.
 
 ```toml
 [dependencies]
-en16931 = "0.10"
-en16931-formats = { version = "0.10", features = ["ubl", "cii"] }
+en16931 = "0.11"
+en16931-formats = { version = "0.11", features = ["ubl", "cii"] }
 ```
 
 | Feature | Default | Graph | What |

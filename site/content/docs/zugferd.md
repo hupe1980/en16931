@@ -178,6 +178,9 @@ Mustang, drafthorse, ZUGFeRD-csharp:
   incremental update, so your bytes are an unchanged prefix of the result,
   nothing your conformance rests on is touched, and a signature can still follow.
   Every XMP property your renderer wrote is kept byte for byte.
+- **The same invoice gives the same bytes.** The embedded file's `/ModDate` is
+  BT-2 at 00:00 UTC unless `EmbedOptions::modified` says otherwise; `embed`
+  never reads the clock, so a sealed bill can be re-generated and compared.
 
 Before it returns, `embed` reads the result back with `extract` and refuses to
 hand over a file with any divergence — it cannot produce the defects the reader

@@ -112,7 +112,7 @@ fn sample() -> Invoice {
     };
     let amount = |s: &str| InvoiceAmount::parse(s).expect("amount");
     let mut inv = Invoice::builder(
-        profiles::EN16931.specification_id,
+        &profiles::EN16931,
         "INV-1",
         Date::parse("2026-06-30").expect("date"),
         Code::new("380"),

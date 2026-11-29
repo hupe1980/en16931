@@ -52,10 +52,10 @@ fn means_code(inv: &Invoice) -> Option<&str> {
 
 rule!(BR_DE_16, "BR-DE-16", Fatal,
 terms: [bt::SELLER_VAT_ID, bt::SELLER_TAX_ID],
-"Wenn in einer Rechnung die Steuercodes S, Z, E, AE, K, G, L oder M verwendet werden, muss \
- mindestens eines der Elemente \"Seller VAT identifier\" (BT-31), \"Seller tax registration \
- identifier\" (BT-32) oder \"Seller tax representative VAT identifier\" (BT-63) übermittelt \
- werden.",
+"Wenn in einer Rechnung die Steuercodes S, Z, E, AE, K, G, L oder M verwendet werden, \
+ muss mindestens eines der Elemente \"Seller VAT identifier\" (BT-31), \"Seller tax \
+ registration identifier\" (BT-32) oder \"SELLER TAX REPRESENTATIVE PARTY\" (BG-11) \
+ übermittelt werden.",
 |inv, f| {
     // Every category except `O` (not subject to VAT) and `B` (split
     // payment, which BR-B-01 already confines to Italy).
@@ -137,27 +137,27 @@ macro_rules! means_rule_b {
 means_rule_b!(
     BR_DE_23_B,
     "BR-DE-23-b",
-    "Wenn BT-81 einen Schlüssel für Überweisungen enthält (30, 58), dürfen BG-18 und BG-19 nicht \
-     übermittelt werden."
+    "Wenn BT-81 \"Payment means type code\" einen Schlüssel für Überweisungen enthält (30, \
+     58), dürfen BG-18 und BG-19 nicht übermittelt werden."
 );
 means_rule_b!(
     BR_DE_24_B,
     "BR-DE-24-b",
-    "Wenn BT-81 einen Schlüssel für Kartenzahlungen enthält (48, 54, 55), dürfen BG-17 und BG-19 \
-     nicht übermittelt werden."
+    "Wenn BT-81 \"Payment means type code\" einen Schlüssel für Kartenzahlungen enthält (48, \
+     54, 55), dürfen BG-17 und BG-19 nicht übermittelt werden."
 );
 means_rule_b!(
     BR_DE_25_B,
     "BR-DE-25-b",
-    "Wenn BT-81 einen Schlüssel für Lastschriften enthält (59), dürfen BG-17 und BG-18 nicht \
-     übermittelt werden."
+    "Wenn BT-81 \"Payment means type code\" einen Schlüssel für Lastschriften enthält (59), \
+     dürfen BG-17 und BG-18 nicht übermittelt werden."
 );
 
 // ── BR-DE-30 / BR-DE-31 — direct debit detail ─────────────────────────────────
 
 rule!(BR_DE_30, "BR-DE-30", Fatal, terms: [BtId(90)],
-"Wenn \"DIRECT DEBIT\" (BG-19) vorhanden ist, dann muss \"Bank assigned creditor identifier\" \
- (BT-90) übermittelt werden.",
+"Wenn \"DIRECT DEBIT\" BG-19 vorhanden ist, dann muss \"Bank assigned creditor \
+ identifier\" BT-90 übermittelt werden.",
 |inv, f| {
     if let Some(PaymentMeans::DirectDebit(d)) =
         inv.payment.as_ref().and_then(|p| p.means.as_ref())
@@ -216,8 +216,8 @@ pub static EN_SEPA_01: Rule = Rule {
 };
 
 rule!(BR_DE_31, "BR-DE-31", Fatal, terms: [BtId(91)],
-"Wenn \"DIRECT DEBIT\" (BG-19) vorhanden ist, dann muss \"Debited account identifier\" \
- (BT-91) übermittelt werden.",
+"Wenn \"DIRECT DEBIT\" BG-19 vorhanden ist, dann muss \"Debited account identifier\" \
+ BT-91 übermittelt werden.",
 |inv, f| {
     if let Some(PaymentMeans::DirectDebit(d)) =
         inv.payment.as_ref().and_then(|p| p.means.as_ref())
@@ -232,7 +232,7 @@ rule!(BR_DE_31, "BR-DE-31", Fatal, terms: [BtId(91)],
 // `Warning` (*"soll"*), as KoSIT ships it.
 rule!(BR_DE_26, "BR-DE-26", Warning, terms: [bt::TYPE_CODE, bt::PRECEDING_INVOICE],
 "Wenn im Element \"Invoice type code\" (BT-3) der Code 384 (Corrected invoice) übergeben \
- wird, soll PRECEDING INVOICE REFERENCE (BG-3) mindestens einmal übermittelt werden.",
+ wird, soll PRECEDING INVOICE REFERENCE BG-3 mind. einmal vorhanden sein.",
 |inv, f| {
     if inv.type_code.as_ref().is_some_and(|c| c.as_str() == "384")
         && inv.preceding_invoices.is_empty()
@@ -299,8 +299,9 @@ pub fn is_valid_iban_checksum(s: &str) -> bool {
 }
 
 rule!(BR_DE_19, "BR-DE-19", Warning, terms: [bt::PAYMENT_ACCOUNT],
-"\"Payment account identifier\" (BT-84) soll eine korrekte IBAN enthalten, wenn in \"Payment \
- means type code\" (BT-81) der Code 58 (SEPA credit transfer) angegeben ist.",
+"\"Payment account identifier\" (BT-84) soll eine korrekte IBAN enthalten, wenn in \
+ \"Payment means type code\" (BT-81) mit dem Code 58 SEPA als Zahlungsmittel gefordert \
+ wird.",
 |inv, f| {
     if means_code(inv) == Some("58")
         && let Some(p) = &inv.payment
@@ -312,8 +313,9 @@ rule!(BR_DE_19, "BR-DE-19", Warning, terms: [bt::PAYMENT_ACCOUNT],
 });
 
 rule!(BR_DE_20, "BR-DE-20", Warning, terms: [BtId(91)],
-"\"Debited account identifier\" (BT-91) soll eine korrekte IBAN enthalten, wenn in \"Payment \
- means type code\" (BT-81) der Code 59 (SEPA direct debit) angegeben ist.",
+"\"Debited account identifier\" (BT-91) soll eine korrekte IBAN enthalten, wenn in \
+ \"Payment means type code\" (BT-81) mit dem Code 59 SEPA als Zahlungsmittel gefordert \
+ wird.",
 |inv, f| {
     if means_code(inv) == Some("59")
         && let Some(PaymentMeans::DirectDebit(d)) =
@@ -338,9 +340,9 @@ rule!(BR_DE_27, "BR-DE-27", Warning, terms: [BtId(42)],
 });
 
 rule!(BR_DE_28, "BR-DE-28", Warning, terms: [BtId(43)],
-"In BT-43 soll genau ein @-Zeichen enthalten sein, welches nicht von einem Leerzeichen oder \
- einem Punkt, aber von mindestens zwei Zeichen auf beiden Seiten flankiert wird. Ein Punkt \
- sollte nicht am Anfang oder am Ende stehen.",
+"In BT-43 soll genau ein @-Zeichen enthalten sein, welches nicht von einem Leerzeichen, \
+ einem Punkt, aber mindestens zwei Zeichen auf beiden Seiten flankiert werden soll. Ein \
+ Punkt sollte nicht am Anfang oder am Ende stehen.",
 |inv, f| {
     if let Some(email) = inv.seller.contact.email.as_deref()
         && !plausible_email(email)
@@ -598,7 +600,8 @@ rule!(BR_DE_11, "BR-DE-11", Fatal, terms: [BtId(78)],
 });
 
 rule!(BR_DE_22, "BR-DE-22", Fatal, terms: [BtId(125)],
-"Das \"filename\"-Attribut aller \"EmbeddedDocumentBinaryObject\"-Elemente muss eindeutig sein.",
+"Das \"filename\"-Attribut aller \"EmbeddedDocumentBinaryObject\"-Elemente muss eindeutig \
+ sein",
 |inv, f| {
     // Quadratic (BG-24 is small); reported on the duplicate.
     for (i, doc) in inv.attachments.iter().enumerate() {
@@ -616,8 +619,20 @@ rule!(BR_DE_22, "BR-DE-22", Fatal, terms: [BtId(125)],
 });
 
 rule!(BR_DE_18, "BR-DE-18", Fatal, terms: [bt::PAYMENT_TERMS],
-"Skonto-Zeilen in BT-20 müssen der Form #SKONTO#TAGE=n#PROZENT=n.nn[#BASISBETRAG=n.nn]# \
- entsprechen.",
+"Skonto Zeilen in BT-20 müssen diesem regulärem Ausdruck entsprechen: \
+ #SKONTO#TAGE=n#PROZENT=n.nn[#BASISBETRAG=n.nn]#. Die Informationen zur Gewährung von \
+ Skonto müssen wie folgt im Element \"Payment terms\" (BT-20) übermittelt werden: \
+ Anzugeben ist im ersten Segment \"SKONTO\", im zweiten \"TAGE=n\", im dritten \
+ \"PROZENT=n\". Prozentzahlen sind ohne Vorzeichen sowie mit Punkt getrennt von zwei \
+ Nachkommastellen anzugeben. Liegt dem zu berechnenden Betrag nicht BT-115, \"fälliger \
+ Betrag\" zugrunde, sondern nur ein Teil des fälligen Betrags der Rechnung, ist der \
+ Grundwert zur Berechnung von Skonto als viertes Segment \"BASISBETRAG=n\" gemäß dem \
+ semantischen Datentypen Amount anzugeben. Jeder Eintrag beginnt mit einer #, die \
+ Segmente sind mit einer # getrennt und eine Zeile schließt mit einer # ab. Am Ende einer \
+ vollständigen Skontoangabe muss ein XML-konformer Zeilenumbruch folgen. Alle Angaben zur \
+ Gewährung von Skonto müssen in Großbuchstaben gemacht werden. Zusätzliches Whitespace \
+ (Leerzeichen, Tabulatoren oder Zeilenumbrüche) ist nicht zulässig. Andere Zeichen oder \
+ Texte als in den oberen Vorgaben genannt sind nicht zulässig.",
 |inv, f| {
     let Some(terms) = inv.payment_terms.as_deref() else {
         return;
@@ -716,8 +731,9 @@ fn is_absolute_url(s: &str) -> bool {
 }
 
 rule!(BR_DE_TMP_32, "BR-DE-TMP-32", Info, terms: [BtId(72), BtId(73), BtId(134)],
-"Eine Rechnung sollte zur Angabe des Liefer-/Leistungsdatums entweder BT-72, BG-14 oder BG-26 \
- (in allen Rechnungspositionen) enthalten.",
+"Eine Rechnung sollte zur Angabe des Liefer-/Leistungsdatums entweder BT-72 \"Actual \
+ delivery date\", BG-14 \"Invoicing period\" oder in jeder Rechnungsposition BG-26 \
+ \"Invoice line period\" enthalten.",
 |inv, f| {
     let has_delivery_date = inv.delivery.as_ref().is_some_and(|d| d.date.is_some());
     let has_period = inv.invoicing_period.is_some();
@@ -808,8 +824,9 @@ pub mod cvd {
     });
 
     cvd_rule!(BR_DE_CVD_03, "BR-DE-CVD-03", terms: [BtId(158), BtId(160)],
-    "In einer Rechnung muss mindestens eine INVOICE LINE (BG-25) enthalten sein, in der der Scheme \
-     identifier von BT-158 'CVD' ist und BT-160 den Wert 'cva' hat.",
+    "In einer Rechnung muss mindestens eine INVOICE LINE (BG-25) enthalten sein, in der der \
+     Scheme identifier von \"Item classification identifier\" (BT-158) den Wert 'CVD' und der \
+     \"Item attribute name\" (BT-160) den Wert 'cva' enthält.",
     |inv, f| {
         let any = inv
             .lines
@@ -821,8 +838,8 @@ pub mod cvd {
     });
 
     cvd_rule!(BR_DE_CVD_04, "BR-DE-CVD-04", terms: [BtId(158)],
-    "Ein \"Item classification identifier\" (BT-158) mit dem Scheme identifier 'CVD' muss einen \
-     Wert aus der Liste der Fahrzeugklassen enthalten.",
+    "Ein \"Item classification identifier\" (BT-158) mit dem Scheme identifier 'CVD' muss \
+     einen Wert aus der Liste der zulässigen Fahrzeugkategorien enthalten.",
     |inv, f| {
         for (i, line) in inv.lines.iter().enumerate() {
             for id in &line.item.classification_identifiers {
@@ -836,8 +853,9 @@ pub mod cvd {
     });
 
     cvd_rule!(BR_DE_CVD_05, "BR-DE-CVD-05", terms: [BtId(161)],
-    "Wenn \"Item attribute name\" (BT-160) den Wert 'cva' hat, muss BT-161 einen der Werte \
-     'clean', 'zero-emission' oder 'other' enthalten.",
+    "Wenn innerhalb von ITEM ATTRIBUTES (BG-32) der \"Item attribute name\" (BT-160) den Wert \
+     'cva' hat, muss der \"Item attribute value\" (BT-161) einen der zulässigen Werte \
+     enthalten.",
     |inv, f| {
         for (i, line) in inv.lines.iter().enumerate() {
             for a in &line.item.attributes {
@@ -851,8 +869,9 @@ pub mod cvd {
     });
 
     cvd_rule!(BR_DE_CVD_06_A, "BR-DE-CVD-06-a", terms: [BtId(158), BtId(160)],
-    "Wenn der Scheme identifier von BT-158 den Wert 'CVD' hat, muss genau ein BT-160 mit dem Wert \
-     'cva' in derselben Rechnungsposition angegeben sein.",
+    "Wenn der Scheme identifier von \"Item classification identifier\" (BT-158) mit dem Wert \
+     'CVD' angegeben ist, muss in derselben Rechnungszeile genau ein \"Item attribute name\" \
+     (BT-160) mit dem Wert 'cva' vorhanden sein.",
     |inv, f| {
         for (i, line) in inv.lines.iter().enumerate() {
             if cvd_classifications(&line.item) > 0 && cva_attributes(&line.item) != 1 {
@@ -862,8 +881,9 @@ pub mod cvd {
     });
 
     cvd_rule!(BR_DE_CVD_06_B, "BR-DE-CVD-06-b", terms: [BtId(158), BtId(160)],
-    "Wenn BT-160 mit dem Wert 'cva' angegeben ist, muss in derselben Rechnungsposition genau ein \
-     BT-158 mit dem Scheme identifier 'CVD' angegeben sein.",
+    "Wenn \"Item attribute name\" (BT-160) mit dem Wert 'cva' angegeben ist, muss in \
+     derselben Rechnungszeile genau ein \"Item classification identifier\" (BT-158) mit dem \
+     Scheme identifier 'CVD' vorhanden sein.",
     |inv, f| {
         for (i, line) in inv.lines.iter().enumerate() {
             if cva_attributes(&line.item) > 0 && cvd_classifications(&line.item) != 1 {
@@ -874,7 +894,7 @@ pub mod cvd {
 
     cvd_rule!(BR_TMP_CVD_01, "BR-TMP-CVD-01", terms: [BtId(158)],
     "Das Bildungsschema für \"Item classification identifier\" (BT-158) ist aus der Codeliste \
-     UNTDID 7143, erweitert um 'CVD'.",
+     UNTDID 7143 zu wählen.",
     |inv, f| {
         for (i, line) in inv.lines.iter().enumerate() {
             for id in &line.item.classification_identifiers {
@@ -966,21 +986,27 @@ pub mod extension {
     }
 
     dex!(BR_DEX_01, "BR-DEX-01", Fatal, terms: [BtId(125)],
-    "Das Element \"Attached Document\" (BT-125) benutzt einen nicht zulässigen MIME-Code. Im Falle \
-     einer Extension ist zusätzlich 'application/xml' zulässig.",
+    "Das Element \"Attached Document\" (BT-125) benutzt einen nicht zulässigen MIME-Code: \
+     BT-125. Im Falle einer Extension darf zusätzlich zu der Liste der mime codes (definiert \
+     in Abschnitt 8.2, \"Binary Object\") der MIME-Code application/xml genutzt werden.",
     |inv, f| {
         for (i, doc) in inv.attachments.iter().enumerate() {
             if let Some(a) = &doc.attachment
                 && !EXTENSION_MIME_CODES.contains(&a.mime_code())
             {
-                f.at(Path::at_term(Group::Attachment, i, BtId(125)));
+                // The value KoSIT's message interpolates, Debug-escaped.
+                f.at_with_hint(
+                    Path::at_term(Group::Attachment, i, BtId(125)),
+                    format!("the MIME code is {:?}", a.mime_code()),
+                );
             }
         }
     });
 
     dex!(BR_DEX_02, "BR-DEX-02", Warning, terms: [BtId(131)],
-    "Der Wert von \"Invoice line net amount\" (BT-131) einer INVOICE LINE (BG-25) oder einer SUB \
-     INVOICE LINE (BG-DEX-01) soll der Summe der Beträge ihrer Sub Invoice Lines entsprechen.",
+    "Der Wert von \"Invoice line net amount\" (BT-131) einer \"INVOICE LINE\" (BG-25) oder \
+     einer \"SUB INVOICE LINE\" (BG-DEX-01) soll der Summe der \"Invoice line net amount\" \
+     (BT-131) der direkt darunterliegenden \"SUB INVOICE LINE\" (BG-DEX-01) entsprechen.",
     |inv, f| {
         for (i, line) in inv.lines.iter().enumerate() {
             let subs = inv.extensions.sub_lines(i);
@@ -1019,7 +1045,7 @@ pub mod extension {
     }
 
     dex!(BR_DEX_03, "BR-DEX-03", Fatal, terms: [BtId(151)],
-    "Eine Sub Invoice Line (BG-DEX-01) muss genau eine SUB INVOICE LINE VAT INFORMATION \
+    "Eine Sub Invoice Line (BG-DEX-01) muss genau eine \"SUB INVOICE LINE VAT INFORMATION\" \
      (BG-DEX-06) enthalten.",
     |inv, f| {
         fn walk(nodes: &[SubInvoiceLine], i: usize, f: &mut Findings<'_>) {
@@ -1036,8 +1062,8 @@ pub mod extension {
     });
 
     dex!(BR_DEX_04, "BR-DEX-04", Fatal, terms: [BtId(29), BtId(46), BtId(60)],
-    "Any scheme identifier in cac:PartyIdentification MUST be coded using one of the ISO 6523 ICD \
-     list, extended by the DiGA codes.",
+    "Any scheme identifier in Seller identifier (BT-29), Buyer identifier (BT-46) or Payee \
+     identifier (BT-60) MUST be coded using one of the ISO 6523 ICD list.",
     |inv, f| {
         // Replaces `BR-CL-10`, keeping its context and its `SEPA` exception
         // for the seller and payee.
@@ -1064,8 +1090,9 @@ pub mod extension {
     });
 
     dex!(BR_DEX_05, "BR-DEX-05", Fatal, terms: [BtId(30), BtId(47), BtId(61)],
-    "Any scheme identifier in cac:PartyLegalEntity MUST be coded using one of the ISO 6523 ICD \
-     list, extended by the DiGA codes.",
+    "Any scheme identifier in Seller legal registration identifier (BT-30), Buyer legal \
+     registration identifier (BT-47) or Payee legal registration identifier (BT-61) MUST be \
+     coded using one of the ISO 6523 ICD list.",
     |inv, f| {
         // `BR-CL-11`'s context plus the DiGA codes; no `SEPA` exception.
         for (g, party) in [(Group::Seller, &inv.seller), (Group::Buyer, &inv.buyer)] {
@@ -1090,8 +1117,8 @@ pub mod extension {
     });
 
     dex!(BR_DEX_06, "BR-DEX-06", Fatal, terms: [BtId(157)],
-    "Any scheme identifier in cac:StandardItemIdentification MUST be coded using one of the ISO \
-     6523 ICD list, extended by the DiGA codes.",
+    "Any scheme identifier in Item standard identifier (BT-157) MUST be coded using one of \
+     the ISO 6523 ICD list.",
     |inv, f| {
         for (i, line) in inv.lines.iter().enumerate() {
             if line
@@ -1107,8 +1134,8 @@ pub mod extension {
     });
 
     dex!(BR_DEX_07, "BR-DEX-07", Fatal, terms: [BtId(34), BtId(49)],
-    "Any scheme identifier for an Endpoint Identifier MUST belong to the CEF EAS code list, \
-     extended by the DiGA codes.",
+    "Any scheme identifier for an Endpoint Identifier in Seller electronic address (BT-34) or \
+     Buyer electronic address (BT-49) MUST belong to the CEF EAS code list.",
     |inv, f| {
         for (g, party) in [(Group::Seller, &inv.seller), (Group::Buyer, &inv.buyer)] {
             if party
@@ -1123,8 +1150,8 @@ pub mod extension {
     });
 
     dex!(BR_DEX_08, "BR-DEX-08", Fatal, terms: [BtId(71)],
-    "Any scheme identifier for a Delivery location identifier MUST be coded using one of the ISO \
-     6523 ICD list, extended by the DiGA codes.",
+    "Any scheme identifier for a Delivery location identifier in Deliver to location \
+     identifier (BT-71) MUST be coded using one of the ISO 6523 ICD list.",
     |inv, f| {
         if inv
             .delivery
@@ -1172,24 +1199,24 @@ pub mod extension {
         "BR-DEX-10",
         "BT-DEX-001",
         payment_type,
-        "Das Element \"Third party payment type\" (BT-DEX-001) muss übermittelt werden, wenn die \
-         Gruppe THIRD PARTY PAYMENT (BG-DEX-09) übermittelt wird."
+        "Das Element \"Third party payment type\" BT-DEX-001 muss übermittelt werden, wenn die \
+         Gruppe \"THIRD PARTY PAYMENT\" (BG-DEX-09) übermittelt wird."
     );
     third_party_term!(
         BR_DEX_11,
         "BR-DEX-11",
         "BT-DEX-002",
         amount,
-        "Das Element \"Third party payment amount\" (BT-DEX-002) muss übermittelt werden, wenn die \
-         Gruppe THIRD PARTY PAYMENT (BG-DEX-09) übermittelt wird."
+        "Das Element \"Third party payment amount\" BT-DEX-002 muss übermittelt werden, wenn die \
+         Gruppe \"THIRD PARTY PAYMENT\" (BG-DEX-09) übermittelt wird."
     );
     third_party_term!(
         BR_DEX_12,
         "BR-DEX-12",
         "BT-DEX-003",
         description,
-        "Das Element \"Third party payment description\" (BT-DEX-003) muss übermittelt werden, \
-         wenn die Gruppe THIRD PARTY PAYMENT (BG-DEX-09) übermittelt wird."
+        "Das Element \"Third party payment description\" BT-DEX-003 muss übermittelt werden, wenn \
+         die Gruppe \"THIRD PARTY PAYMENT\" (BG-DEX-09) übermittelt wird."
     );
 
     macro_rules! dex_by_type {
@@ -1211,14 +1238,16 @@ pub mod extension {
     dex_by_type!(
         BR_DEX_13,
         "BR-DEX-13",
-        "Die maximale Anzahl zulässiger Nachkommastellen für BT-DEX-002 ist 2.",
+        "Die maximale Anzahl zulässiger Nachkommastellen für das Element \"Third party payment \
+         amount\" (BT-DEX-002) ist 2.",
         "`InvoiceAmount` is `i64` minor units — a third decimal cannot be written down. Same \
          disposition as the `BR-DEC-*` family."
     );
     dex_by_type!(
         BR_DEX_14,
         "BR-DEX-14",
-        "Die Währungsangabe von BT-DEX-002 muss BT-5 entsprechen.",
+        "Die Währungsangabe von \"Third party payment amount\" BT-DEX-002 muss BT-5 (\"Invoice \
+         currency code\") entsprechen.",
         "Every amount in the model is implicitly in BT-5; there is no per-amount `@currencyID`. \
          Same disposition as `BR-CL-03`."
     );

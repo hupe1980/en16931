@@ -51,9 +51,11 @@ target
 # `git status` does not list an ignored file, so nothing pointed at the cause.
 /NOTES.md
 /notes/
-# Correspondence drafted for another project's maintainers. Written here because
-# this is where the evidence is; not part of this repository's documentation.
+# Correspondence with other projects: `FEEDBACK_<crate>.md` drafted here for its
+# maintainers (this is where the evidence is), `<CRATE>_FEEDBACK.md` received from
+# them. Neither is part of this repository's documentation.
 /FEEDBACK_*.md
+/*_FEEDBACK.md
 .DS_Store
 # Python bytecode from codegen/
 __pycache__/

@@ -34,7 +34,7 @@ exist*. The [CLI page](@/docs/cli.md) covers every subcommand.
 
 ```toml
 [dependencies]
-en16931 = "0.10"
+en16931 = "0.11"
 rust_decimal = "1"
 ```
 
@@ -45,7 +45,7 @@ a browser without leaving the client.
 Add the syntax layer only if a document has to cross a wire:
 
 ```toml
-en16931-formats = { version = "0.10", features = ["ubl", "cii"] }
+en16931-formats = { version = "0.11", features = ["ubl", "cii"] }
 ```
 
 ## A first invoice
@@ -70,7 +70,7 @@ let buyer = Party::new(
     .with_electronic_address(Identifier::eas("991-01234-56", "0204")?);
 
 let invoice = Invoice::builder(
-        "urn:cen.eu:en16931:2017",       // BT-24 — which rule set applies
+        &profiles::EN16931,             // BT-24 — and BT-23, where the profile needs it
         "R-2026-0001",                   // BT-1
         Date::parse("2026-07-31")?,      // BT-2
         "380",                           // BT-3 — commercial invoice
@@ -166,7 +166,8 @@ assert_eq!(rules::explain("br-1").map(|r| r.id.as_str()), Some("BR-01"));
 ## Then a profile
 
 Plain `validate` runs core EN 16931. A German public-sector invoice must also
-satisfy XRechnung, and that is a different call — or, better, a *proof*:
+satisfy XRechnung. Start it from that profile — `Invoice::builder(&profiles::XRECHNUNG, …)`
+sets BT-24 and the Peppol BT-23 XRechnung requires — and check it with a *proof*:
 
 ```rust
 use en16931::profiles::XRechnung;

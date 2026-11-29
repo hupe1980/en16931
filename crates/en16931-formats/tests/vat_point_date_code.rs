@@ -37,7 +37,7 @@ fn invoice(bt8: &str) -> Invoice {
         ..Default::default()
     };
     let mut inv = Invoice::builder(
-        en16931::profiles::EN16931.specification_id,
+        &en16931::profiles::EN16931,
         "BT8-1",
         Date::parse("2026-07-31").expect("date"),
         "380",

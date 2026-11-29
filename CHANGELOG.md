@@ -14,6 +14,54 @@ Before 1.0, a minor release may break; every break is listed here.
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-11-29
+
+Findings say what the authority says, about the term that is wrong, and an
+invoice starts from its profile. Prompted by a consumer's feedback on 0.10.1.
+
+### Breaking
+
+- `Invoice::builder` takes a `&Profile` instead of a BT-24 string:
+  `Invoice::builder(&profiles::XRECHNUNG, "R-1", date, "380", "EUR")`. BT-24 is
+  the profile's; BT-23 is `profiles::PEPPOL_BILLING_PROCESS` for every profile
+  that runs `PEPPOL-EN16931-R001` (XRechnung and Peppol BIS). An unregistered
+  BT-24 is set on the built invoice.
+- `PaymentInstructions::sepa_direct_debit` requires the debited account
+  (BT-91, `BR-DE-31`): `debited_account: impl Into<String>`.
+- `Restriction`'s variants carry `text`, the KoSIT assert; a restriction's
+  finding message is that text.
+- Every rule and restriction message is its authority's assert text, verbatim,
+  in the authority's language — KoSIT's `BR-DE-*` in German. The VAT category
+  rows, the Peppol VATEX rules (`P0104` … `P0111`) and several KoSIT and CEN
+  texts were paraphrases. Where an assert interpolates XPath, the message names
+  the business term.
+- The `-02/-03/-04` rows of every VAT category report the side that fails:
+  a missing buyer identifier at `BG-7/BT-48`, not at the seller's BT-31. `O`
+  reports each identifier it forbids. `BR-B-01` reports the non-Italian party's
+  country, `BR-CL-24` the attachment's BT-125, `PEPPOL-EN16931-R061` BT-89, and
+  `R041`/`R042` a line's own base or percentage term.
+- `zugferd::embed`'s default `/ModDate` is BT-2 at 00:00 UTC, not the time of
+  the call: the same invoice embeds to the same bytes.
+- The `billing` feature depends on `billing` 0.17.
+- The `chrono` feature is removed: `chrono` is unmaintained with no safe
+  release (RUSTSEC-2026-0543). Use the `time` feature, or `Date::new` and
+  `year()` / `month()` / `day()`.
+
+### Added
+
+- `profiles::PEPPOL_BILLING_PROCESS`, `Profile::runs(rule)` and
+  `Identifier::email(address)` (EAS `EM`).
+- `PEPPOL-EN16931-R001` names the value it wants in its hint; `BR-DEX-01` names
+  the inadmissible MIME code in its hint.
+- Every category rule declares the terms it reads, so `rules --term BT-48` and
+  `explain` find `BR-AE-02` and its siblings.
+
+### Fixed
+
+- No library reads the clock; a workspace lint holds it.
+- `url` 2.5.9 in the test harness (RUSTSEC-2026-0592; dev-only, via
+  `testcontainers`).
+
 ## [0.10.1] — 2026-11-07
 
 No rule passes or panics any more because its arithmetic left the `Decimal`

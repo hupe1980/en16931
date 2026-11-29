@@ -148,8 +148,8 @@ pub struct EmbedOptions {
     pub relationship: Relationship,
     /// The document metadata; [`Metadata::derived`] from the invoice when `None`.
     pub metadata: Option<Metadata>,
-    /// The embedded file's `/ModDate`; the time of the call when `None`. Fix it
-    /// for byte-identical output from identical input.
+    /// The embedded file's `/ModDate`; BT-2 at 00:00 UTC when `None`. The clock
+    /// is never read, so the same invoice always embeds to the same bytes.
     pub modified: Option<SystemTime>,
 }
 
@@ -326,10 +326,7 @@ pub fn embed<P: Embeddable>(
     let compressed = deflate(&payload);
     let mut params = Dictionary::new();
     params.set("Size", Object::Integer(len(payload.len())));
-    params.set(
-        "ModDate",
-        text(&pdf_date(options.modified.unwrap_or_else(SystemTime::now))),
-    );
+    params.set("ModDate", text(&modified(options, invoice.invoice())));
     let mut file = Dictionary::new();
     file.set("Type", Object::Name(b"EmbeddedFile".to_vec()));
     file.set("Subtype", Object::Name(b"text/xml".to_vec()));
@@ -461,6 +458,22 @@ fn deflate(bytes: &[u8]) -> Vec<u8> {
     // Writing into a `Vec` cannot fail.
     let _ = z.write_all(bytes);
     z.finish().unwrap_or_default()
+}
+
+/// `/ModDate`: [`EmbedOptions::modified`], else BT-2 at 00:00 UTC — never the
+/// clock, so one invoice embeds to one byte sequence.
+fn modified(options: &EmbedOptions, invoice: &en16931::Invoice) -> String {
+    match (options.modified, invoice.issue_date) {
+        (Some(t), _) => pdf_date(t),
+        (None, Some(d)) => format!(
+            "D:{:04}{:02}{:02}000000+00'00'",
+            d.year(),
+            d.month(),
+            d.day()
+        ),
+        // BT-2 is mandatory (`BR-03`), so a `Validated` invoice has it.
+        (None, None) => pdf_date(SystemTime::UNIX_EPOCH),
+    }
 }
 
 /// `D:YYYYMMDDHHmmSS+00'00'`, in UTC.

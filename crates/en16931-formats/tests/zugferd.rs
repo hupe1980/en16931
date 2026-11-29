@@ -1,4 +1,8 @@
 #![cfg(feature = "zugferd")]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test bounds how long a hostile input may take"
+)]
 
 //! ZUGFeRD / Factur-X extraction, against PDFs built in the test rather than
 //! checked in, so each case's structure is visible in the source.

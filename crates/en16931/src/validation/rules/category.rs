@@ -248,18 +248,41 @@ pub fn check_identifiers(
     let buyer_vat = inv.buyer.vat_identifier.is_some();
     let buyer_legal = inv.buyer.legal_registration.is_some();
 
-    let ok = match identifier_rule(p.category) {
-        IdentifierRule::SellerAny => seller_vat || seller_tax || rep_vat,
-        IdentifierRule::SellerVatOnly => seller_vat || rep_vat,
-        IdentifierRule::SellerAnyAndBuyer => {
-            (seller_vat || seller_tax || rep_vat) && (buyer_vat || buyer_legal)
+    let seller_at = Path::group_term(Group::Seller, crate::bt::BtId(31));
+    let buyer_at = Path::group_term(Group::Buyer, crate::bt::BtId(48));
+    // Each side is reported at its own term: a missing buyer identifier is
+    // the buyer's BT-48, never the seller's BT-31.
+    let (seller_ok, buyer_ok) = match identifier_rule(p.category) {
+        IdentifierRule::SellerAny => (seller_vat || seller_tax || rep_vat, true),
+        IdentifierRule::SellerVatOnly => (seller_vat || rep_vat, true),
+        IdentifierRule::SellerAnyAndBuyer => (
+            seller_vat || seller_tax || rep_vat,
+            buyer_vat || buyer_legal,
+        ),
+        IdentifierRule::SellerVatAndBuyerVat => (seller_vat || rep_vat, buyer_vat),
+        // The only row phrased as a prohibition: each present identifier is
+        // reported where it stands.
+        IdentifierRule::NoneAllowed => {
+            if seller_vat {
+                f.at(seller_at);
+            }
+            if rep_vat {
+                f.at(Path::group_term(
+                    Group::TaxRepresentative,
+                    crate::bt::BtId(63),
+                ));
+            }
+            if buyer_vat {
+                f.at(buyer_at);
+            }
+            return;
         }
-        IdentifierRule::SellerVatAndBuyerVat => (seller_vat || rep_vat) && buyer_vat,
-        // The only row phrased as a prohibition.
-        IdentifierRule::NoneAllowed => !seller_vat && !rep_vat && !buyer_vat,
     };
-    if !ok {
-        f.at(Path::group_term(Group::Seller, bt::SELLER_VAT_ID));
+    if !seller_ok {
+        f.at(seller_at);
+    }
+    if !buyer_ok {
+        f.at(buyer_at);
     }
 }
 
@@ -365,25 +388,25 @@ pub fn check_exemption_reason(inv: &Invoice, p: CategoryProfile, f: &mut Finding
 /// Emit one [`Rule`] per (family, row), each with its real id.
 macro_rules! family {
     // `expr`, not `literal`: ids and texts are built with `concat!`.
-    ($konst:ident, $id:expr, $cat:ident, $checker:ident, $text:expr) => {
+    ($konst:ident, $id:expr, $cat:ident, $checker:ident, $text:expr, [$($t:expr),*]) => {
         #[doc = $text]
         pub static $konst: Rule = Rule {
             id: RuleId::new($id),
             severity: Severity::Fatal,
             text: $text,
-            terms: &[],
+            terms: &[$($t),*],
             source: Source::Both,
             eval: |inv, f| $checker(inv, profile(VatCategory::$cat), f),
         };
     };
     // The three-context rows: `-02/-03/-04` and `-05/-06/-07`.
-    ($konst:ident, $id:expr, $cat:ident, $checker:ident, $ctx:ident, $text:expr) => {
+    ($konst:ident, $id:expr, $cat:ident, $checker:ident, $ctx:ident, $text:expr, [$($t:expr),*]) => {
         #[doc = $text]
         pub static $konst: Rule = Rule {
             id: RuleId::new($id),
             severity: Severity::Fatal,
             text: $text,
-            terms: &[],
+            terms: &[$($t),*],
             source: Source::Both,
             eval: |inv, f| $checker(inv, profile(VatCategory::$cat), RateContext::$ctx, f),
         };
@@ -392,48 +415,41 @@ macro_rules! family {
 
 /// Emit all ten rows of one category's table.
 macro_rules! category_family {
-    ($cat:ident, $prefix:literal, $konsts:ident) => {
-        /// One VAT category's ten rows. Public so a caller can name a single
-        /// rule — `category::s::R08` is `BR-S-08`.
+    (
+        $cat:ident, $prefix:literal, $konsts:ident,
+        ids: [$($id:literal),*],
+        texts: [$t01:literal, $t02:literal, $t03:literal, $t04:literal, $t05:literal,
+                $t06:literal, $t07:literal, $t08:literal, $t09:literal, $t10:literal $(,)?]
+    ) => {
+        /// One VAT category's ten rows, each with CEN's text. Public so a caller
+        /// can name a single rule — `category::s::R08` is `BR-S-08`.
         pub mod $konsts {
             use super::*;
 
-            family!(R01, concat!($prefix, "-01"), $cat, check_groups, concat!(
-                "An Invoice that contains an Invoice line (BG-25), a Document level allowance \
-                 (BG-20) or a Document level charge (BG-21) with this VAT category shall contain \
-                 the required number of VAT breakdown (BG-23) groups for it. [", $prefix, "-01]"));
+            family!(R01, concat!($prefix, "-01"), $cat, check_groups, $t01,
+                [crate::bt::BtId(118), crate::bt::BtId(151), crate::bt::BtId(95), crate::bt::BtId(102)]);
 
-            family!(R02, concat!($prefix, "-02"), $cat, check_identifiers, Line, concat!(
-                "An Invoice that contains an Invoice line (BG-25) in this VAT category shall \
-                 contain the tax identifiers the category requires. [", $prefix, "-02]"));
-            family!(R03, concat!($prefix, "-03"), $cat, check_identifiers, Allowance, concat!(
-                "An Invoice that contains a Document level allowance (BG-20) in this VAT category \
-                 shall contain the tax identifiers the category requires. [", $prefix, "-03]"));
-            family!(R04, concat!($prefix, "-04"), $cat, check_identifiers, Charge, concat!(
-                "An Invoice that contains a Document level charge (BG-21) in this VAT category \
-                 shall contain the tax identifiers the category requires. [", $prefix, "-04]"));
+            // `ids`: the tax identifiers this category's `-02/-03/-04` read.
+            family!(R02, concat!($prefix, "-02"), $cat, check_identifiers, Line, $t02,
+                [$(crate::bt::BtId($id),)* crate::bt::BtId(151)]);
+            family!(R03, concat!($prefix, "-03"), $cat, check_identifiers, Allowance, $t03,
+                [$(crate::bt::BtId($id),)* crate::bt::BtId(95)]);
+            family!(R04, concat!($prefix, "-04"), $cat, check_identifiers, Charge, $t04,
+                [$(crate::bt::BtId($id),)* crate::bt::BtId(102)]);
 
-            family!(R05, concat!($prefix, "-05"), $cat, check_rate, Line, concat!(
-                "In an Invoice line (BG-25) in this VAT category the Invoiced item VAT rate \
-                 (BT-152) shall satisfy the category's rate rule. [", $prefix, "-05]"));
-            family!(R06, concat!($prefix, "-06"), $cat, check_rate, Allowance, concat!(
-                "In a Document level allowance (BG-20) in this VAT category the VAT rate (BT-96) \
-                 shall satisfy the category's rate rule. [", $prefix, "-06]"));
-            family!(R07, concat!($prefix, "-07"), $cat, check_rate, Charge, concat!(
-                "In a Document level charge (BG-21) in this VAT category the VAT rate (BT-103) \
-                 shall satisfy the category's rate rule. [", $prefix, "-07]"));
+            family!(R05, concat!($prefix, "-05"), $cat, check_rate, Line, $t05,
+                [crate::bt::BtId(152), crate::bt::BtId(151)]);
+            family!(R06, concat!($prefix, "-06"), $cat, check_rate, Allowance, $t06,
+                [crate::bt::BtId(96), crate::bt::BtId(95)]);
+            family!(R07, concat!($prefix, "-07"), $cat, check_rate, Charge, $t07,
+                [crate::bt::BtId(103), crate::bt::BtId(102)]);
 
-            family!(R08, concat!($prefix, "-08"), $cat, check_taxable_amount, concat!(
-                "The VAT category taxable amount (BT-116) shall equal the sum of Invoice line net \
-                 amounts (BT-131) plus document level charges (BT-99) minus document level \
-                 allowances (BT-92) in this VAT category. [", $prefix, "-08]"));
-            family!(R09, concat!($prefix, "-09"), $cat, check_tax_amount, concat!(
-                "The VAT category tax amount (BT-117) in a VAT breakdown (BG-23) with this VAT \
-                 category shall satisfy the category's tax rule. [", $prefix, "-09]"));
-            family!(R10, concat!($prefix, "-10"), $cat, check_exemption_reason, concat!(
-                "A VAT breakdown (BG-23) with this VAT category shall have, or shall not have, a \
-                 VAT exemption reason code (BT-121) or text (BT-120) as the category requires. [",
-                $prefix, "-10]"));
+            family!(R08, concat!($prefix, "-08"), $cat, check_taxable_amount, $t08,
+                [crate::bt::BtId(116), crate::bt::BtId(118), crate::bt::BtId(119), crate::bt::BtId(131), crate::bt::BtId(92), crate::bt::BtId(99)]);
+            family!(R09, concat!($prefix, "-09"), $cat, check_tax_amount, $t09,
+                [crate::bt::BtId(117), crate::bt::BtId(116), crate::bt::BtId(118), crate::bt::BtId(119)]);
+            family!(R10, concat!($prefix, "-10"), $cat, check_exemption_reason, $t10,
+                [crate::bt::BtId(120), crate::bt::BtId(121), crate::bt::BtId(118)]);
 
             /// All ten rows of this family.
             pub static ALL: &[&Rule] =
@@ -442,15 +458,336 @@ macro_rules! category_family {
     };
 }
 
-category_family!(Standard, "BR-S", s);
-category_family!(ZeroRated, "BR-Z", z);
-category_family!(Exempt, "BR-E", e);
-category_family!(ReverseCharge, "BR-AE", ae);
-category_family!(IntraCommunity, "BR-IC", ic);
-category_family!(Export, "BR-G", g);
-category_family!(OutOfScope, "BR-O", o);
-category_family!(CanaryIslands, "BR-IG", ig);
-category_family!(CeutaMelilla, "BR-IP", ip);
+category_family!(Standard, "BR-S", s, ids: [31, 32, 63], texts: [
+        "An Invoice that contains an Invoice line (BG-25), a Document level allowance (BG-20) \
+         or a Document level charge (BG-21) where the VAT category code (BT-151, BT-95 or \
+         BT-102) is \"Standard rated\" shall contain in the VAT breakdown (BG-23) at least \
+         one VAT category code (BT-118) equal with \"Standard rated\".",
+        "An Invoice that contains an Invoice line (BG-25) where the Invoiced item VAT \
+         category code (BT-151) is \"Standard rated\" shall contain the Seller VAT Identifier \
+         (BT-31), the Seller tax registration identifier (BT-32) and/or the Seller tax \
+         representative VAT identifier (BT-63).",
+        "An Invoice that contains a Document level allowance (BG-20) where the Document level \
+         allowance VAT category code (BT-95) is \"Standard rated\" shall contain the Seller \
+         VAT Identifier (BT-31), the Seller tax registration identifier (BT-32) and/or the \
+         Seller tax representative VAT identifier (BT-63).",
+        "An Invoice that contains a Document level charge (BG-21) where the Document level \
+         charge VAT category code (BT-102) is \"Standard rated\" shall contain the Seller VAT \
+         Identifier (BT-31), the Seller tax registration identifier (BT-32) and/or the Seller \
+         tax representative VAT identifier (BT-63).",
+        "In an Invoice line (BG-25) where the Invoiced item VAT category code (BT-151) is \
+         \"Standard rated\" the Invoiced item VAT rate (BT-152) shall be greater than zero.",
+        "In a Document level allowance (BG-20) where the Document level allowance VAT \
+         category code (BT-95) is \"Standard rated\" the Document level allowance VAT rate \
+         (BT-96) shall be greater than zero.",
+        "In a Document level charge (BG-21) where the Document level charge VAT category code \
+         (BT-102) is \"Standard rated\" the Document level charge VAT rate (BT-103) shall be \
+         greater than zero.",
+        "For each different value of VAT category rate (BT-119) where the VAT category code \
+         (BT-118) is \"Standard rated\", the VAT category taxable amount (BT-116) in a VAT \
+         breakdown (BG-23) shall equal the sum of Invoice line net amounts (BT-131) plus the \
+         sum of document level charge amounts (BT-99) minus the sum of document level \
+         allowance amounts (BT-92) where the VAT category code (BT-151, BT-102, BT-95) is \
+         \"Standard rated\" and the VAT rate (BT-152, BT-103, BT-96) equals the VAT category \
+         rate (BT-119).",
+        "The VAT category tax amount (BT-117) in a VAT breakdown (BG-23) where VAT category \
+         code (BT-118) is \"Standard rated\" shall equal the VAT category taxable amount \
+         (BT-116) multiplied by the VAT category rate (BT-119).",
+        "A VAT breakdown (BG-23) with VAT Category code (BT-118) \"Standard rate\" shall not \
+         have a VAT exemption reason code (BT-121) or VAT exemption reason text (BT-120).",
+]);
+category_family!(ZeroRated, "BR-Z", z, ids: [31, 32, 63], texts: [
+        "An Invoice that contains an Invoice line (BG-25), a Document level allowance (BG-20) \
+         or a Document level charge (BG-21) where the VAT category code (BT-151, BT-95 or \
+         BT-102) is \"Zero rated\" shall contain in the VAT breakdown (BG-23) exactly one VAT \
+         category code (BT-118) equal with \"Zero rated\".",
+        "An Invoice that contains an Invoice line where the Invoiced item VAT category code \
+         (BT-151) is \"Zero rated\" shall contain the Seller VAT Identifier (BT-31), the \
+         Seller tax registration identifier (BT-32) and/or the Seller tax representative VAT \
+         identifier (BT-63).",
+        "An Invoice that contains a Document level allowance (BG-20) where the Document level \
+         allowance VAT category code (BT-95) is \"Zero rated\" shall contain the Seller VAT \
+         Identifier (BT-31), the Seller tax registration identifier (BT-32) and/or the Seller \
+         tax representative VAT identifier (BT-63).",
+        "An Invoice that contains a Document level charge where the Document level charge VAT \
+         category code (BT-102) is \"Zero rated\" shall contain the Seller VAT Identifier \
+         (BT-31), the Seller tax registration identifier (BT-32) and/or the Seller tax \
+         representative VAT identifier (BT-63).",
+        "In an Invoice line (BG-25) where the Invoiced item VAT category code (BT-151) is \
+         \"Zero rated\" the Invoiced item VAT rate (BT-152) shall be 0 (zero).",
+        "In a Document level allowance (BG-20) where the Document level allowance VAT \
+         category code (BT-95) is \"Zero rated\" the Document level allowance VAT rate \
+         (BT-96) shall be 0 (zero).",
+        "In a Document level charge (BG-21) where the Document level charge VAT category code \
+         (BT-102) is \"Zero rated\" the Document level charge VAT rate (BT-103) shall be 0 \
+         (zero).",
+        "In a VAT breakdown (BG-23) where VAT category code (BT-118) is \"Zero rated\" the \
+         VAT category taxable amount (BT-116) shall equal the sum of Invoice line net amount \
+         (BT-131) minus the sum of Document level allowance amounts (BT-92) plus the sum of \
+         Document level charge amounts (BT-99) where the VAT category codes (BT-151, BT-95, \
+         BT-102) are \"Zero rated\".",
+        "The VAT category tax amount (BT-117) in a VAT breakdown (BG-23) where VAT category \
+         code (BT-118) is \"Zero rated\" shall equal 0 (zero).",
+        "A VAT breakdown (BG-23) with VAT Category code (BT-118) \"Zero rated\" shall not \
+         have a VAT exemption reason code (BT-121) or VAT exemption reason text (BT-120).",
+]);
+category_family!(Exempt, "BR-E", e, ids: [31, 32, 63], texts: [
+        "An Invoice that contains an Invoice line (BG-25), a Document level allowance (BG-20) \
+         or a Document level charge (BG-21) where the VAT category code (BT-151, BT-95 or \
+         BT-102) is \"Exempt from VAT\" shall contain exactly one VAT breakdown (BG-23) with \
+         the VAT category code (BT-118) equal to \"Exempt from VAT\".",
+        "An Invoice that contains an Invoice line (BG-25) where the Invoiced item VAT \
+         category code (BT-151) is \"Exempt from VAT\" shall contain the Seller VAT \
+         Identifier (BT-31), the Seller tax registration identifier (BT-32) and/or the Seller \
+         tax representative VAT identifier (BT-63).",
+        "An Invoice that contains a Document level allowance (BG-20) where the Document level \
+         allowance VAT category code (BT-95) is \"Exempt from VAT\" shall contain the Seller \
+         VAT Identifier (BT-31), the Seller tax registration identifier (BT-32) and/or the \
+         Seller tax representative VAT identifier (BT-63).",
+        "An Invoice that contains a Document level charge (BG-21) where the Document level \
+         charge VAT category code (BT-102) is \"Exempt from VAT\" shall contain the Seller \
+         VAT Identifier (BT-31), the Seller tax registration identifier (BT-32) and/or the \
+         Seller tax representative VAT identifier (BT-63).",
+        "In an Invoice line (BG-25) where the Invoiced item VAT category code (BT-151) is \
+         \"Exempt from VAT\", the Invoiced item VAT rate (BT-152) shall be 0 (zero).",
+        "In a Document level allowance (BG-20) where the Document level allowance VAT \
+         category code (BT-95) is \"Exempt from VAT\", the Document level allowance VAT rate \
+         (BT-96) shall be 0 (zero).",
+        "In a Document level charge (BG-21) where the Document level charge VAT category code \
+         (BT-102) is \"Exempt from VAT\", the Document level charge VAT rate (BT-103) shall \
+         be 0 (zero).",
+        "In a VAT breakdown (BG-23) where the VAT category code (BT-118) is \"Exempt from \
+         VAT\" the VAT category taxable amount (BT-116) shall equal the sum of Invoice line \
+         net amounts (BT-131) minus the sum of Document level allowance amounts (BT-92) plus \
+         the sum of Document level charge amounts (BT-99) where the VAT category codes \
+         (BT-151, BT-95, BT-102) are \"Exempt from VAT\".",
+        "The VAT category tax amount (BT-117) In a VAT breakdown (BG-23) where the VAT \
+         category code (BT-118) equals \"Exempt from VAT\" shall equal 0 (zero).",
+        "A VAT breakdown (BG-23) with VAT Category code (BT-118) \"Exempt from VAT\" shall \
+         have a VAT exemption reason code (BT-121) or a VAT exemption reason text (BT-120).",
+]);
+category_family!(ReverseCharge, "BR-AE", ae, ids: [31, 32, 63, 47, 48], texts: [
+        "An Invoice that contains an Invoice line (BG-25), a Document level allowance (BG-20) \
+         or a Document level charge (BG-21) where the VAT category code (BT-151, BT-95 or \
+         BT-102) is \"Reverse charge\" shall contain in the VAT Breakdown (BG-23) exactly one \
+         VAT category code (BT-118) equal with \"VAT reverse charge\".",
+        "An Invoice that contains an Invoice line (BG-25) where the Invoiced item VAT \
+         category code (BT-151) is \"Reverse charge\" shall contain the Seller VAT Identifier \
+         (BT-31), the Seller Tax registration identifier (BT-32) and/or the Seller tax \
+         representative VAT identifier (BT-63) and the Buyer VAT identifier (BT-48) and/or \
+         the Buyer legal registration identifier (BT-47).",
+        "An Invoice that contains a Document level allowance (BG-20) where the Document level \
+         allowance VAT category code (BT-95) is \"Reverse charge\" shall contain the Seller \
+         VAT Identifier (BT-31), the Seller tax registration identifier (BT-32) and/or the \
+         Seller tax representative VAT identifier (BT-63) and the Buyer VAT identifier \
+         (BT-48) and/or the Buyer legal registration identifier (BT-47).",
+        "An Invoice that contains a Document level charge (BG-21) where the Document level \
+         charge VAT category code (BT-102) is \"Reverse charge\" shall contain the Seller VAT \
+         Identifier (BT-31), the Seller tax registration identifier (BT-32) and/or the Seller \
+         tax representative VAT identifier (BT-63) and the Buyer VAT identifier (BT-48) \
+         and/or the Buyer legal registration identifier (BT-47).",
+        "In an Invoice line (BG-25) where the Invoiced item VAT category code (BT-151) is \
+         \"Reverse charge\" the Invoiced item VAT rate (BT-152) shall be 0 (zero).",
+        "In a Document level allowance (BG-20) where the Document level allowance VAT \
+         category code (BT-95) is \"Reverse charge\" the Document level allowance VAT rate \
+         (BT-96) shall be 0 (zero).",
+        "In a Document level charge (BG-21) where the Document level charge VAT category code \
+         (BT-102) is \"Reverse charge\" the Document level charge VAT rate (BT-103) shall be \
+         0 (zero).",
+        "In a VAT breakdown (BG-23) where the VAT category code (BT-118) is \"Reverse \
+         charge\" the VAT category taxable amount (BT-116) shall equal the sum of Invoice \
+         line net amounts (BT-131) minus the sum of Document level allowance amounts (BT-92) \
+         plus the sum of Document level charge amounts (BT-99) where the VAT category codes \
+         (BT-151, BT-95, BT-102) are \"Reverse charge\".",
+        "The VAT category tax amount (BT-117) in a VAT breakdown (BG-23) where the VAT \
+         category code (BT-118) is \"Reverse charge\" shall be 0 (zero).",
+        "A VAT breakdown (BG-23) with VAT Category code (BT-118) \"Reverse charge\" shall \
+         have a VAT exemption reason code (BT-121), meaning \"Reverse charge\" or the VAT \
+         exemption reason text (BT-120) \"Reverse charge\" (or the equivalent standard text \
+         in another language).",
+]);
+category_family!(IntraCommunity, "BR-IC", ic, ids: [31, 63, 48], texts: [
+        "An Invoice that contains an Invoice line (BG-25), a Document level allowance (BG-20) \
+         or a Document level charge (BG-21) where the VAT category code (BT-151, BT-95 or \
+         BT-102) is \"Intra-community supply\" shall contain in the VAT breakdown (BG-23) \
+         exactly one VAT category code (BT-118) equal with \"Intra-community supply\".",
+        "An Invoice that contains an Invoice line (BG-25) where the Invoiced item VAT \
+         category code (BT-151) is \"Intra-community supply\" shall contain the Seller VAT \
+         Identifier (BT-31) or the Seller tax representative VAT identifier (BT-63) and the \
+         Buyer VAT identifier (BT-48).",
+        "An Invoice that contains a Document level allowance (BG-20) where the Document level \
+         allowance VAT category code (BT-95) is \"Intra-community supply\" shall contain the \
+         Seller VAT Identifier (BT-31) or the Seller tax representative VAT identifier \
+         (BT-63) and the Buyer VAT identifier (BT-48).",
+        "An Invoice that contains a Document level charge (BG-21) where the Document level \
+         charge VAT category code (BT-102) is \"Intra-community supply\" shall contain the \
+         Seller VAT Identifier (BT-31) or the Seller tax representative VAT identifier \
+         (BT-63) and the Buyer VAT identifier (BT-48).",
+        "In an Invoice line (BG-25) where the Invoiced item VAT category code (BT-151) is \
+         \"Intracommunity supply\" the Invoiced item VAT rate (BT-152) shall be 0 (zero).",
+        "In a Document level allowance (BG-20) where the Document level allowance VAT \
+         category code (BT-95) is \"Intra-community supply\" the Document level allowance VAT \
+         rate (BT-96) shall be 0 (zero).",
+        "In a Document level charge (BG-21) where the Document level charge VAT category code \
+         (BT-102) is \"Intra-community supply\" the Document level charge VAT rate (BT-103) \
+         shall be 0 (zero).",
+        "In a VAT breakdown (BG-23) where the VAT category code (BT-118) is \"Intra-community \
+         supply\" the VAT category taxable amount (BT-116) shall equal the sum of Invoice \
+         line net amounts (BT-131) minus the sum of Document level allowance amounts (BT-92) \
+         plus the sum of Document level charge amounts (BT-99) where the VAT category codes \
+         (BT-151, BT-95, BT-102) are \"Intra-community supply\".",
+        "The VAT category tax amount (BT-117) in a VAT breakdown (BG-23) where the VAT \
+         category code (BT-118) is \"Intra-community supply\" shall be 0 (zero).",
+        "A VAT breakdown (BG-23) with the VAT Category code (BT-118) \"Intra-community \
+         supply\" shall have a VAT exemption reason code (BT-121), meaning \"Intra-community \
+         supply\" or the VAT exemption reason text (BT-120) \"Intra-community supply\" (or \
+         the equivalent standard text in another language).",
+]);
+category_family!(Export, "BR-G", g, ids: [31, 63], texts: [
+        "An Invoice that contains an Invoice line (BG-25), a Document level allowance (BG-20) \
+         or a Document level charge (BG-21) where the VAT category code (BT-151, BT-95 or \
+         BT-102) is \"Export outside the EU\" shall contain in the VAT breakdown (BG-23) \
+         exactly one VAT category code (BT-118) equal with \"Export outside the EU\".",
+        "An Invoice that contains an Invoice line (BG-25) where the Invoiced item VAT \
+         category code (BT-151) is \"Export outside the EU\" shall contain the Seller VAT \
+         Identifier (BT-31) or the Seller tax representative VAT identifier (BT-63).",
+        "An Invoice that contains a Document level allowance (BG-20) where the Document level \
+         allowance VAT category code (BT-95) is \"Export outside the EU\" shall contain the \
+         Seller VAT Identifier (BT-31) or the Seller tax representative VAT identifier \
+         (BT-63).",
+        "An Invoice that contains a Document level charge (BG-21) where the Document level \
+         charge VAT category code (BT-102) is \"Export outside the EU\" shall contain the \
+         Seller VAT Identifier (BT-31) or the Seller tax representative VAT identifier \
+         (BT-63).",
+        "In an Invoice line (BG-25) where the Invoiced item VAT category code (BT-151) is \
+         \"Export outside the EU\" the Invoiced item VAT rate (BT-152) shall be 0 (zero).",
+        "In a Document level allowance (BG-20) where the Document level allowance VAT \
+         category code (BT-95) is \"Export outside the EU\" the Document level allowance VAT \
+         rate (BT-96) shall be 0 (zero).",
+        "In a Document level charge (BG-21) where the Document level charge VAT category code \
+         (BT-102) is \"Export outside the EU\" the Document level charge VAT rate (BT-103) \
+         shall be 0 (zero).",
+        "In a VAT breakdown (BG-23) where the VAT category code (BT-118) is \"Export outside \
+         the EU\" the VAT category taxable amount (BT-116) shall equal the sum of Invoice \
+         line net amounts (BT-131) minus the sum of Document level allowance amounts (BT-92) \
+         plus the sum of Document level charge amounts (BT-99) where the VAT category codes \
+         (BT-151, BT-95, BT-102) are \"Export outside the EU\".",
+        "The VAT category tax amount (BT-117) in a VAT breakdown (BG-23) where the VAT \
+         category code (BT-118) is \"Export outside the EU\" shall be 0 (zero).",
+        "A VAT breakdown (BG-23) with the VAT Category code (BT-118) \"Export outside the \
+         EU\" shall have a VAT exemption reason code (BT-121), meaning \"Export outside the \
+         EU\" or the VAT exemption reason text (BT-120) \"Export outside the EU\" (or the \
+         equivalent standard text in another language).",
+]);
+category_family!(OutOfScope, "BR-O", o, ids: [31, 63, 48], texts: [
+        "An Invoice that contains an Invoice line (BG-25), a Document level allowance (BG-20) \
+         or a Document level charge (BG-21) where the VAT category code (BT-151, BT-95 or \
+         BT-102) is \"Not subject to VAT\" shall contain exactly one VAT breakdown group \
+         (BG-23) with the VAT category code (BT-118) equal to \"Not subject to VAT\".",
+        "An Invoice that contains an Invoice line (BG-25) where the Invoiced item VAT \
+         category code (BT-151) is \"Not subject to VAT\" shall not contain the Seller VAT \
+         identifier (BT-31), the Seller tax representative VAT identifier (BT-63) or the \
+         Buyer VAT identifier (BT-48).",
+        "An Invoice that contains a Document level allowance (BG-20) where the Document level \
+         allowance VAT category code (BT-95) is \"Not subject to VAT\" shall not contain the \
+         Seller VAT identifier (BT-31), the Seller tax representative VAT identifier (BT-63) \
+         or the Buyer VAT identifier (BT-48).",
+        "An Invoice that contains a Document level charge (BG-21) where the Document level \
+         charge VAT category code (BT-102) is \"Not subject to VAT\" shall not contain the \
+         Seller VAT identifier (BT-31), the Seller tax representative VAT identifier (BT-63) \
+         or the Buyer VAT identifier (BT-48).",
+        "An Invoice line (BG-25) where the VAT category code (BT-151) is \"Not subject to \
+         VAT\" shall not contain an Invoiced item VAT rate (BT-152).",
+        "A Document level allowance (BG-20) where VAT category code (BT-95) is \"Not subject \
+         to VAT\" shall not contain a Document level allowance VAT rate (BT-96).",
+        "A Document level charge (BG-21) where the VAT category code (BT-102) is \"Not \
+         subject to VAT\" shall not contain a Document level charge VAT rate (BT-103).",
+        "In a VAT breakdown (BG-23) where the VAT category code (BT-118) is \" Not subject to \
+         VAT\" the VAT category taxable amount (BT-116) shall equal the sum of Invoice line \
+         net amounts (BT-131) minus the sum of Document level allowance amounts (BT-92) plus \
+         the sum of Document level charge amounts (BT-99) where the VAT category codes \
+         (BT-151, BT-95, BT-102) are \"Not subject to VAT\".",
+        "The VAT category tax amount (BT-117) in a VAT breakdown (BG-23) where the VAT \
+         category code (BT-118) is \"Not subject to VAT\" shall be 0 (zero).",
+        "A VAT breakdown (BG-23) with VAT Category code (BT-118) \" Not subject to VAT\" \
+         shall have a VAT exemption reason code (BT-121), meaning \" Not subject to VAT\" or \
+         a VAT exemption reason text (BT-120) \" Not subject to VAT\" (or the equivalent \
+         standard text in another language).",
+]);
+category_family!(CanaryIslands, "BR-IG", ig, ids: [31, 32, 63], texts: [
+        "An Invoice that contains an Invoice line (BG-25), a Document level allowance (BG-20) \
+         or a Document level charge (BG-21) where the VAT category code (BT-151, BT-95 or \
+         BT-102) is \"IGIC\" shall contain in the VAT breakdown (BG-23) at least one VAT \
+         category code (BT-118) equal with \"IGIC\".",
+        "An Invoice that contains an Invoice line (BG-25) where the Invoiced item VAT \
+         category code (BT-151) is \"IGIC\" shall contain the Seller VAT Identifier (BT-31), \
+         the Seller tax registration identifier (BT-32) and/or the Seller tax representative \
+         VAT identifier (BT-63).",
+        "An Invoice that contains a Document level allowance (BG-20) where the Document level \
+         allowance VAT category code (BT-95) is \"IGIC\" shall contain the Seller VAT \
+         Identifier (BT-31), the Seller tax registration identifier (BT-32) and/or the Seller \
+         tax representative VAT identifier (BT-63).",
+        "An Invoice that contains a Document level charge (BG-21) where the Document level \
+         charge VAT category code (BT-102) is \"IGIC\" shall contain the Seller VAT \
+         Identifier (BT-31), the Seller Tax registration identifier (BT-32) and/or the Seller \
+         tax representative VAT identifier (BT-63).",
+        "In an Invoice line (BG-25) where the Invoiced item VAT category code (BT-151) is \
+         \"IGIC\" the invoiced item VAT rate (BT-152) shall be 0 (zero) or greater than zero.",
+        "In a Document level allowance (BG-20) where the Document level allowance VAT \
+         category code (BT-95) is \"IGIC\" the Document level allowance VAT rate (BT-96) \
+         shall be 0 (zero) or greater than zero.",
+        "In a Document level charge (BG-21) where the Document level charge VAT category code \
+         (BT-102) is \"IGIC\" the Document level charge VAT rate (BT-103) shall be 0 (zero) \
+         or greater than zero.",
+        "For each different value of VAT category rate (BT-119) where the VAT category code \
+         (BT-118) is \"IGIC\", the VAT category taxable amount (BT-116) in a VAT breakdown \
+         (BG-23) shall equal the sum of Invoice line net amounts (BT-131) plus the sum of \
+         document level charge amounts (BT-99) minus the sum of document level allowance \
+         amounts (BT-92) where the VAT category code (BT-151, BT-102, BT-95) is \"IGIC\" and \
+         the VAT rate (BT-152, BT-103, BT-96) equals the VAT category rate (BT-119).",
+        "The VAT category tax amount (BT-117) in a VAT breakdown (BG-23) where VAT category \
+         code (BT-118) is \"IGIC\" shall equal the VAT category taxable amount (BT-116) \
+         multiplied by the VAT category rate (BT-119).",
+        "A VAT breakdown (BG-23) with VAT Category code (BT-118) \"IGIC\" shall not have a \
+         VAT exemption reason code (BT-121) or VAT exemption reason text (BT-120).",
+]);
+category_family!(CeutaMelilla, "BR-IP", ip, ids: [31, 32, 63], texts: [
+        "An Invoice that contains an Invoice line (BG-25), a Document level allowance (BG-20) \
+         or a Document level charge (BG-21) where the VAT category code (BT-151, BT-95 or \
+         BT-102) is \"IPSI\" shall contain in the VAT breakdown (BG-23) at least one VAT \
+         category code (BT-118) equal with \"IPSI\".",
+        "An Invoice that contains an Invoice line (BG-25) where the Invoiced item VAT \
+         category code (BT-151) is \"IPSI\" shall contain the Seller VAT Identifier (BT-31), \
+         the Seller tax registration identifier (BT-32) and/or the Seller tax representative \
+         VAT identifier (BT-63).",
+        "An Invoice that contains a Document level allowance (BG-20) where the Document level \
+         allowance VAT category code (BT-95) is \"IPSI\" shall contain the Seller VAT \
+         Identifier (BT-31), the Seller Tax registration identifier (BT-32) and/or the Seller \
+         tax representative VAT identifier (BT-63).",
+        "An Invoice that contains a Document level charge (BG-21) where the Document level \
+         charge VAT category code (BT-102) is \"IPSI\" shall contain the Seller VAT \
+         Identifier (BT-31), the Seller Tax registration identifier (BT-32) and/or the Seller \
+         tax representative VAT identifier (BT-63).",
+        "In an Invoice line (BG-25) where the Invoiced item VAT category code (BT-151) is \
+         \"IPSI\" the Invoiced item VAT rate (BT-152) shall be 0 (zero) or greater than zero.",
+        "In a Document level allowance (BG-20) where the Document level allowance VAT \
+         category code (BT-95) is \"IPSI\" the Document level allowance VAT rate (BT-96) \
+         shall be 0 (zero) or greater than zero.",
+        "In a Document level charge (BG-21) where the Document level charge VAT category code \
+         (BT-102) is \"IPSI\" the Document level charge VAT rate (BT-103) shall be 0 (zero) \
+         or greater than zero.",
+        "For each different value of VAT category rate (BT-119) where the VAT category code \
+         (BT-118) is \"IPSI\", the VAT category taxable amount (BT-116) in a VAT breakdown \
+         (BG-23) shall equal the sum of Invoice line net amounts (BT-131) plus the sum of \
+         document level charge amounts (BT-99) minus the sum of document level allowance \
+         amounts (BT-92) where the VAT category code (BT-151, BT-102, BT-95) is \"IPSI\" and \
+         the VAT rate (BT-152, BT-103, BT-96) equals the VAT category rate (BT-119).",
+        "The VAT category tax amount (BT-117) in a VAT breakdown (BG-23) where VAT category \
+         code (BT-118) is \"IPSI\" shall equal the VAT category taxable amount (BT-116) \
+         multiplied by the VAT category rate (BT-119).",
+        "A VAT breakdown (BG-23) with VAT Category code (BT-118) \"IPSI\" shall not have a \
+         VAT exemption reason code (BT-121) or VAT exemption reason text (BT-120).",
+]);
 
 // ── `B` — split payment, which has only two rules of its own ─────────────────
 
@@ -458,8 +795,8 @@ category_family!(CeutaMelilla, "BR-IP", ip);
 pub static BR_B_01: Rule = Rule {
     id: RuleId::new("BR-B-01"),
     severity: Severity::Fatal,
-    text: "An Invoice where the VAT category code (BT-151, BT-95 or BT-102) is \"Split payment\" \
-           shall be a domestic Italian invoice.",
+    text: "An Invoice where the VAT category code (BT-151, BT-95 or BT-102) is “Split payment” \
+     shall be a domestic Italian invoice.",
     terms: &[bt::SELLER_COUNTRY, bt::BUYER_COUNTRY],
     source: Source::ArtefactOnly,
     eval: |inv, f| {
@@ -467,10 +804,12 @@ pub static BR_B_01: Rule = Rule {
             return;
         }
         let italian = |c: Option<&crate::invoice::Code>| c.is_some_and(|c| c.as_str() == "IT");
-        if !italian(inv.seller.address.country.as_ref())
-            || !italian(inv.buyer.address.country.as_ref())
-        {
-            f.at(Path::term(bt::TYPE_CODE));
+        // The party that is not Italian, at its country code.
+        if !italian(inv.seller.address.country.as_ref()) {
+            f.at(Path::group_term(Group::Seller, bt::SELLER_COUNTRY));
+        }
+        if !italian(inv.buyer.address.country.as_ref()) {
+            f.at(Path::group_term(Group::Buyer, bt::BUYER_COUNTRY));
         }
     },
 };
@@ -479,8 +818,11 @@ pub static BR_B_01: Rule = Rule {
 pub static BR_B_02: Rule = Rule {
     id: RuleId::new("BR-B-02"),
     severity: Severity::Fatal,
-    text: "An Invoice that contains a line, allowance or charge where the VAT category code is \
-           \"Split payment\" shall not contain one where it is \"Standard rated\".",
+    text: "An Invoice that contains an Invoice line (BG-25), a Document level allowance (BG-20) or \
+     a Document level charge (BG-21) where the VAT category code (BT-151, BT-95, BT-118 or \
+     BT-102) is “Split payment\" shall not contain an invoice line (BG-25), a Document level \
+     allowance (BG-20) or a Document level charge (BG-21) where the VAT category code \
+     (BT-151, BT-95, BT-118 or BT-102) is “Standard rated”.",
     terms: &[bt::LINE_VAT_CATEGORY],
     source: Source::ArtefactOnly,
     eval: |inv, f| {
@@ -515,9 +857,9 @@ pub static BR_O_11: Rule = Rule {
 pub static BR_O_12: Rule = Rule {
     id: RuleId::new("BR-O-12"),
     severity: Severity::Fatal,
-    text: "An Invoice that contains a VAT breakdown group (BG-23) with a VAT category code \
-           (BT-118) \"Not subject to VAT\" shall not contain an Invoice line (BG-25), a Document \
-           level allowance (BG-20) or a Document level charge (BG-21) in another category.",
+    text: "An Invoice that contains a VAT breakdown group (BG-23) with a VAT category code (BT-118) \
+     \"Not subject to VAT\" shall not contain an Invoice line (BG-25) where the Invoiced item \
+     VAT category code (BT-151) is not \"Not subject to VAT\".",
     terms: &[bt::LINE_VAT_CATEGORY],
     source: Source::Both,
     eval: |inv, f| {
@@ -540,9 +882,9 @@ pub static BR_O_12: Rule = Rule {
 pub static BR_O_13: Rule = Rule {
     id: RuleId::new("BR-O-13"),
     severity: Severity::Fatal,
-    text: "An Invoice that contains a VAT breakdown group (BG-23) with a VAT category code \
-           (BT-118) \"Not subject to VAT\" shall not contain Document level allowances (BG-20) \
-           where the VAT category code (BT-95) is not \"Not subject to VAT\".",
+    text: "An Invoice that contains a VAT breakdown group (BG-23) with a VAT category code (BT-118) \
+     \"Not subject to VAT\" shall not contain Document level allowances (BG-20) where \
+     Document level allowance VAT category code (BT-95) is not \"Not subject to VAT\".",
     terms: &[bt::ALLOWANCE_VAT_CATEGORY],
     source: Source::Both,
     eval: |inv, f| {
@@ -565,9 +907,9 @@ pub static BR_O_13: Rule = Rule {
 pub static BR_O_14: Rule = Rule {
     id: RuleId::new("BR-O-14"),
     severity: Severity::Fatal,
-    text: "An Invoice that contains a VAT breakdown group (BG-23) with a VAT category code \
-           (BT-118) \"Not subject to VAT\" shall not contain Document level charges (BG-21) \
-           where the VAT category code (BT-102) is not \"Not subject to VAT\".",
+    text: "An Invoice that contains a VAT breakdown group (BG-23) with a VAT category code (BT-118) \
+     \"Not subject to VAT\" shall not contain Document level charges (BG-21) where Document \
+     level charge VAT category code (BT-102) is not \"Not subject to VAT\".",
     terms: &[bt::CHARGE_VAT_CATEGORY],
     source: Source::Both,
     eval: |inv, f| {
@@ -618,6 +960,71 @@ pub static ALL: std::sync::LazyLock<Vec<&'static Rule>> = std::sync::LazyLock::n
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The paths `rule` reports on the EN 16931 example with every line,
+    /// allowance and charge recategorised to `cat`, after `edit`.
+    fn identifier_paths(
+        rule: &'static Rule,
+        cat: &str,
+        edit: impl FnOnce(&mut Invoice),
+    ) -> Vec<String> {
+        let mut inv = crate::examples::for_profile(&crate::profiles::EN16931).expect("an example");
+        for l in &mut inv.lines {
+            l.vat.category = crate::invoice::Code::new(cat);
+        }
+        edit(&mut inv);
+        let mut out = Vec::new();
+        (rule.eval)(&inv, &mut Findings::for_test(&mut out, rule));
+        out.iter().map(|f| f.path.to_string()).collect()
+    }
+
+    #[test]
+    fn identifier_rows_report_the_missing_side() {
+        // Reverse charge without buyer identifiers names the buyer.
+        let none = |i: &mut Invoice| {
+            i.buyer.vat_identifier = None;
+            i.buyer.legal_registration = None;
+        };
+        assert_eq!(identifier_paths(&ae::R02, "AE", none), ["BG-7/BT-48"]);
+        // A legal registration (BT-47) satisfies AE's buyer side…
+        let legal_only = |i: &mut Invoice| {
+            i.buyer.vat_identifier = None;
+            i.buyer.legal_registration = Some(crate::Identifier::new("HRB 1"));
+        };
+        assert!(identifier_paths(&ae::R02, "AE", legal_only).is_empty());
+        // …but not IC's, which needs BT-48.
+        assert_eq!(identifier_paths(&ic::R02, "K", legal_only), ["BG-7/BT-48"]);
+        // The seller side is still reported at the seller.
+        let no_seller = |i: &mut Invoice| {
+            i.seller.vat_identifier = None;
+            i.seller.tax_registration = None;
+            i.tax_representative = None;
+        };
+        assert_eq!(identifier_paths(&s::R02, "S", no_seller), ["BG-4/BT-31"]);
+        // Both sides missing: both reported.
+        assert_eq!(
+            identifier_paths(&ae::R02, "AE", |i| {
+                no_seller(i);
+                none(i);
+            }),
+            ["BG-4/BT-31", "BG-7/BT-48"]
+        );
+    }
+
+    #[test]
+    fn the_out_of_scope_prohibition_reports_each_present_identifier() {
+        let paths = identifier_paths(&o::R02, "O", |i| {
+            i.seller.vat_identifier = Some("DE123456789".into());
+            i.buyer.vat_identifier = Some("NL123456789B01".into());
+        });
+        assert_eq!(paths, ["BG-4/BT-31", "BG-7/BT-48"]);
+        let paths = identifier_paths(&o::R02, "O", |i| {
+            i.seller.vat_identifier = None;
+            i.buyer.vat_identifier = None;
+            i.tax_representative = None;
+        });
+        assert!(paths.is_empty(), "{paths:?}");
+    }
 
     #[test]
     fn the_table_matches_the_standards_nine_tables() {

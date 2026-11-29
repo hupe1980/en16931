@@ -62,7 +62,7 @@ fn core_valid() -> Invoice {
         },
     };
     Invoice::builder(
-        profiles::EN16931.specification_id,
+        &profiles::EN16931,
         "INV-1",
         Date::parse("2026-06-30").unwrap(),
         Code::new("380"),
@@ -107,7 +107,7 @@ fn xrechnung_valid() -> Invoice {
         ..Default::default()
     });
     // Merged from Peppol: `R001` requires BT-23, `R007` fixes its shape.
-    inv.business_process = Some("urn:fdc:peppol.eu:2017:poacc:billing:01:1.0".to_owned());
+    inv.business_process = Some(en16931::profiles::PEPPOL_BILLING_PROCESS.to_owned());
     inv.seller.contact = Contact {
         name: Some("Frau Muster".to_owned()),         // BR-DE-5
         phone: Some("+49 30 123456".to_owned()),      // BR-DE-6
@@ -214,7 +214,7 @@ fn xrechnung_and_peppol_genuinely_disagree() {
     let mut inv = xrechnung_valid();
     inv.type_code = Some(Code::new("389")); // self-billed invoice
     // `P0100` only applies when BT-23 names Peppol billing `01`.
-    inv.business_process = Some("urn:fdc:peppol.eu:2017:poacc:billing:01:1.0".to_owned());
+    inv.business_process = Some(en16931::profiles::PEPPOL_BILLING_PROCESS.to_owned());
 
     // XRechnung's BR-DE-17 allows 389.
     assert!(!profiles::XRECHNUNG.validate(&inv).has("BR-DE-17"));
@@ -1052,4 +1052,44 @@ fn a_profile_parses_from_slug_name_alias_or_bt24() {
     for p in en16931::profiles::ALL {
         assert!(text.contains(p.slug), "{text}");
     }
+}
+
+/// `Invoice::builder` fills BT-24 from the profile, and BT-23 exactly for the
+/// profiles that run `PEPPOL-EN16931-R001`, so no caller types either URN.
+#[test]
+fn builder_takes_bt_24_and_bt_23_from_the_profile() {
+    let date = Date::parse("2026-07-31").unwrap();
+    let mut with_bt_23 = Vec::new();
+    for p in profiles::ALL {
+        let inv = Invoice::builder(p, "R-1", date, "380", "EUR").build();
+        assert_eq!(
+            inv.specification_id.as_deref(),
+            Some(p.specification_id),
+            "{}",
+            p.id
+        );
+        if inv.business_process.is_some() {
+            assert_eq!(
+                inv.business_process.as_deref(),
+                Some(profiles::PEPPOL_BILLING_PROCESS)
+            );
+            with_bt_23.push(p.id);
+        }
+        assert_eq!(
+            inv.business_process.is_some(),
+            p.runs("PEPPOL-EN16931-R001"),
+            "{}",
+            p.id
+        );
+        assert!(!p.validate(&inv).has("PEPPOL-EN16931-R001"), "{}", p.id);
+    }
+    assert_eq!(
+        with_bt_23,
+        [
+            "XRechnung 3.0",
+            "XRechnung 3.0 CVD",
+            "XRechnung 3.0 Extension",
+            "Peppol BIS Billing 3.0"
+        ]
+    );
 }

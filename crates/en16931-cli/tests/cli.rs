@@ -50,7 +50,7 @@ fn valid_ubl() -> String {
         ..Default::default()
     };
     let invoice = Invoice::builder(
-        en16931::profiles::EN16931.specification_id,
+        &en16931::profiles::EN16931,
         "CLI-1",
         Date::parse("2026-07-31").expect("date"),
         "380",

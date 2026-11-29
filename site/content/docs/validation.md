@@ -402,6 +402,16 @@ it ignores it and loses nothing. `location` carries a business-term path rather
 than an XPath, and the output says so in a comment — there is no source document
 to point into.
 
+## Messages are the authority's words
+
+Every message is its authority's assert text, verbatim, in the authority's
+language: CEN and Peppol rules in English, KoSIT's `BR-DE-*` in German — what the
+German reference validator prints. A test holds every text to the pinned
+Schematrons. Where an assert interpolates XPath, the message names the business
+term instead. No message is a translation, because a translated text under
+KoSIT's id would be this crate's words. An application that shows findings in
+one language keys its own text on `rule` and `path`, which are stable.
+
 ## It does not panic
 
 A clearing platform does not choose its inputs. A property suite generates

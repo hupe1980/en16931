@@ -580,6 +580,10 @@ fn observe_image(image: &Image) -> SourceReport {
 }
 
 /// Today's date (UTC), `YYYY-MM-DD`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the watch reports how old a release is today; a tool, not a library"
+)]
 fn today() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

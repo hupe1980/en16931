@@ -131,7 +131,7 @@ pub(crate) fn check_line_amount(
 rule!(R120, "PEPPOL-EN16931-R120",
 terms: [bt::LINE_NET_AMOUNT, bt::LINE_QUANTITY, bt::ITEM_NET_PRICE, bt::PRICE_BASE_QUANTITY],
 "Invoice line net amount MUST equal (Invoiced quantity * (Item net price/item price base \
- quantity) + Sum of invoice line charge amount - Sum of invoice line allowance amount).",
+ quantity) + Sum of invoice line charge amount - sum of invoice line allowance amount",
 |inv, f| {
     check_line_amount(inv, f, fixed_slack);
 });
@@ -207,15 +207,20 @@ pub(crate) fn check_allowance_basis(
 }
 
 rule!(R040, "PEPPOL-EN16931-R040",
-terms: [bt::ALLOWANCE_AMOUNT, bt::ALLOWANCE_BASE, bt::ALLOWANCE_PERCENTAGE],
+// BG-20 / BG-21 / BG-27 / BG-28: amount, base, percentage.
+terms: [bt::ALLOWANCE_AMOUNT, bt::ALLOWANCE_BASE, bt::ALLOWANCE_PERCENTAGE,
+        BtId(99), BtId(100), BtId(101), BtId(136), BtId(137), BtId(138),
+        BtId(141), BtId(142), BtId(143)],
 "Allowance/charge amount must equal base amount * percentage/100 if base amount and \
- percentage exists.",
+ percentage exists",
 |inv, f| {
     check_allowance_basis(inv, f, fixed_slack);
 });
 
 rule!(R041, "PEPPOL-EN16931-R041",
-terms: [bt::ALLOWANCE_BASE, bt::ALLOWANCE_PERCENTAGE],
+// BG-20 / BG-21 / BG-27 / BG-28: base, percentage.
+terms: [bt::ALLOWANCE_BASE, bt::ALLOWANCE_PERCENTAGE, BtId(100), BtId(101),
+        BtId(137), BtId(138), BtId(142), BtId(143)],
 "Allowance/charge base amount MUST be provided when allowance/charge percentage is provided.",
 |inv, f| {
     let half = |base: Option<InvoiceAmount>, pct: Option<Percentage>| {
@@ -231,17 +236,20 @@ terms: [bt::ALLOWANCE_BASE, bt::ALLOWANCE_PERCENTAGE],
             f.at(Path::at_term(Group::DocumentCharge, i, bt::CHARGE_BASE));
         }
     }
+    // BG-27 and BG-28 name their own base and percentage.
     for (i, line) in inv.lines.iter().enumerate() {
-        for a in line.allowances.iter().chain(&line.charges) {
-            if half(a.base_amount, a.percentage) {
-                f.at(Path::at_term(Group::Line, i, bt::LINE_ALLOWANCE_AMOUNT));
+        for (adjustments, term) in [(&line.allowances, BtId(137)), (&line.charges, BtId(142))] {
+            if adjustments.iter().any(|a| half(a.base_amount, a.percentage)) {
+                f.at(Path::at_term(Group::Line, i, term));
             }
         }
     }
 });
 
 rule!(R042, "PEPPOL-EN16931-R042",
-terms: [bt::ALLOWANCE_BASE, bt::ALLOWANCE_PERCENTAGE],
+// BG-20 / BG-21 / BG-27 / BG-28: base, percentage.
+terms: [bt::ALLOWANCE_BASE, bt::ALLOWANCE_PERCENTAGE, BtId(100), BtId(101),
+        BtId(137), BtId(138), BtId(142), BtId(143)],
 "Allowance/charge percentage MUST be provided when allowance/charge base amount is provided.",
 |inv, f| {
     let half = |base: Option<InvoiceAmount>, pct: Option<Percentage>| {
@@ -257,10 +265,11 @@ terms: [bt::ALLOWANCE_BASE, bt::ALLOWANCE_PERCENTAGE],
             f.at(Path::at_term(Group::DocumentCharge, i, bt::CHARGE_PERCENTAGE));
         }
     }
+    // BG-27 and BG-28 name their own base and percentage.
     for (i, line) in inv.lines.iter().enumerate() {
-        for a in line.allowances.iter().chain(&line.charges) {
-            if half(a.base_amount, a.percentage) {
-                f.at(Path::at_term(Group::Line, i, bt::LINE_ALLOWANCE_AMOUNT));
+        for (adjustments, term) in [(&line.allowances, BtId(138)), (&line.charges, BtId(143))] {
+            if adjustments.iter().any(|a| half(a.base_amount, a.percentage)) {
+                f.at(Path::at_term(Group::Line, i, term));
             }
         }
     }
@@ -329,7 +338,7 @@ terms: [bt::PRICE_BASE_QUANTITY_CODE, bt::LINE_UNIT_CODE],
 // ── Peppol's own presence rules ───────────────────────────────────────────────
 
 rule!(R061, "PEPPOL-EN16931-R061",
-terms: [],
+terms: [BtId(89)],
 "Mandate reference MUST be provided for direct debit.",
 |inv, f| {
     // UNTDID 4461: 59 is SEPA direct debit.
@@ -337,7 +346,7 @@ terms: [],
         && p.means_code.as_ref().is_some_and(|c| c.as_str() == "59")
         && p.mandate_reference().is_none_or(str::is_empty)
     {
-        f.at(Path::group(Group::Payment));
+        f.at(Path::group_term(Group::Payment, BtId(89)));
     }
 });
 
@@ -942,7 +951,7 @@ mod tests {
             ..Default::default()
         };
         assert!(fired(&P0100, &inv).is_empty());
-        inv.business_process = Some("urn:fdc:peppol.eu:2017:poacc:billing:01:1.0".to_owned());
+        inv.business_process = Some(crate::profiles::PEPPOL_BILLING_PROCESS.to_owned());
         assert_eq!(fired(&P0100, &inv).len(), 1);
     }
 
@@ -1368,28 +1377,69 @@ mod tests {
 
 /// Peppol pins eight VATEX codes to the category they may appear under (e.g.
 /// `VATEX-EU-IC` only with `K`); core `BR-CL-22` checks list membership only.
-const VATEX_CATEGORY: &[(&str, &str, &str)] = &[
-    ("PEPPOL-EN16931-P0104", "VATEX-EU-G", "G"),
-    ("PEPPOL-EN16931-P0105", "VATEX-EU-O", "O"),
-    ("PEPPOL-EN16931-P0106", "VATEX-EU-IC", "K"),
-    ("PEPPOL-EN16931-P0107", "VATEX-EU-AE", "AE"),
-    ("PEPPOL-EN16931-P0108", "VATEX-EU-D", "E"),
-    ("PEPPOL-EN16931-P0109", "VATEX-EU-F", "E"),
-    ("PEPPOL-EN16931-P0110", "VATEX-EU-I", "E"),
-    ("PEPPOL-EN16931-P0111", "VATEX-EU-J", "E"),
+/// Each row: rule id, VATEX code, the category it requires, Peppol's text.
+const VATEX_CATEGORY: &[(&str, &str, &str, &str)] = &[
+    (
+        "PEPPOL-EN16931-P0104",
+        "VATEX-EU-G",
+        "G",
+        "Tax Category G MUST be used when exemption reason code is VATEX-EU-G",
+    ),
+    (
+        "PEPPOL-EN16931-P0105",
+        "VATEX-EU-O",
+        "O",
+        "Tax Category O MUST be used when exemption reason code is VATEX-EU-O",
+    ),
+    (
+        "PEPPOL-EN16931-P0106",
+        "VATEX-EU-IC",
+        "K",
+        "Tax Category K MUST be used when exemption reason code is VATEX-EU-IC",
+    ),
+    (
+        "PEPPOL-EN16931-P0107",
+        "VATEX-EU-AE",
+        "AE",
+        "Tax Category AE MUST be used when exemption reason code is VATEX-EU-AE",
+    ),
+    (
+        "PEPPOL-EN16931-P0108",
+        "VATEX-EU-D",
+        "E",
+        "Tax Category E MUST be used when exemption reason code is VATEX-EU-D",
+    ),
+    (
+        "PEPPOL-EN16931-P0109",
+        "VATEX-EU-F",
+        "E",
+        "Tax Category E MUST be used when exemption reason code is VATEX-EU-F",
+    ),
+    (
+        "PEPPOL-EN16931-P0110",
+        "VATEX-EU-I",
+        "E",
+        "Tax Category E MUST be used when exemption reason code is VATEX-EU-I",
+    ),
+    (
+        "PEPPOL-EN16931-P0111",
+        "VATEX-EU-J",
+        "E",
+        "Tax Category E MUST be used when exemption reason code is VATEX-EU-J",
+    ),
 ];
 
 macro_rules! vatex_rule {
     ($konst:ident, $idx:expr) => {
-        #[doc = "Tax category MUST match the exemption reason code — see the VATEX category table."]
+        #[doc = "A VATEX code's category — see the VATEX category table."]
         pub static $konst: Rule = Rule {
             id: RuleId::new(VATEX_CATEGORY[$idx].0),
             severity: Severity::Fatal,
-            text: "Tax category MUST be the one the VATEX exemption reason code implies.",
+            text: VATEX_CATEGORY[$idx].3,
             terms: &[bt::EXEMPTION_REASON_CODE, bt::VAT_CATEGORY],
             source: Source::ArtefactOnly,
             eval: |inv: &Invoice, f: &mut Findings<'_>| {
-                let (_, vatex, want) = VATEX_CATEGORY[$idx];
+                let (_, vatex, want, _) = VATEX_CATEGORY[$idx];
                 for (i, g) in inv.vat_breakdown.iter().enumerate() {
                     // Peppol upper-cases the code before comparing; the category
                     // it compares verbatim.
@@ -1432,7 +1482,13 @@ rule!(R001, "PEPPOL-EN16931-R001", terms: [bt::BUSINESS_PROCESS],
 "Business process MUST be provided.",
 |inv, f| {
     if inv.business_process.as_deref().is_none_or(str::is_empty) {
-        f.at(Path::term(bt::BUSINESS_PROCESS));
+        f.at_with_hint(
+            Path::term(bt::BUSINESS_PROCESS),
+            concat!(
+                "Peppol billing is \"urn:fdc:peppol.eu:2017:poacc:billing:01:1.0\"; ",
+                "`Invoice::builder` sets it for every profile that runs this rule"
+            ),
+        );
     }
 });
 
@@ -1510,7 +1566,7 @@ enum Process {
 /// identifiers, nothing else.
 fn peppol_process(business_process: &str) -> Option<Process> {
     match business_process.trim() {
-        "urn:fdc:peppol.eu:2017:poacc:billing:01:1.0"
+        crate::profiles::PEPPOL_BILLING_PROCESS
         | "urn:peppol:france:billing:regulated"
         | "urn:peppol:france:billing:non-regulated" => Some(Process::Billing),
         "urn:peppol:bis:billing_with_response" => Some(Process::BillingWithResponse),
@@ -1519,7 +1575,7 @@ fn peppol_process(business_process: &str) -> Option<Process> {
 }
 
 rule!(R010, "PEPPOL-EN16931-R010", terms: [bt::BUYER_ELECTRONIC_ADDRESS],
-"Buyer electronic address MUST be provided.",
+"Buyer electronic address MUST be provided",
 |inv, f| {
     if inv.buyer.electronic_address.is_none() {
         f.at(Path::term(bt::BUYER_ELECTRONIC_ADDRESS));
@@ -1527,7 +1583,7 @@ rule!(R010, "PEPPOL-EN16931-R010", terms: [bt::BUYER_ELECTRONIC_ADDRESS],
 });
 
 rule!(R020, "PEPPOL-EN16931-R020", terms: [bt::SELLER_ELECTRONIC_ADDRESS],
-"Seller electronic address MUST be provided.",
+"Seller electronic address MUST be provided",
 |inv, f| {
     if inv.seller.electronic_address.is_none() {
         f.at(Path::term(bt::SELLER_ELECTRONIC_ADDRESS));
@@ -1535,8 +1591,8 @@ rule!(R020, "PEPPOL-EN16931-R020", terms: [bt::SELLER_ELECTRONIC_ADDRESS],
 });
 
 rule!(R055, "PEPPOL-EN16931-R055", terms: [bt::VAT_TOTAL, BtId(111)],
-"Invoice total VAT amount and Invoice total VAT amount in accounting currency MUST have the same \
- operational sign.",
+"Invoice total VAT amount and Invoice total VAT amount in accounting currency MUST have \
+ the same operational sign",
 |inv, f| {
     if let (Some(a), Some(b)) = (inv.totals.vat_total, inv.totals.vat_total_accounting) {
         let sign = |v: crate::InvoiceAmount| v.into_decimal() > Decimal::ZERO;
@@ -1639,8 +1695,8 @@ rule!(CL001, "PEPPOL-EN16931-CL001", terms: [BtId(125)],
 });
 
 rule!(CL008, "PEPPOL-EN16931-CL008", terms: [bt::SELLER_ELECTRONIC_ADDRESS, bt::BUYER_ELECTRONIC_ADDRESS],
-"Electronic address identifier scheme must be from the codelist \"Electronic Address Identifier \
- Scheme\".",
+"Electronic address identifier scheme must be from the codelist \"Electronic Address \
+ Identifier Scheme\"",
 |inv, f| {
     // Narrower than `BR-CL-25`.
     for (group, party) in [(Group::Seller, &inv.seller), (Group::Buyer, &inv.buyer)] {
@@ -1692,7 +1748,7 @@ by_type!(
 by_type!(
     R043,
     "PEPPOL-EN16931-R043",
-    "Allowance/charge ChargeIndicator value MUST equal 'true' or 'false'.",
+    "Allowance/charge ChargeIndicator value MUST equal 'true' or 'false'",
     "Allowances and charges are separate `Vec`s, not one list discriminated by a string."
 );
 by_type!(
@@ -1706,14 +1762,14 @@ by_type!(
     R051,
     "PEPPOL-EN16931-R051",
     "All currencyID attributes must have the same value as the invoice currency code (BT-5), \
-     except for the tax amount in accounting currency.",
+     except for the invoice total VAT amount in accounting currency (BT-111).",
     "Every amount is implicitly in BT-5; only BT-111 is in BT-6, and it has its own field. Same \
      disposition as `BR-CL-03`."
 );
 by_type!(
     CL007,
     "PEPPOL-EN16931-CL007",
-    "Currency code must be according to ISO 4217:2005.",
+    "Currency code must be according to ISO 4217:2005",
     "The per-amount `@currencyID` does not exist in the model. BT-5 and BT-6 are checked by \
      `BR-CL-04` and `BR-CL-05`."
 );
@@ -1732,19 +1788,19 @@ by_type!(
 by_type!(
     R080,
     "PEPPOL-EN16931-R080",
-    "Only one project reference is allowed on document level.",
+    "Only one project reference is allowed on document level",
     "BT-11 is `Option<DocumentReference>`, so a second one cannot be expressed."
 );
 by_type!(
     R100,
     "PEPPOL-EN16931-R100",
-    "Only one invoiced object is allowed pr line.",
+    "Only one invoiced object is allowed pr line",
     "BT-128 is `Option<Identifier>` on the line."
 );
 by_type!(
     R101,
     "PEPPOL-EN16931-R101",
-    "Element Document reference can only be used for Invoice line object.",
+    "Element Document reference can only be used for Invoice line object",
     "The line's only document reference *is* BT-128; there is no untyped reference to misuse."
 );
 
@@ -1805,7 +1861,7 @@ fn is_credit_note(code: &crate::invoice::Code) -> bool {
 /// Peppol code-list rules whose list the generator asserts is identical to a
 /// CEN table, registered under their own Peppol ids.
 macro_rules! mirror_rule {
-    ($konst:ident, $id:literal, $mirrors:literal, $list:ident, $text:literal,
+    ($konst:ident, $id:literal, $mirrors:literal, $list:ident, terms: [$($t:expr),*], $text:literal,
      |$inv:ident, $f:ident| $body:block) => {
         #[doc = $text]
         #[doc = ""]
@@ -1815,7 +1871,7 @@ macro_rules! mirror_rule {
             id: RuleId::new($id),
             severity: Severity::Fatal,
             text: $text,
-            terms: &[],
+            terms: &[$($t),*],
             source: Source::ArtefactOnly,
             eval: |$inv: &Invoice, $f: &mut Findings<'_>| $body,
         };
@@ -1827,6 +1883,7 @@ mirror_rule!(
     "PEPPOL-EN16931-CL002",
     "BR-CL-19",
     ALLOWANCE_REASON_CODES,
+    terms: [BtId(98), BtId(140)],
     "Reason code MUST be according to subset of UNCL 5189 D.16B.",
     |inv, f| {
         for (i, a) in inv.allowances.iter().enumerate() {
@@ -1855,6 +1912,7 @@ mirror_rule!(
     "PEPPOL-EN16931-CL003",
     "BR-CL-20",
     CHARGE_REASON_CODES,
+    terms: [BtId(105), BtId(145)],
     "Reason code MUST be according to UNCL 7161 D.16B.",
     |inv, f| {
         for (i, c) in inv.charges.iter().enumerate() {
@@ -1883,6 +1941,7 @@ mirror_rule!(
     "PEPPOL-EN16931-CL006",
     "BR-CL-06",
     VAT_POINT_DATE_CODES,
+    terms: [bt::VAT_POINT_DATE_CODE],
     "Invoice period description code must be according to UNCL 2005 D.16B.",
     |inv, f| {
         if inv
@@ -1955,6 +2014,21 @@ pub static FOR_XRECHNUNG: &[&Rule] = &[
     &R001, &R005, &R008, &R010, &R020, &XR_R040, &R041, &R042, &R043, &R044, //
     &R046, &R053, &R054, &R055, &R061, &R101, &R110, &R111, &XR_R120, &R121, &R130,
 ];
+
+#[cfg(test)]
+mod hint_tests {
+    #[test]
+    fn the_r001_hint_names_the_constant() {
+        let mut out = Vec::new();
+        let inv = crate::Invoice::default();
+        (super::R001.eval)(&inv, &mut super::Findings::for_test(&mut out, &super::R001));
+        let hint = out[0].hint.as_deref().expect("R001 carries a hint");
+        assert!(
+            hint.contains(crate::profiles::PEPPOL_BILLING_PROCESS),
+            "{hint}"
+        );
+    }
+}
 
 #[cfg(test)]
 mod merge_tests {
