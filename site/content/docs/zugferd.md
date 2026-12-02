@@ -107,6 +107,12 @@ None of these stops extraction: the payload still comes back verbatim, which is
 what you diagnose with. They are what a **sender** wants to know before the file
 leaves, and `en16931 inspect invoice.pdf` prints them.
 
+The payload is then read against the schema of the profile it declares. Where
+the Factur-X / ZUGFeRD schema allows more than D16B — several preceding
+invoices (BG-3), since Factur-X 1.0.07 / ZUGFeRD 2.3 — a hybrid in a
+Factur-X profile is read whole. XRechnung, and a payload whose profile is not
+known, are held to D16B: a second BG-3 is a duplicate there.
+
 ## Not every ZUGFeRD profile is an EN 16931 invoice
 
 This is the trap in the profile matrix. **MINIMUM and BASIC WL carry no lines**,
@@ -166,14 +172,15 @@ Mustang, drafthorse, ZUGFeRD-csharp:
   all, an encrypted file, a missing or filtered metadata stream, a file that
   already carries an invoice — with a typed `EmbedError`. It never converts a
   PDF to PDF/A and never renders.
-- **The rest is `embed`'s.** The CII payload comes from `write`, so only a
-  validated invoice gets in. The profile decides the filename and
-  `fx:ConformanceLevel` — `factur-x.xml` and `EN 16931`, or `xrechnung.xml` and
-  `XRECHNUNG`; a proof for any other profile does not compile. It writes `/AF`,
-  `/AFRelationship`, the embedded-files name tree, the Factur-X XMP with its
-  PDF/A extension schema, and a title, subject and author derived from the
-  invoice ("Seller: Invoice 123", the factur-x convention), in the XMP and the
-  Info dictionary alike.
+- **The rest is `embed`'s.** The CII payload comes from `zugferd::payload` —
+  `write`'s CII, naming every preceding invoice where the Factur-X schema
+  allows it — so only a validated invoice gets in. The profile decides the
+  filename and `fx:ConformanceLevel` — `factur-x.xml` and `EN 16931`, or
+  `xrechnung.xml` and `XRECHNUNG`; a proof for any other profile does not
+  compile. It writes `/AF`, `/AFRelationship`, the embedded-files name tree, the
+  Factur-X XMP with its PDF/A extension schema, and a title, subject and author
+  derived from the invoice ("Seller: Invoice 123", the factur-x convention), in
+  the XMP and the Info dictionary alike.
 - **It appends; it does not rewrite.** The output is your file followed by one
   incremental update, so your bytes are an unchanged prefix of the result,
   nothing your conformance rests on is touched, and a signature can still follow.

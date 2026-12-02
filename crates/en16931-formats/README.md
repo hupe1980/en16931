@@ -39,6 +39,7 @@ The writers need no dependency; only reading pulls in an XML parser.
 | convert between syntaxes | `convert(&bytes, Syntax::Cii, Loss::Refuse)` | `Result<Converted, ConvertError>` |
 | extract a hybrid PDF's payload | `zugferd::extract(&pdf, &Limits::default())` | `Result<Extracted, zugferd::Error>` |
 | embed into your PDF/A-3 | `zugferd::embed(&pdf, &proof, &EmbedOptions::default())` | `Result<Vec<u8>, EmbedError>` |
+| the payload `embed` writes, alone | `zugferd::payload(&proof)` | `Written { xml, entries }` |
 
 ```rust,ignore
 use en16931::profiles;

@@ -3,7 +3,7 @@
 //! One incremental update is appended; the caller's bytes stay an unchanged
 //! prefix. The update holds:
 //!
-//! * the CII payload, from [`crate::write`], as an embedded-file stream
+//! * the CII payload, from [`payload`], as an embedded-file stream
 //!   (`/Subtype /text#2Fxml`, `/Params` with `/Size` and `/ModDate`);
 //! * its file specification (`/F`, `/UF`, `/Desc`, `/AFRelationship`);
 //! * the catalogue: the file joins `/AF` and the `/Names/EmbeddedFiles` tree
@@ -221,9 +221,27 @@ pub enum EmbedError {
     PayloadChanged,
 }
 
+/// The CII payload of a hybrid, as [`embed`] writes it.
+///
+/// It is [`crate::write`]`(invoice, Syntax::Cii)`, except where the Factur-X /
+/// ZUGFeRD schema allows more than D16B: it names every preceding invoice
+/// (BG-3), as a final invoice does with the advance-payment invoices it
+/// deducts, where D16B allows one. The XRechnung profile keeps D16B, and
+/// [`crate::Written::entries`] reports the preceding invoices it leaves out;
+/// [`embed`] writes the XML alone.
+#[must_use]
+pub fn payload<P: Embeddable>(invoice: &Validated<P>) -> crate::Written {
+    let flavour = if P::ZUGFERD.follows_factur_x_schema() {
+        crate::cii::write::Flavour::FacturX
+    } else {
+        crate::cii::write::Flavour::D16b
+    };
+    crate::write_proof(invoice, |model| crate::cii::write::write_as(model, flavour))
+}
+
 /// Embed a validated invoice into a PDF/A-3 file.
 ///
-/// The payload is [`crate::write`]`(invoice, Syntax::Cii)`; its filename and
+/// The payload is [`payload`]`(invoice)`; its filename and
 /// `fx:ConformanceLevel` follow from `P` ([`Embeddable`]). The input must
 /// already be PDF/A-3. The result is the input plus one incremental update,
 /// read back through [`super::extract`] before it is returned.
@@ -296,7 +314,7 @@ pub fn embed<P: Embeddable>(
         return Err(EmbedError::AlreadyHybrid(Existing::Attachment { name }));
     }
 
-    let payload = crate::write(invoice, crate::Syntax::Cii).xml.into_bytes();
+    let payload = payload(invoice).xml.into_bytes();
     let metadata = options
         .metadata
         .clone()
