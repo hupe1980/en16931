@@ -13,7 +13,7 @@ both:
   both, with the kind in BT-3.
 
 `en16931-formats` binds the semantic model to both, in both directions, and
-re-implements not one of the 334 business rules. `en16931` decides whether an
+re-implements not one of the 338 business rules. `en16931` decides whether an
 invoice is *correct*; this crate decides what it looks like *on the wire*.
 
 ## Features, and what each one costs
@@ -76,6 +76,12 @@ known, a hint:
 placeholder and a `Missing` entry (`BG-23[0]/BT-117`), so `receive` rejects it;
 a number that does not parse is `Malformed`, never zero. What is required
 follows the declared profile: ZUGFeRD MINIMUM lawfully has no BT-106.
+
+**Peppol BIS adds 120 "exactly one" rules** for UBL (`PEPPOL-EN16931-R141` …
+`R276`, generated from Peppol's Schematron). They run when a document declares
+Peppol BIS or `receive` requires it: a missing child is `Missing`, a second one
+`Duplicate`, each citing its rule. A repeat that UBL's schema already forbids is
+reported once, by the schema.
 
 `Display` on an entry is the one text rendering:
 

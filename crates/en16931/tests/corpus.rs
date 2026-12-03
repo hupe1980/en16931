@@ -695,21 +695,29 @@ fn cases() -> Vec<Case> {
         // `0219` is in CEN's EAS list and not in Peppol's 83-code subset.
         i.seller.electronic_address = Some(Identifier::schemed("x", "0219"));
     }),
-    peppol("PEPPOL-EN16931-P0100", |i| i.type_code = Some(Code::new("389"))),
+    // `325` (proforma): a CEN invoice code outside Peppol's list. 389 is in it
+    // since 3.1.0, and `P0112` holds it to German pairs.
+    peppol("PEPPOL-EN16931-P0100", |i| i.type_code = Some(Code::new("325"))),
     // `261`: a CEN credit-note code outside Peppol's list.
-    peppol("PEPPOL-EN16931-P0101", |i| i.type_code = Some(Code::new("261"))),
+    peppol("PEPPOL-EN16931-P0101", |i| {
+        i.kind = DocumentKind::CreditNote;
+        i.type_code = Some(Code::new("261"));
+    }),
     // Billing with response and the French processes take the same lists.
     peppol("PEPPOL-EN16931-P0100", |i| {
         i.business_process = Some("urn:peppol:bis:billing_with_response".to_owned());
-        i.type_code = Some(Code::new("389"));
+        i.type_code = Some(Code::new("325"));
     }),
     peppol("PEPPOL-EN16931-P0101", |i| {
         i.business_process = Some("urn:peppol:france:billing:regulated".to_owned());
+        i.kind = DocumentKind::CreditNote;
         i.type_code = Some(Code::new("261"));
     }),
 
     // ── PEPPOL-COMMON-*: an identifier failing its scheme's check ─────────
     peppol("PEPPOL-COMMON-R040", |i| i.seller.identifiers = vec![Identifier::schemed("124", "0088")]),
+    // 3.1.0: fourteen digits with a valid GS1 check digit is not a GLN13.
+    peppol("PEPPOL-COMMON-R040", |i| i.seller.identifiers = vec![Identifier::schemed("57900004359680", "0088")]),
     peppol("PEPPOL-COMMON-R041", |i| {
         i.buyer.legal_registration = Some(Identifier::schemed("923609017", "0192"));
     }),
@@ -739,6 +747,9 @@ fn cases() -> Vec<Case> {
     peppol("PEPPOL-COMMON-R056-1", |i| i.buyer.identifiers = vec![Identifier::schemed("NL1", "9944")]),
     peppol("PEPPOL-COMMON-R056-2", |i| i.buyer.vat_identifier = Some("NL12345".to_owned())),
     peppol("PEPPOL-COMMON-R057", |i| i.buyer.identifiers = vec![Identifier::schemed("1", "0217")]),
+    peppol("PEPPOL-COMMON-R058", |i| i.buyer.vat_identifier = Some("LU12345614".to_owned())),
+    peppol("PEPPOL-COMMON-R059", |i| i.buyer.identifiers = vec![Identifier::schemed("20192212342", "0240")]),
+    peppol("PEPPOL-COMMON-R062", |i| i.buyer.vat_identifier = Some("BE0123456748".to_owned())),
     peppol("PEPPOL-EN16931-CL002", |i| {
         i.allowances = vec![DocumentAllowanceCharge {
             amount: amount("10.00"),
@@ -1574,6 +1585,11 @@ const UNCOVERED: &[(&str, Why, &str)] = &[
         "PEPPOL-EN16931-R080",
         Why::Retired,
         "BT-11 is Option<DocumentReference>",
+    ),
+    (
+        "PEPPOL-EN16931-R006",
+        Why::Retired,
+        "BT-18 is Option<Identifier>",
     ),
     (
         "PEPPOL-EN16931-R100",

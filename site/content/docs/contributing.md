@@ -99,9 +99,9 @@ is a dependency update, not an ignore entry.
 
 ## Generated code
 
-The workspace has 7 generated files, derived from the artefacts and none written
-by hand: the code lists for `en16931`, and the element-order, prohibition and single-occurrence
-tables for each syntax in `en16931-formats`.
+The workspace has 8 generated files, derived from the artefacts and none written
+by hand: the code lists for `en16931`; the element-order, prohibition and single-occurrence
+tables for each syntax in `en16931-formats`; and Peppol's exactly-one table for UBL.
 
 ```sh
 cargo xtask codegen     # regenerate every generated file

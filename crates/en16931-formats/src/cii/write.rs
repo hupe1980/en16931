@@ -1071,7 +1071,7 @@ mod tests {
             .collect();
         let xml = write_as(&inv, Flavour::FacturX).xml;
 
-        let hybrid = crate::read_xml_as(xml.as_bytes(), true).expect("read");
+        let hybrid = crate::read_xml(xml.as_bytes(), None, true).expect("read");
         assert_eq!(hybrid.invoice.preceding_invoices.len(), 2);
         assert!(
             !hybrid
@@ -1082,7 +1082,7 @@ mod tests {
             hybrid.entries
         );
 
-        let plain = crate::read_xml_as(xml.as_bytes(), false).expect("read");
+        let plain = crate::read_xml(xml.as_bytes(), None, false).expect("read");
         assert_eq!(plain.invoice.preceding_invoices.len(), 1);
         assert!(
             plain
@@ -1112,7 +1112,7 @@ mod tests {
             ns::RSM,
             ns::RAM
         );
-        let read = crate::read_xml_as(xml.as_bytes(), true).expect("read");
+        let read = crate::read_xml(xml.as_bytes(), None, true).expect("read");
         assert!(
             read.entries
                 .iter()

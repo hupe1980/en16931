@@ -1,7 +1,7 @@
 +++
 title = "Validation"
 weight = 3
-description = "The 334 EN 16931 business rules as Rust: the nine VAT category families, four tolerance regimes, severity from the authority, and reports in JSON or SVRL."
+description = "The 338 EN 16931 business rules as Rust: the nine VAT category families, four tolerance regimes, severity from the authority, and reports in JSON or SVRL."
 +++
 
 `validate(&invoice)` runs the core EN 16931 rule set and returns a report.
@@ -10,9 +10,9 @@ sees a document, and both point their findings at business terms.
 
 ## What is in the registry
 
-334 rules registered: 53 rules retired by the type system — no state of the
+338 rules registered: 54 rules retired by the type system — no state of the
 model can make them fire — 4 undecidable at the semantic layer (CEN binds them
-to `true()` too), and the remaining 277 exercised by their own failing fixture.
+to `true()` too), and the remaining 280 exercised by their own failing fixture.
 **4** of those are this crate's own, namespaced `EN-*`.
 
 The coverage gate fails if a rule is neither exercised nor declared retired or
@@ -20,11 +20,11 @@ undecidable, and if a declared rule has since become exercised.
 
 ```text
 conformance corpus
-  registered:            334
-  retired by the types:   53  (no state can make them fire)
+  registered:            338
+  retired by the types:   54  (no state can make them fire)
   undecidable:             4  (CEN binds them to true() too)
-  checkable:             277
-  exercised by a case:   277  (100% of checkable)
+  checkable:             280
+  exercised by a case:   280  (100% of checkable)
   declared uncovered:      0
 ```
 
@@ -33,8 +33,8 @@ The composition, by family:
 | Family | Count | What |
 |---|---:|---|
 | `BR-*` and the nine VAT families | 156 | cardinality, presence, the category tables |
-| `PEPPOL-EN16931-*` | 46 | Peppol BIS Billing 3.0 |
-| `PEPPOL-COMMON-*` | 17 | Peppol's identifier checks — GLN, national registry numbers, Dutch VAT numbers |
+| `PEPPOL-EN16931-*` | 47 | Peppol BIS Billing 3.0 |
+| `PEPPOL-COMMON-*` | 20 | Peppol's identifier checks — GLN, national registry numbers, Dutch, Belgian and Luxembourg VAT numbers |
 | `BR-DE-*` | 27 | XRechnung |
 | `BR-CO-*` | 24 | the totals and derivation chain |
 | `BR-CL-*` | 23 | code-list membership |
@@ -83,6 +83,13 @@ because a report saying `BR-CATEGORY-08` would be useless to look up.
 
 Every column differs, which is exactly why the standard writes nine tables rather
 than one parameterised rule.
+
+**`BR-IG-*` is IGIC (`L`), `BR-IP-*` is IPSI (`M`)**, as in CEN's UBL Schematron
+and the category code list. CEN 1.3.17's CII Schematron swaps the two ids:
+its `BR-IP-01` tests `L`. Peppol BIS 3.1.0 ships a corrected copy, and this
+crate follows the same meaning in both syntaxes. So for an IGIC line missing its
+breakdown, the report says `BR-IG-01` where CEN's CII run says `BR-IP-01`.
+`tests/artefact_pin.rs` pins the swap and fails once CEN corrects it.
 
 `BR-*-08` is the keystone: the only rule tying invoice lines to the VAT
 breakdown, and therefore the only thing that turns a mis-attributed line into a
@@ -211,8 +218,8 @@ A code list that differs between two CEN releases turns a valid invoice fatal,
 so `tests/artefact_pin.rs` reads the CEN release out of each authority's own
 artefact and fails when one differs from this crate's, unless that skew is
 declared with every diverging code value asserted. This crate runs CEN
-`1.3.17`; KoSIT's `v2026-08-31` configuration and Peppol BIS Billing 3.0.21
-still name `1.3.16`, and both skews are declared.
+`1.3.17`, as Peppol BIS Billing 3.1.0 does; KoSIT's `v2026-08-31` configuration
+still names `1.3.16`, and that skew is declared.
 
 **Getting either file wrong rejects invoices Germany accepts.** `BR-CL-21` and
 `BR-CL-23` are code-list rules whose CEN tables lag the registries they track
@@ -348,7 +355,7 @@ assert!(out.layers.is_empty());   // a bare model: there was no document
     { "authority": "KoSIT",      "repo": "itplr-kosit/validator-configuration-xrechnung",
       "gitRef": "v2026-08-31" },
     { "authority": "OpenPeppol", "repo": "OpenPEPPOL/peppol-bis-invoice-3",
-      "gitRef": "5df0eff7c8efafd7c79c0dacce55082d175db759" }
+      "gitRef": "3.1.0" }
   ],
   "suppressed": [], "relevelled": [], "leftOut": [],
   "source": null, "identity": null, "declaration": null,

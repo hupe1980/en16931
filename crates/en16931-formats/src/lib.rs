@@ -1,7 +1,7 @@
 //! UBL 2.1, UN/CEFACT CII D16B and ZUGFeRD / Factur-X for the EN 16931 e-invoice.
 //!
 //! [`en16931`] decides whether an invoice is correct; this crate reads and
-//! writes it on the wire and re-implements none of the 334 business rules.
+//! writes it on the wire and re-implements none of the 338 business rules.
 //!
 //! | Feature | Default | Graph | What |
 //! |---|---|---|---|
@@ -340,13 +340,7 @@ pub fn read(bytes: &[u8]) -> Result<Read, Error> {
     }
     #[cfg(not(feature = "zugferd"))]
     {
-        if bytes.starts_with(b"%PDF") {
-            return Err(Error::Unsupported {
-                found: "a PDF",
-                feature: "zugferd",
-            });
-        }
-        read_xml(bytes)
+        read_for(bytes, None)
     }
 }
 
@@ -369,28 +363,77 @@ pub fn read(bytes: &[u8]) -> Result<Read, Error> {
 #[cfg(feature = "zugferd")]
 #[cfg_attr(docsrs, doc(cfg(feature = "zugferd")))]
 pub fn read_with(bytes: &[u8], limits: &zugferd::Limits) -> Result<Read, Error> {
+    read_for(bytes, limits, None)
+}
+
+/// [`read`] for a receiver that requires `require`: the syntax rules that
+/// profile's authorities publish also run when the document declares another
+/// (Peppol's "exactly one child" rules, for a receiver requiring Peppol BIS).
+#[cfg(feature = "zugferd")]
+pub(crate) fn read_for(
+    bytes: &[u8],
+    limits: &zugferd::Limits,
+    require: Option<&'static en16931::Profile>,
+) -> Result<Read, Error> {
     if bytes.starts_with(b"%PDF") {
         let got = zugferd::extract(bytes, limits)?;
         // A hybrid's payload is held to the schema of the profile it declares,
         // as `embed` writes it.
-        let mut read = read_xml_as(&got.xml, got.profile.follows_factur_x_schema())?;
+        let mut read = read_xml(&got.xml, require, got.profile.follows_factur_x_schema())?;
         read.pdf = Some(got);
         return Ok(read);
     }
-    read_xml(bytes)
+    read_xml(bytes, require, false)
+}
+
+/// [`read`] for a receiver that requires `require` (see the `zugferd` build's).
+#[cfg(all(any(feature = "ubl", feature = "cii"), not(feature = "zugferd")))]
+pub(crate) fn read_for(
+    bytes: &[u8],
+    require: Option<&'static en16931::Profile>,
+) -> Result<Read, Error> {
+    if bytes.starts_with(b"%PDF") {
+        return Err(Error::Unsupported {
+            found: "a PDF",
+            feature: "zugferd",
+        });
+    }
+    read_xml(bytes, require, false)
+}
+
+/// Whether `rule` is one of Peppol's UBL "exactly one child" rules.
+#[cfg(any(feature = "ubl", feature = "cii"))]
+pub(crate) fn is_peppol_cardinality(rule: &str) -> bool {
+    #[cfg(feature = "ubl")]
+    {
+        ubl::exactly_one::EXACTLY_ONE.iter().any(|r| r.0 == rule)
+    }
+    #[cfg(not(feature = "ubl"))]
+    {
+        let _ = rule;
+        false
+    }
+}
+
+/// Whether `profile` runs Peppol's UBL cardinality rules: Peppol BIS does.
+/// XRechnung names Peppol's artefact too, but KoSIT merges only the Peppol rules
+/// its `rule-list.xml` lists, and these are not among them (held by
+/// `en16931/tests/codelists.rs`).
+#[cfg(any(feature = "ubl", feature = "cii"))]
+pub(crate) fn runs_peppol(profile: &en16931::Profile) -> bool {
+    let peppol: &en16931::Profile = &en16931::profiles::PEPPOL_BIS_3;
+    core::ptr::eq(profile, peppol)
 }
 
 /// Read an XML document: decode, parse, find and cut duplicates, read.
 #[cfg(any(feature = "ubl", feature = "cii"))]
-fn read_xml(bytes: &[u8]) -> Result<Read, Error> {
-    read_xml_as(bytes, false)
-}
-
-/// [`read_xml`]; a CII `hybrid_payload` is held to the Factur-X / ZUGFeRD
-/// schema rather than to D16B where they differ.
-#[cfg(any(feature = "ubl", feature = "cii"))]
+#[cfg_attr(not(feature = "ubl"), allow(unused_variables))]
 #[cfg_attr(not(feature = "cii"), allow(unused_variables))]
-fn read_xml_as(bytes: &[u8], hybrid_payload: bool) -> Result<Read, Error> {
+fn read_xml(
+    bytes: &[u8],
+    require: Option<&'static en16931::Profile>,
+    hybrid_payload: bool,
+) -> Result<Read, Error> {
     let text = xml::decode(bytes)?;
     let doc = xml::parse(&text)?;
     let root = doc.root_element();
@@ -442,16 +485,33 @@ fn read_xml_as(bytes: &[u8], hybrid_payload: bool) -> Result<Read, Error> {
     };
     let (once, schema) = match syntax {
         #[cfg(feature = "ubl")]
-        Syntax::Ubl => (ubl::once_table(), "the UBL 2.1 schema"),
+        Syntax::Ubl => {
+            // Peppol's cardinality rules run under the declared profile or the
+            // one the receiver requires, when either runs Peppol's artefact.
+            let declared = xml::kids(root)
+                .find(|c| xml::name(*c) == "CustomizationID")
+                .and_then(xml::text);
+            let peppol = en16931::profiles::classify(declared.as_deref())
+                .profile()
+                .is_some_and(runs_peppol)
+                || require.is_some_and(runs_peppol);
+            let table = if peppol {
+                ubl::peppol_once_table()
+            } else {
+                ubl::once_table()
+            };
+            (table, "the UBL 2.1 schema")
+        }
         #[cfg(feature = "cii")]
         Syntax::Cii if hybrid_payload => (cii::once_table_factur_x(), "the Factur-X schema"),
         #[cfg(feature = "cii")]
         Syntax::Cii => (cii::once_table(), "the D16B schema"),
     };
-    let duplicates = xml::duplicates(&doc, once);
+    let (duplicates, absent) = xml::duplicates(&doc, once);
     let mut entries: Vec<Entry> = duplicates
         .iter()
         .map(|d| xml::duplicate_entry(d, schema))
+        .chain(absent.iter().map(xml::absent_entry))
         .collect();
     let cleaned;
     let reparsed;

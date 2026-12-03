@@ -179,6 +179,7 @@ fn generate() -> Result<Vec<Generated>, String> {
         out.push(prohibitions::extract(syntax, &spec, &formats)?);
         out.push(once::derive(syntax, &files, &spec, &formats)?);
     }
+    out.push(once::peppol(&spec, &formats)?);
 
     for g in &mut out {
         g.contents = rustfmt(&g.contents);

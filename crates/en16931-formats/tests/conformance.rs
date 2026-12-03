@@ -57,7 +57,7 @@ struct Case {
 }
 
 /// Exact counts of what each suite runs at the pinned releases (CEN
-/// `validation-1.3.17`, KoSIT `v2.6.0`, Peppol BIS Billing 3.0.21), so a
+/// `validation-1.3.17`, KoSIT `v2.6.0`, Peppol BIS Billing 3.1.0), so a
 /// truncated fetch or moved directory cannot pass with a smaller denominator.
 /// CEN cases for the type-retired rules at the pinned release, each judged by
 /// the reader's report rather than skipped.

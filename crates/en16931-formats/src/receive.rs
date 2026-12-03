@@ -169,9 +169,9 @@ impl core::fmt::Display for Received {
 #[must_use]
 pub fn receive(bytes: &[u8], policy: &Policy) -> Received {
     #[cfg(feature = "zugferd")]
-    let read = crate::read_with(bytes, &policy.limits);
+    let read = crate::read_for(bytes, &policy.limits, policy.require);
     #[cfg(not(feature = "zugferd"))]
-    let read = crate::read(bytes);
+    let read = crate::read_for(bytes, policy.require);
     assess(read, policy)
 }
 
@@ -193,7 +193,7 @@ pub(crate) fn assess(read: Result<Read, Error>, policy: &Policy) -> Received {
     };
 
     let (container, syntax, schema) = document_entries(&read);
-    let (container, syntax) = (Layer::of(container), Layer::of(syntax));
+    let container = Layer::of(container);
     let invoice = read.invoice;
     let identity = Identity::of(&invoice);
 
@@ -213,8 +213,8 @@ pub(crate) fn assess(read: Result<Read, Error>, policy: &Policy) -> Received {
         identity: identity.clone(),
         rule_set: Some(RuleSet::of(p)),
         container: container.clone(),
-        syntax: syntax.clone(),
-        schema: schema_under(p, &schema),
+        syntax: Layer::of(for_profile(p, &syntax)),
+        schema: schema_under(p, &for_profile(p, &schema)),
         semantic: report::semantic(run(p)),
     };
 
@@ -311,6 +311,18 @@ fn document_entries(read: &Read) -> (Vec<Entry>, Vec<Entry>, Vec<Entry>) {
         .cloned()
         .partition(|e| matches!(e.kind, Kind::Duplicate | Kind::Repeated | Kind::Schema));
     (container_entries(read), syntax, schema)
+}
+
+/// The entries `profile` reports: Peppol's cardinality entries only under a
+/// profile that runs Peppol's artefact (they are read for a receiver requiring
+/// one, whatever the document declares).
+fn for_profile(profile: &Profile, entries: &[Entry]) -> Vec<Entry> {
+    let peppol = crate::runs_peppol(profile);
+    entries
+        .iter()
+        .filter(|e| peppol || !e.rule.as_deref().is_some_and(crate::is_peppol_cardinality))
+        .cloned()
+        .collect()
 }
 
 /// The schema layer as `profile` reads it.

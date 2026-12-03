@@ -216,14 +216,13 @@ fn xrechnung_and_peppol_genuinely_disagree() {
     // `P0100` only applies when BT-23 names Peppol billing `01`.
     inv.business_process = Some(en16931::profiles::PEPPOL_BILLING_PROCESS.to_owned());
 
-    // XRechnung's BR-DE-17 allows 389.
+    // An Austrian buyer: XRechnung's BR-DE-17 allows 389 between any parties.
+    inv.buyer.address.country = Some(Code::new("AT"));
     assert!(!profiles::XRECHNUNG.validate(&inv).has("BR-DE-17"));
-    // Peppol's P0100 does not — self-billing is a separate Peppol profile.
-    assert!(
-        profiles::PEPPOL_BIS_3
-            .validate(&inv)
-            .has("PEPPOL-EN16931-P0100")
-    );
+    // Peppol 3.1.0's P0100 admits 389, and P0112 holds it to two German parties.
+    let peppol = profiles::PEPPOL_BIS_3.validate(&inv);
+    assert!(!peppol.has("PEPPOL-EN16931-P0100"));
+    assert!(peppol.has("PEPPOL-EN16931-P0112"));
 
     // And the other way: 386 (prepayment invoice) is Peppol-legal, not XRechnung-legal.
     inv.type_code = Some(Code::new("386"));
@@ -946,7 +945,7 @@ fn the_documented_profile_check_counts_are_measured() {
         (&profiles::XRECHNUNG, 282),
         (&profiles::XRECHNUNG_CVD, 290),
         (&profiles::XRECHNUNG_EXTENSION, 296),
-        (&profiles::PEPPOL_BIS_3, 290),
+        (&profiles::PEPPOL_BIS_3, 294),
     ];
     let mut wrong = Vec::new();
     for (profile, want) in documented {

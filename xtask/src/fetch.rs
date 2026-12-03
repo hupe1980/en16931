@@ -33,30 +33,35 @@ use std::process::Command;
 /// The pinned CEN artefact tag. Must equal `en16931::ARTEFACT_VERSION` and the
 /// code generator's `ARTEFACT` stamp (asserted by `artefact_pin.rs`).
 pub const CEN_REF: &str = "validation-1.3.17";
+/// The commit [`CEN_REF`] names.
+const CEN_COMMIT: &str = "6e35e0ab8b09eb183f7d84b282e24ef95f9f5715";
 
-/// OpenPeppol BIS Billing 3.0.21-hotfix (2026-10-28; `PEPPOL-EN16931-*`,
-/// `PEPPOL-COMMON-*`, national rule sets), the commit tag `3.0.21` now names.
-pub const PEPPOL_REF: &str = "5df0eff7c8efafd7c79c0dacce55082d175db759";
-
-/// The Peppol release [`PEPPOL_REF`] is.
-pub const PEPPOL_RELEASE: &str = "3.0.21";
+/// OpenPeppol BIS Billing 3.1.0 (published 2026-11-23, mandatory from
+/// 2027-02-22; `PEPPOL-EN16931-*`, `PEPPOL-COMMON-*`, national rule sets).
+pub const PEPPOL_TAG: &str = "3.1.0";
+/// The commit [`PEPPOL_TAG`] names. OpenPeppol re-pointed a tag once (`3.0.21`).
+const PEPPOL_COMMIT: &str = "35f81dfd97a01043af84e4c546686fd6ff824877";
 
 /// KoSIT's XRechnung Schematron release (`v2.6.0`: XRechnung 3.0).
 pub const KOSIT_SCHEMATRON_REF: &str = "v2.6.0";
+/// The commit [`KOSIT_SCHEMATRON_REF`] names.
+const KOSIT_SCHEMATRON_COMMIT: &str = "217c6cbf8ac9a99d780cefb4f044b2c2778d4744";
 
 /// KoSIT's validator configuration release: `scenarios.xml` (severity overrides)
 /// and the mutation corpus.
 pub const KOSIT_CONFIG_REF: &str = "v2026-08-31";
+/// The commit [`KOSIT_CONFIG_REF`] names.
+const KOSIT_CONFIG_COMMIT: &str = "b436fc4bf05ad501ab5cbb4a53fdffee3d4e18be";
 
 /// The ZUGFeRD community corpus (Apache-2.0), pinned by commit: it has no tags.
-pub const ZUGFERD_CORPUS_REF: &str = "82e886fb21369e3e83c1e97170a4ff406deceee7";
+pub const ZUGFERD_CORPUS_REF: &str = "02d4b5684738cb2d9faac2cec6599dc0e86c16d5";
 
 /// veraPDF's REST image, the PDF/A-3b gate: the tag and digest the gate test and
 /// CI's pull name (asserted by a test).
-pub const VERAPDF_TAG: &str = "v1.30.3";
+pub const VERAPDF_TAG: &str = "v1.30.4";
 /// The digest of [`VERAPDF_TAG`].
 pub const VERAPDF_DIGEST: &str =
-    "sha256:b0e4ce6032521f87999e92562dc226a62da1fd30f2325998d1d2f2ed6eeb5d50";
+    "sha256:09ce9242f5ea27bfb464334cee5e984ef50d7b1f6f7d7e51fe6e933cfdd8d49d";
 
 /// SHA-256 of the OASIS UBL 2.1 distribution archive (the schemas written UBL is
 /// validated against). Only its `xsd/` tree is kept.
@@ -78,8 +83,14 @@ pub const ORDER_SOURCES: &[&str] = &[
 /// different commits, so tags are fetched fully qualified (`refs/tags/...`).
 #[derive(Debug)]
 pub enum Ref {
-    /// A release tag.
-    Tag(&'static str),
+    /// A release tag and the commit it names. A tag can be moved (OpenPeppol
+    /// re-pointed `3.0.21`), so the fetch fails unless the checkout is `commit`,
+    /// and the watch reports a tag that names another.
+    Tag {
+        name: &'static str,
+        /// The 40-hex commit the tag resolves to.
+        commit: &'static str,
+    },
     /// A full commit SHA, for a release published without a tag.
     Commit {
         /// The 40-hex commit; the checkout's `HEAD` must equal it.
@@ -97,14 +108,14 @@ impl Ref {
     /// What to ask the remote for: the fully-qualified tag, or the commit.
     fn wanted(&self) -> String {
         match self {
-            Self::Tag(t) => format!("refs/tags/{t}"),
+            Self::Tag { name, .. } => format!("refs/tags/{name}"),
             Self::Commit { sha, .. } => (*sha).to_owned(),
         }
     }
 
     fn describe(&self) -> String {
         match self {
-            Self::Tag(t) => format!("tag {t}"),
+            Self::Tag { name, commit } => format!("tag {name} ({commit})"),
             Self::Commit {
                 sha, reason, until, ..
             } => {
@@ -150,7 +161,10 @@ pub static REPOS: &[Repo] = &[
     Repo {
         name: "eInvoicing-EN16931",
         url: "https://github.com/ConnectingEurope/eInvoicing-EN16931.git",
-        reference: Ref::Tag(CEN_REF),
+        reference: Ref::Tag {
+            name: CEN_REF,
+            commit: CEN_COMMIT,
+        },
         releases: &["validation-"],
         channel: Channel::Branches,
         purpose: "CEN/TC 434 — the abstract model, code lists and per-rule test corpus, \
@@ -160,25 +174,25 @@ pub static REPOS: &[Repo] = &[
     Repo {
         name: "peppol-bis-invoice-3",
         url: "https://github.com/OpenPEPPOL/peppol-bis-invoice-3.git",
-        reference: Ref::Commit {
-            sha: PEPPOL_REF,
-            release: Some(PEPPOL_RELEASE),
-            reason: "OpenPeppol re-pointed tag 3.0.21 to its 3.0.21-hotfix \
-                     (2026-10-28); a tag that moved once is pinned by the commit it names",
-            until: "until OpenPeppol publishes a later release",
+        reference: Ref::Tag {
+            name: PEPPOL_TAG,
+            commit: PEPPOL_COMMIT,
         },
         releases: &["", "v"],
         channel: Channel::PeppolQa {
             release_notes: "https://docs.peppol.eu/poacc/billing/3.0/release-notes/",
         },
-        purpose: "Peppol BIS Billing 3.0.21 — PEPPOL-EN16931-*, PEPPOL-COMMON-*, the \
+        purpose: "Peppol BIS Billing 3.1.0 — PEPPOL-EN16931-*, PEPPOL-COMMON-*, the \
                   national rule sets, and the widest real-world sample of UBL in the \
                   corpus suite.",
     },
     Repo {
         name: "xrechnung-schematron",
         url: "https://github.com/itplr-kosit/xrechnung-schematron.git",
-        reference: Ref::Tag(KOSIT_SCHEMATRON_REF),
+        reference: Ref::Tag {
+            name: KOSIT_SCHEMATRON_REF,
+            commit: KOSIT_SCHEMATRON_COMMIT,
+        },
         releases: &["v"],
         channel: Channel::None,
         purpose: "KoSIT — the XRechnung Schematron, BR-DE-*.",
@@ -186,7 +200,10 @@ pub static REPOS: &[Repo] = &[
     Repo {
         name: "validator-configuration-xrechnung",
         url: "https://github.com/itplr-kosit/validator-configuration-xrechnung.git",
-        reference: Ref::Tag(KOSIT_CONFIG_REF),
+        reference: Ref::Tag {
+            name: KOSIT_CONFIG_REF,
+            commit: KOSIT_CONFIG_COMMIT,
+        },
         releases: &["v"],
         channel: Channel::None,
         purpose: "KoSIT — validator scenarios and the mutation test instances.",
@@ -213,7 +230,10 @@ pub static REPOS: &[Repo] = &[
 pub static WATCHED: &[Repo] = &[Repo {
     name: "France_RFE",
     url: "https://github.com/fnfempe/France_RFE.git",
-    reference: Ref::Tag("v1.4.0.04"),
+    reference: Ref::Tag {
+        name: "v1.4.0.04",
+        commit: "97ba0f3d4ef2abed5780e9490d5c3a2be832ab1d",
+    },
     releases: &["v", "FNFE_RFE_INVOICE_"],
     channel: Channel::None,
     purpose: "FNFE-MPE — the French rules (XP Z12-012) the French profile targets.",
@@ -341,17 +361,27 @@ fn fetch_repo(spec: &Path, repo: &Repo) -> Result<(), String> {
     )
     .map_err(|e| format!("{} @ {}: {e}", repo.name, repo.reference.describe()))?;
     git(&dir, &["checkout", "--quiet", "--force", "FETCH_HEAD"])?;
-    if let Ref::Commit { sha, .. } = repo.reference {
-        let head = git(&dir, &["rev-parse", "HEAD"])?;
-        if head != sha {
-            return Err(format!(
-                "{}: HEAD is {head}, but the pin is commit {sha}",
-                repo.name
-            ));
-        }
-    }
+    let head = git(&dir, &["rev-parse", "HEAD"])?;
+    verify_head(repo, &head)?;
     println!("    {}", describe(&dir));
     Ok(())
+}
+
+/// The checkout must be the pinned commit: a commit pin's, or the one a tag pin
+/// names. A tag that resolves elsewhere has moved, and the fetch stops.
+fn verify_head(repo: &Repo, head: &str) -> Result<(), String> {
+    match repo.reference {
+        Ref::Commit { sha, .. } if head != sha => Err(format!(
+            "{}: HEAD is {head}, but the pin is commit {sha}",
+            repo.name
+        )),
+        Ref::Tag { name, commit } if head != commit => Err(format!(
+            "{}: tag {name} resolves to {head}, but the pin names {commit}; \
+             the tag has moved — review the release before re-pinning",
+            repo.name
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// The SHA-256 of `bytes`, lowercase hex.
@@ -464,7 +494,7 @@ keeps this crate's `MIT OR Apache-2.0` licensing clean.
 | Path | What | Licence |
 |---|---|---|
 | `eInvoicing-EN16931/` | CEN/TC 434 validation artefacts, pinned at `{CEN_REF}` — abstract model, code lists, per-rule test corpus | EUPL-1.2 |
-| `peppol-bis-invoice-3/` | Peppol BIS Billing {PEPPOL_RELEASE}, commit `{PEPPOL_REF}` — `PEPPOL-EN16931-*`, `PEPPOL-COMMON-*` + national rule sets | see repo |
+| `peppol-bis-invoice-3/` | Peppol BIS Billing `{PEPPOL_TAG}` (`{PEPPOL_COMMIT}`) — `PEPPOL-EN16931-*`, `PEPPOL-COMMON-*` + national rule sets | see repo |
 | `xrechnung-schematron/` | KoSIT XRechnung Schematron `{KOSIT_SCHEMATRON_REF}` — `BR-DE-*` | see repo |
 | `validator-configuration-xrechnung/` | KoSIT validator scenarios and mutation instances, `{KOSIT_CONFIG_REF}` | see repo |
 | `zugferd-corpus/` | The ZUGFeRD community corpus, commit `{ZUGFERD_CORPUS_REF}` | Apache-2.0 |
@@ -513,7 +543,51 @@ Anything obtained manually goes in `manual/`; the fetch never touches it.
 
 #[cfg(test)]
 mod tests {
-    use super::{REPOS, Ref};
+    use super::{REPOS, Ref, WATCHED};
+
+    fn full_sha(s: &str) -> bool {
+        s.len() == 40
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    }
+
+    /// A tag pin names the commit it resolves to, so a moved tag fails the
+    /// fetch instead of changing the artefacts without a word.
+    #[test]
+    fn every_tag_pin_names_its_commit() {
+        let mut tags = 0;
+        for repo in REPOS.iter().chain(WATCHED) {
+            if let Ref::Tag { name, commit } = repo.reference {
+                tags += 1;
+                assert!(!name.trim().is_empty(), "{}: an empty tag", repo.name);
+                assert!(
+                    full_sha(commit),
+                    "{}: tag {name} must name its full lower-case commit, not `{commit}`",
+                    repo.name
+                );
+            }
+        }
+        assert_eq!(tags, 5, "CEN, Peppol, KoSIT ×2 and France are tag pins");
+    }
+
+    /// A checkout at another commit than the tag pin names fails the
+    /// fetch, naming the tag and both commits.
+    #[test]
+    fn a_tag_that_resolves_elsewhere_fails_the_fetch() {
+        let peppol = &REPOS[1];
+        let Ref::Tag { name, commit } = peppol.reference else {
+            panic!("Peppol is a tag pin")
+        };
+        assert_eq!(super::verify_head(peppol, commit), Ok(()));
+        let moved = "0123456789abcdef0123456789abcdef01234567";
+        let err = super::verify_head(peppol, moved).expect_err("a moved tag must fail");
+        assert!(
+            err.contains(name) && err.contains(commit) && err.contains(moved),
+            "{err}"
+        );
+        let corpus = &REPOS[4];
+        assert!(super::verify_head(corpus, moved).is_err());
+    }
 
     /// A digest pin is a full lowercase SHA-256 with a reason.
     #[test]
@@ -560,7 +634,7 @@ mod tests {
             } = repo.reference
             {
                 assert!(
-                    sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()),
+                    full_sha(sha),
                     "{}: `{sha}` is not a full commit SHA",
                     repo.name
                 );

@@ -19,13 +19,13 @@
 //!
 //! ## Rule coverage
 //!
-//! Of the **334** rules registered across every shipped profile:
+//! Of the **338** rules registered across every shipped profile:
 //!
 //! | | | |
 //! |---|---:|---|
-//! | retired by the types | 53 | no state can make them fire — `BT-112` is not an `Option` |
+//! | retired by the types | 54 | no state can make them fire — `BT-112` is not an `Option` |
 //! | undecidable | 4 | `BR-CO-05`…`-08`; CEN's own binding is `value="true()"` |
-//! | checkable | 277 | each exercised by its own failing fixture |
+//! | checkable | 280 | each exercised by its own failing fixture |
 //!
 //! The UBL and CII syntax rules belong to `en16931-formats`. Peppol's national
 //! rules are listed on the

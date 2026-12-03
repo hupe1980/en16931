@@ -68,19 +68,25 @@ fn read_and_press_on(xml: &str) -> bool {
     let malformed = read.entries_of(Kind::Malformed).count();
     NOTED.with(|n| n.set((unmapped, malformed)));
 
-    // Validated through `receive` under XRechnung (the widest rule set), and
+    // Validated through `receive` under XRechnung (the widest rule set) and
+    // under Peppol BIS (whose UBL cardinality rules the reader then runs), and
     // rendered as text and SVRL of every layer, which must stay well-formed.
-    let policy = en16931_formats::Policy {
-        require: Some(&en16931::profiles::XRECHNUNG),
-        ..en16931_formats::Policy::default()
-    };
-    let received = en16931_formats::receive(xml.as_bytes(), &policy);
-    let _ = received.to_string();
-    let interchange = received.to_interchange();
-    for report in std::iter::once(&interchange).chain(interchange.required.as_deref()) {
-        let svrl = en16931::svrl::to_svrl(report);
-        if let Err(e) = roxmltree::Document::parse(&svrl) {
-            panic!("SVRL of a received document is not well-formed: {e}\n{svrl}");
+    for required in [
+        &en16931::profiles::XRECHNUNG,
+        &en16931::profiles::PEPPOL_BIS_3,
+    ] {
+        let policy = en16931_formats::Policy {
+            require: Some(required),
+            ..en16931_formats::Policy::default()
+        };
+        let received = en16931_formats::receive(xml.as_bytes(), &policy);
+        let _ = received.to_string();
+        let interchange = received.to_interchange();
+        for report in std::iter::once(&interchange).chain(interchange.required.as_deref()) {
+            let svrl = en16931::svrl::to_svrl(report);
+            if let Err(e) = roxmltree::Document::parse(&svrl) {
+                panic!("SVRL of a received document is not well-formed: {e}\n{svrl}");
+            }
         }
     }
 

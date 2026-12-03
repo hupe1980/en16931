@@ -17,7 +17,7 @@ recommendation: REJECT
   because under the declared XRechnung 3.0: 1 fatal finding(s): BR-DE-15
 declared: XRechnung 3.0
 document: Lieferant GmbH — invoice 1234567 of 2018-04-13
-rule set: XRechnung 3.0 (CEN validation-1.3.17, KoSIT v2.6.0, KoSIT v2026-08-31, OpenPeppol 5df0eff…)
+rule set: XRechnung 3.0 (CEN validation-1.3.17, KoSIT v2.6.0, KoSIT v2026-08-31, OpenPeppol 3.1.0)
 most severe: fatal
 container  valid
 syntax     valid
@@ -125,7 +125,7 @@ en16931              EN 16931                    227  n/a    urn:cen.eu:en16931:
 xrechnung            XRechnung 3.0               282  no     urn:cen.eu:en16931:2017#compliant#…
 xrechnung-cvd        XRechnung 3.0 CVD           290  no     …#compliant#…:xrechnung:cvd_0.9
 xrechnung-extension  XRechnung 3.0 Extension     296  no     …#conformant#…:extension:xrechnung_3.0
-peppol               Peppol BIS Billing 3.0      290  yes    urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:…
+peppol               Peppol BIS Billing 3.0      294  yes    urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:…
 ```
 
 Below the table it lists the ZUGFeRD / Factur-X profiles — `zugferd-minimum`,

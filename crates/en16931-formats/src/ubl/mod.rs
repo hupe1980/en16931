@@ -5,8 +5,10 @@
 //!
 //! Reading and writing go through the crate's façade with [`crate::Syntax::Ubl`].
 //! This module holds the element [`order`], the [`prohibitions`], the
-//! single-occurrence set ([`once`]) and the namespaces ([`ns`]).
+//! single-occurrence set ([`once`]), Peppol's "exactly one child" rules
+//! ([`exactly_one`]) and the namespaces ([`ns`]).
 
+pub mod exactly_one;
 pub mod once;
 pub mod order;
 pub mod prohibitions;
@@ -17,6 +19,14 @@ pub(crate) mod write;
 pub(crate) fn once_table() -> &'static crate::xml::Once {
     static TABLE: std::sync::OnceLock<crate::xml::Once> = std::sync::OnceLock::new();
     TABLE.get_or_init(|| crate::xml::Once::new(once::ONCE))
+}
+
+/// [`once_table`] with Peppol's [`exactly_one`] rows, for a document under
+/// Peppol BIS. Schema rows come first, so a node both report is reported once,
+/// by the schema's row.
+pub(crate) fn peppol_once_table() -> &'static crate::xml::Once {
+    static TABLE: std::sync::OnceLock<crate::xml::Once> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| crate::xml::Once::new(once::ONCE.iter().chain(exactly_one::EXACTLY_ONE)))
 }
 
 #[doc(hidden)]
