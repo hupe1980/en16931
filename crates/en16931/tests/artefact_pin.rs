@@ -50,7 +50,7 @@ fn fetched_pairs(fetch: &str) -> Vec<(String, String)> {
         .expect("fetch.rs declares REPOS");
     let consts = [
         "CEN_REF",
-        "PEPPOL_REF",
+        "PEPPOL_TAG",
         "KOSIT_SCHEMATRON_REF",
         "KOSIT_CONFIG_REF",
         "ZUGFERD_CORPUS_REF",
@@ -250,9 +250,13 @@ fn the_published_pin_tables_name_every_pin() {
         let text = read(page);
         for name in [
             "CEN_REF",
-            "PEPPOL_REF",
+            "CEN_COMMIT",
+            "PEPPOL_TAG",
+            "PEPPOL_COMMIT",
             "KOSIT_SCHEMATRON_REF",
+            "KOSIT_SCHEMATRON_COMMIT",
             "KOSIT_CONFIG_REF",
+            "KOSIT_CONFIG_COMMIT",
             "ZUGFERD_CORPUS_REF",
             "UBL_SHA256",
         ] {
@@ -303,22 +307,14 @@ struct Skew {
     diverging: fn(),
 }
 
-/// KoSIT's configuration and OpenPeppol's bundled CEN Schematron both build on
-/// CEN 1.3.16; this crate runs 1.3.17. Their CEN rules differ in the code lists
-/// [`cen_1_3_17_lists`] asserts, and in naming the IGIC / IPSI rules
-/// `BR-AF-*` / `BR-AG-*`.
-const DECLARED_SKEWS: &[Skew] = &[
-    Skew {
-        authority: "KoSIT",
-        names: "1.3.16",
-        diverging: cen_1_3_17_lists,
-    },
-    Skew {
-        authority: "OpenPeppol",
-        names: "1.3.16",
-        diverging: cen_1_3_17_lists,
-    },
-];
+/// KoSIT's configuration builds on CEN 1.3.16; this crate runs 1.3.17. Its CEN
+/// rules differ in the code lists [`cen_1_3_17_lists`] asserts, and in naming
+/// the IGIC / IPSI rules `BR-AF-*` / `BR-AG-*`. OpenPeppol 3.1.0 bundles 1.3.17.
+const DECLARED_SKEWS: &[Skew] = &[Skew {
+    authority: "KoSIT",
+    names: "1.3.16",
+    diverging: cen_1_3_17_lists,
+}];
 
 /// The code values CEN 1.3.17 changed against 1.3.16 (#509, #510, #525, #527).
 fn cen_1_3_17_lists() {
@@ -405,4 +401,58 @@ fn cen_1_3_16_currency_codes() {
     assert!(fires("ANG"), "CEN 1.3.16 removed ANG");
     assert!(!fires("XCG"), "CEN 1.3.16 added XCG");
     assert!(!fires("EUR"), "the control");
+}
+
+/// The category code one assert's test names, from a Schematron at `rel`.
+fn tested_category(spec: &std::path::Path, rel: &str, id: &str) -> String {
+    let path = spec.join(rel);
+    let sch = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let at = sch
+        .find(&format!("id=\"{id}\""))
+        .unwrap_or_else(|| panic!("{rel}: no assert {id}"));
+    let end = at + sch[at..].find("</assert>").expect("a closed assert");
+    let test = &sch[at..end];
+    // CII names the code `ram:CategoryCode='X'`, UBL `normalize-space(cbc:ID) = 'X'`.
+    let start = ["CategoryCode='", "cbc:ID) = '"]
+        .iter()
+        .filter_map(|k| test.find(k).map(|i| i + k.len()))
+        .min()
+        .unwrap_or_else(|| panic!("{rel} {id}: no category"));
+    test[start..=start].to_owned()
+}
+
+/// CEN 1.3.17's CII Schematron swaps the ids of the IGIC and IPSI rules:
+/// `BR-IP-01` tests category `L` (IGIC) and `BR-IG-01` tests `M` (IPSI), the
+/// reverse of CEN's UBL and of the code list's meaning. Peppol 3.1.0's bundled
+/// CEN CII corrects it. The model follows the UBL meaning; this test fails
+/// once CEN fixes its CII, and the note on the validation page goes with it.
+#[test]
+fn cen_cii_swaps_the_igic_and_ipsi_ids() {
+    let Some(spec) = common::require("CEN's CII IGIC/IPSI ids") else {
+        return;
+    };
+    let cen_cii =
+        "eInvoicing-EN16931/cii/schematron/preprocessed/EN16931-CII-validation-preprocessed.sch";
+    let cen_ubl =
+        "eInvoicing-EN16931/ubl/schematron/preprocessed/EN16931-UBL-validation-preprocessed.sch";
+    let peppol_cii = "peppol-bis-invoice-3/rules/sch/CEN-EN16931-CII.sch";
+    assert_eq!(
+        tested_category(&spec, cen_cii, "BR-IP-01"),
+        "L",
+        "CEN fixed its CII BR-IP-01"
+    );
+    assert_eq!(
+        tested_category(&spec, cen_cii, "BR-IG-01"),
+        "M",
+        "CEN fixed its CII BR-IG-01"
+    );
+    for rel in [cen_ubl, peppol_cii] {
+        assert_eq!(tested_category(&spec, rel, "BR-IP-01"), "M", "{rel}");
+        assert_eq!(tested_category(&spec, rel, "BR-IG-01"), "L", "{rel}");
+    }
+    // The model: IPSI is `M`, so BR-IP-01 names it.
+    let ip = en16931::validation::rules::all()
+        .find(|r| r.id.as_str() == "BR-IP-01")
+        .expect("BR-IP-01 registered");
+    assert!(ip.text.contains("IPSI"), "{}", ip.text);
 }

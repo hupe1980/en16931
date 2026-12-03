@@ -122,6 +122,9 @@ fn credit_note_header() -> Invoice {
 
 // ── Assertions ────────────────────────────────────────────────────────────────
 
+/// The amount by a route the adapter does not take (`to_decimal`, exact at
+/// scale 5, then refused if finer than a cent), so a defect in the adapter's
+/// `AmountScale::decimal` route cannot also pass here.
 fn amt(a: billing::Amount) -> InvoiceAmount {
     InvoiceAmount::from_decimal_exact(a.to_decimal()).expect("two decimals")
 }

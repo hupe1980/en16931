@@ -13,6 +13,8 @@
 use rust_decimal::Decimal;
 
 mod arith;
+#[cfg(test)]
+mod arith_oracle;
 pub mod category;
 pub mod peppol;
 pub mod structural;

@@ -197,15 +197,23 @@ pub fn compare_repo(
 ) -> Vec<Finding> {
     let mut out = Vec::new();
     let (pinned, pinned_commit, by_commit) = match repo.reference {
-        Ref::Tag(tag) => {
-            let commit = refs.tags.get(tag).map(String::as_str);
-            if commit.is_none() {
-                out.push(finding(
+        Ref::Tag { name, commit } => {
+            match refs.tags.get(name) {
+                None => out.push(finding(
                     State::Unknown,
-                    format!("the pinned tag `{tag}` is not upstream"),
-                ));
+                    format!("the pinned tag `{name}` is not upstream"),
+                )),
+                Some(sha) if sha != commit => out.push(finding(
+                    State::Released,
+                    format!(
+                        "tag `{name}` moved: it points at {}, not at the pinned commit {}",
+                        short(sha),
+                        short(commit)
+                    ),
+                )),
+                Some(_) => {}
             }
-            (version(tag, repo.releases), commit, false)
+            (version(name, repo.releases), Some(commit), false)
         }
         Ref::Commit { sha, release, .. } => {
             (release.and_then(|r| version(r, &[""])), Some(sha), true)
@@ -514,7 +522,7 @@ fn docker_tags(name: &str) -> Result<Vec<(String, Option<String>)>, String> {
 
 fn observe_repo(repo: &Repo) -> SourceReport {
     let pin = match repo.reference {
-        Ref::Tag(tag) => format!("tag `{tag}`"),
+        Ref::Tag { name, commit } => format!("tag `{name}` (`{commit}`)"),
         Ref::Commit {
             sha,
             release: Some(r),
@@ -669,7 +677,10 @@ mod tests {
         Repo {
             name: "eInvoicing-EN16931",
             url: "",
-            reference: Ref::Tag("validation-1.3.16"),
+            reference: Ref::Tag {
+                name: "validation-1.3.16",
+                commit: "b6c9e06a59",
+            },
             releases: &["validation-"],
             channel: Channel::Branches,
             purpose: "",
@@ -677,7 +688,10 @@ mod tests {
         Repo {
             name: "peppol-bis-invoice-3",
             url: "",
-            reference: Ref::Tag("v3.0.20"),
+            reference: Ref::Tag {
+                name: "v3.0.20",
+                commit: "261c458474",
+            },
             releases: &["", "v"],
             channel: Channel::PeppolQa { release_notes: "" },
             purpose: "",
@@ -685,7 +699,10 @@ mod tests {
         Repo {
             name: "xrechnung-schematron",
             url: "",
-            reference: Ref::Tag("v2.5.0"),
+            reference: Ref::Tag {
+                name: "v2.5.0",
+                commit: "c4eb3dae54",
+            },
             releases: &["v"],
             channel: Channel::None,
             purpose: "",
@@ -693,7 +710,10 @@ mod tests {
         Repo {
             name: "validator-configuration-xrechnung",
             url: "",
-            reference: Ref::Tag("v2026-01-31"),
+            reference: Ref::Tag {
+                name: "v2026-01-31",
+                commit: "4b8cd64524",
+            },
             releases: &["v"],
             channel: Channel::None,
             purpose: "",
@@ -806,43 +826,57 @@ b436fc4bf0 refs/tags/v2026-08-31
         );
     }
 
-    /// Today's pins against today's refs: CEN 1.3.17 stays announced, Peppol is
-    /// current while the notes list 3.0.21 and no QA branch exists.
+    /// The pinned commit of `repo`'s tag.
+    fn pinned(repo: &Repo) -> (&'static str, &'static str) {
+        match repo.reference {
+            Ref::Tag { name, commit } => (name, commit),
+            Ref::Commit { .. } => panic!("{} is a tag pin", repo.name),
+        }
+    }
+
+    /// Today's pins against today's refs: Peppol is current while the notes
+    /// list 3.1.0, the tag names the pinned commit and no QA branch exists.
     #[test]
     fn todays_peppol_pin_is_current() {
         let peppol = &fetch::REPOS[1];
         assert_eq!(peppol.name, "peppol-bis-invoice-3");
-        let refs = Refs::parse(
-            "261c458474 refs/tags/v3.0.20\nbd9f24ed25 refs/heads/selfbilling-2026-Q2-QA\n",
-        );
+        let (tag, commit) = pinned(peppol);
+        let refs = Refs::parse(&format!(
+            "261c458474 refs/tags/v3.0.20\n{commit} refs/tags/{tag}\n\
+             bd9f24ed25 refs/heads/selfbilling-2026-Q2-QA\n"
+        ));
         assert!(
             compare_repo(
                 peppol,
                 &refs,
-                Some(&Ok((vec![3, 0, 21], "3.0.21".to_owned())))
+                Some(&Ok((vec![3, 1, 0], "3.1.0".to_owned())))
             )
             .is_empty()
         );
     }
 
-    /// US2-3: a commit pin's release gets a tag — at the pinned commit or not.
+    /// A tag that names another commit than the pin is reported as
+    /// moved, with both commits; a later release tag is reported beside it.
     #[test]
-    fn a_commit_pins_release_tag_says_whether_it_is_the_pinned_commit() {
+    fn a_moved_tag_names_both_commits() {
         let peppol = &fetch::REPOS[1];
-        let notes = Ok((vec![3, 0, 21], "3.0.21".to_owned()));
-        // The tag names the pinned commit: current, nothing to report.
-        let at_pin = Refs::parse(&format!("{} refs/tags/v3.0.21\n", fetch::PEPPOL_REF));
-        assert!(compare_repo(peppol, &at_pin, Some(&notes)).is_empty());
-        let elsewhere = Refs::parse("abcdef0123 refs/tags/3.0.21\nfedcba9876 refs/tags/3.0.22\n");
+        let (tag, commit) = pinned(peppol);
+        let notes = Ok((vec![3, 1, 0], "3.1.0".to_owned()));
+        let moved = Refs::parse(&format!(
+            "abcdef0123 refs/tags/{tag}\nfedcba9876 refs/tags/3.1.1\n"
+        ));
         assert_eq!(
-            texts(&compare_repo(peppol, &elsewhere, Some(&notes))),
+            texts(&compare_repo(peppol, &moved, Some(&notes))),
             [
                 (
                     State::Released,
-                    "tag `3.0.21` is the pinned release, but points at abcdef0, not at the \
-                     pinned commit 5df0eff"
+                    format!(
+                        "tag `{tag}` moved: it points at abcdef0, not at the pinned commit {}",
+                        &commit[..7]
+                    )
+                    .as_str()
                 ),
-                (State::Released, "release tag `3.0.22` (fedcba9)"),
+                (State::Released, "release tag `3.1.1` (fedcba9)"),
             ]
         );
     }
@@ -956,7 +990,7 @@ b436fc4bf0 refs/tags/v2026-08-31
     #[test]
     fn every_tag_pin_is_a_release_under_its_own_prefixes() {
         for repo in fetch::REPOS.iter().chain(fetch::WATCHED) {
-            if let Ref::Tag(tag) = repo.reference {
+            if let Ref::Tag { name: tag, .. } = repo.reference {
                 assert!(
                     version(tag, repo.releases).is_some(),
                     "{}: `{tag}`",
@@ -1017,7 +1051,7 @@ b436fc4bf0 refs/tags/v2026-08-31
             [
                 ("latest", digest.clone()),
                 ("v1.30.2", None),
-                ("v1.30.3", digest.clone()),
+                (rest.tag, digest.clone()),
             ]
             .iter()
             .chain(extra)
@@ -1028,14 +1062,14 @@ b436fc4bf0 refs/tags/v2026-08-31
         assert_eq!(
             texts(&compare_image(
                 rest,
-                &tags(&[("v1.30.4", None), ("v1.31.0", None)])
+                &tags(&[("v1.30.9", None), ("v1.31.0", None)])
             )),
             [
-                (State::Released, "release tag `v1.30.4`"),
+                (State::Released, "release tag `v1.30.9`"),
                 (State::Released, "release tag `v1.31.0`")
             ]
         );
-        let repushed = vec![("v1.30.3".to_owned(), Some("sha256:00".to_owned()))];
+        let repushed = vec![(rest.tag.to_owned(), Some("sha256:00".to_owned()))];
         assert_eq!(compare_image(rest, &repushed)[0].state, State::Released);
         assert_eq!(compare_image(rest, &[])[0].state, State::Unknown);
     }

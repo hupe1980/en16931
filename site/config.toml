@@ -3,7 +3,7 @@
 # derives from `base_url`.
 base_url = "https://hupe1980.github.io/en16931"
 title = "en16931"
-description = "The EN 16931 European e-invoice as Rust types: 334 business rules, UBL 2.1 and UN/CEFACT CII in both directions, XRechnung, Peppol BIS Billing 3.0 and ZUGFeRD / Factur-X."
+description = "The EN 16931 European e-invoice as Rust types: 338 business rules, UBL 2.1 and UN/CEFACT CII in both directions, XRechnung, Peppol BIS Billing 3.0 and ZUGFeRD / Factur-X."
 default_language = "en"
 author = "hupe1980"
 

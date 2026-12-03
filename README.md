@@ -10,7 +10,7 @@ business rules, and the UBL / CII / ZUGFeRD bindings that carry them on the wire
 
 | Crate | What | |
 |---|---|---|
-| [`en16931`](crates/en16931) | the semantic model, 334 business rules, the typed proof of validity | 2 dependencies · no XML · no I/O · `wasm32` |
+| [`en16931`](crates/en16931) | the semantic model, 338 business rules, the typed proof of validity | 2 dependencies · no XML · no I/O · `wasm32` |
 | [`en16931-formats`](crates/en16931-formats) | UBL 2.1 and UN/CEFACT CII in both directions, ZUGFeRD / Factur-X | business rules from `en16931` |
 | [`en16931-cli`](crates/en16931-cli) | all of it as one command | exit codes for CI |
 

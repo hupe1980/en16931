@@ -667,9 +667,152 @@ fn render(
     }
 }
 
+/// Peppol's UBL Schematron, relative to the reference corpus.
+const PEPPOL_UBL: &str = "peppol-bis-invoice-3/rules/sch/PEPPOL-EN16931-UBL.sch";
+
+/// A Peppol `count(<child>) = 1` row: `(rule, "exactly", /Root/…/parent, child)`
+/// in local names, or why the assertion is not one.
+fn exactly_one_row(id: &str, context: &str, test: &str) -> Option<Result<Row, String>> {
+    let child = exactly_one(test)?;
+    if !is_chain(child) || child.contains('/') {
+        return Some(Err(format!("{id}: `{test}` counts a path, not one child")));
+    }
+    let parts = steps(context.trim());
+    let (root, rest) = parts.split_first()?;
+    let root = match *root {
+        "ubl-invoice:Invoice" => "Invoice",
+        "ubl-creditnote:CreditNote" => "CreditNote",
+        _ => {
+            return Some(Err(format!(
+                "{id}: context `{context}` is not anchored at a document"
+            )));
+        }
+    };
+    if !rest.iter().all(|s| is_chain(s)) {
+        return Some(Err(format!(
+            "{id}: context `{context}` is not a plain chain"
+        )));
+    }
+    let mut chain = vec![root];
+    chain.extend(rest.iter().map(|s| local(s)));
+    Some(Ok((
+        id.to_owned(),
+        "exactly".to_owned(),
+        format!("/{}", chain.join("/")),
+        local(child).to_owned(),
+    )))
+}
+
+/// Derive `src/ubl/exactly_one.rs`: Peppol's "exactly one child" rules
+/// (`PEPPOL-EN16931-R141` …), which the UBL reader runs for a document under
+/// Peppol BIS.
+///
+/// # Errors
+///
+/// The Schematron is missing, yields no row, or holds a selected rule this
+/// table cannot express.
+pub fn peppol(spec: &Path, root: &Path) -> Result<Generated, String> {
+    let path = spec.join(PEPPOL_UBL);
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let doc = roxmltree::Document::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut rows: BTreeSet<Row> = BTreeSet::new();
+    for rule in doc.descendants().filter(|n| n.has_tag_name("rule")) {
+        let context = rule.attribute("context").unwrap_or("");
+        for a in rule.children().filter(|n| n.has_tag_name("assert")) {
+            let (Some(id), Some(test)) = (a.attribute("id"), a.attribute("test")) else {
+                continue;
+            };
+            let numbered = id
+                .strip_prefix("PEPPOL-EN16931-R")
+                .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()));
+            // `count(x[predicate]) = 1` (`R053`) is a registered rule, not a
+            // cardinality: `exactly_one` yields `x[…]`, which `is_chain` refuses.
+            if !numbered || exactly_one(test).is_none_or(|c| c.contains('[')) {
+                continue;
+            }
+            if a.attribute("flag") != Some("fatal") {
+                return Err(format!("{id}: a cardinality rule that is not fatal"));
+            }
+            if let Some(row) = exactly_one_row(id, context, test) {
+                rows.insert(row?);
+            }
+        }
+    }
+    if rows.is_empty() {
+        return Err(format!(
+            "{} yielded no `count(x) = 1` rules — has the artefact layout changed?",
+            path.display()
+        ));
+    }
+    let ids: BTreeSet<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+    let body: String = rows
+        .iter()
+        .map(|(rule, level, ctx, child)| {
+            format!(
+                "    (\"{}\", \"{}\", \"{}\", \"{}\"),\n",
+                escape(rule),
+                escape(level),
+                escape(ctx),
+                escape(child)
+            )
+        })
+        .collect();
+    let doc = header(
+        "Peppol's UBL \"exactly one child\" rules, from its Schematron.",
+        &format!(
+            "//! {n} rows, {ids} rules: every `PEPPOL-EN16931-R<n>` assertion in\n\
+             //! `{PEPPOL_UBL}` whose test is `count(<child>) = 1` under a plain\n\
+             //! context. The UBL reader runs them in its single-occurrence walk when\n\
+             //! the declared or the required profile runs Peppol BIS: a second child is\n\
+             //! a `Duplicate`, an absent one is `Missing`, each citing the rule.\n\
+             //!\n\
+             //! The spelling is [`super::once::ONCE`]'s, in local names; the level\n\
+             //! `exactly` marks a row that also requires its child.\n",
+            n = rows.len(),
+            ids = ids.len(),
+        ),
+    );
+    Ok(Generated {
+        path: root.join("src").join("ubl").join("exactly_one.rs"),
+        contents: format!(
+            "{doc}\n\
+             /// `(rule, level, context, child)`.\n\
+             pub static EXACTLY_ONE: &[(&str, &str, &str, &str)] = &[\n\
+             {body}];\n"
+        ),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peppol_cardinality_rows_are_anchored_local_chains() {
+        let row = exactly_one_row(
+            "PEPPOL-EN16931-R143",
+            "ubl-creditnote:CreditNote/cac:AccountingCustomerParty/cac:Party/cac:PartyLegalEntity",
+            "count(cbc:RegistrationName) = 1",
+        );
+        assert_eq!(
+            row,
+            Some(Ok((
+                "PEPPOL-EN16931-R143".to_owned(),
+                "exactly".to_owned(),
+                "/CreditNote/AccountingCustomerParty/Party/PartyLegalEntity".to_owned(),
+                "RegistrationName".to_owned()
+            )))
+        );
+        assert!(exactly_one_row("X", "ubl-invoice:Invoice", "count(cbc:A) <= 1").is_none());
+        assert!(matches!(
+            exactly_one_row("X", "cac:Party", "count(cbc:A) = 1"),
+            Some(Err(_))
+        ));
+        assert!(matches!(
+            exactly_one_row("X", "ubl-invoice:Invoice", "count(cac:A/cbc:B) = 1"),
+            Some(Err(_))
+        ));
+    }
 
     #[test]
     fn counts_are_recognised_with_or_without_parentheses() {

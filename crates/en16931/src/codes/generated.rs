@@ -3,7 +3,7 @@
 //! **Do not edit.** Regenerate with `cargo xtask codegen` after
 //! `cargo xtask fetch`, and review the diff.
 //!
-//! Artefact revision: `validation-1.3.17`. Peppol tables: Peppol BIS Billing 3.0.21.
+//! Artefact revision: `validation-1.3.17`. Peppol tables: Peppol BIS Billing 3.1.0.
 //!
 //! Every table is re-verified against the artefacts by
 //! `tests/codelists.rs` whenever the reference corpus is present.
@@ -542,7 +542,7 @@ pub static EAS_SCHEMES: &[&str] = &[
 
 /// BT-34 / BT-49 scheme under Peppol BIS 3.0 — a **strict subset** of [`EAS_SCHEMES`].
 ///
-/// Source: `PEPPOL-EN16931-CL008`, Peppol BIS Billing 3.0.21 Schematron. 83 values.
+/// Source: `PEPPOL-EN16931-CL008`, Peppol BIS Billing 3.1.0 Schematron. 83 values.
 /// Sorted, so [`lookup`](super::contains) can binary-search it.
 pub static PEPPOL_EAS_SCHEMES: &[&str] = &[
     "0002", "0007", "0009", "0060", "0088", "0096", "0097", "0106", "0130", "0135", "0142", "0151",
@@ -556,7 +556,7 @@ pub static PEPPOL_EAS_SCHEMES: &[&str] = &[
 
 /// BT-125 mime code under Peppol BIS 3.0. EN 16931 says only "MIMEMediaType"; Peppol names six.
 ///
-/// Source: `PEPPOL-EN16931-CL001`, Peppol BIS Billing 3.0.21 Schematron. 6 values.
+/// Source: `PEPPOL-EN16931-CL001`, Peppol BIS Billing 3.1.0 Schematron. 6 values.
 /// Sorted, so [`lookup`](super::contains) can binary-search it.
 pub static PEPPOL_MIME_CODES: &[&str] = &[
     "application/pdf",

@@ -21,6 +21,8 @@ const SOURCES: &[&str] = &[
     "eInvoicing-EN16931/ubl/schematron/UBL/EN16931-UBL-syntax.sch",
     "eInvoicing-EN16931/ubl/schematron/codelist/EN16931-UBL-codes.sch",
     "peppol-bis-invoice-3/rules/sch/PEPPOL-EN16931-UBL.sch",
+    // `PEPPOL-EN16931-R006` is asserted only in Peppol's CII Schematron.
+    "peppol-bis-invoice-3/rules/sch/PEPPOL-EN16931-CII.sch",
     "xrechnung-schematron/src/validation/schematron/ubl/XRechnung-UBL-validation.sch",
     "xrechnung-schematron/src/validation/schematron/cii/XRechnung-CII-validation.sch",
     // `BR-CO-25` is asserted only in CEN's EDIFACT model.

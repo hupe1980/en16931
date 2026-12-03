@@ -221,6 +221,8 @@ pub(crate) fn path_of(n: Node<'_, '_>) -> String {
 struct Row {
     rule: &'static str,
     warning: bool,
+    /// Level `exactly`: the child is also required, and its absence reported.
+    required: bool,
     anchored: bool,
     context: Vec<&'static str>,
     /// A predicate the context element itself must satisfy.
@@ -312,6 +314,7 @@ fn compile(rows: impl IntoIterator<Item = &'static OnceRow>) -> Vec<Row> {
             Row {
                 rule,
                 warning: *level == "warning",
+                required: *level == "exactly",
                 anchored,
                 context,
                 when,
@@ -370,7 +373,8 @@ pub(crate) struct Once {
 }
 
 impl Once {
-    /// Compile a generated table, or the rows of one a caller keeps.
+    /// Compile a generated table, or the rows of one a caller keeps. Where two
+    /// rows report the same node, the earlier row reports it.
     pub(crate) fn new(rows: impl IntoIterator<Item = &'static OnceRow>) -> Self {
         let rows = compile(rows);
         let mut by_context: std::collections::HashMap<&'static str, Vec<usize>> =
@@ -392,15 +396,30 @@ pub(crate) struct Duplicate<'a, 'i> {
     pub warning: bool,
 }
 
+/// A required child (a row of level `exactly`) that is absent.
+pub(crate) struct Absent<'a, 'i> {
+    pub parent: Node<'a, 'i>,
+    pub child: &'static str,
+    pub rule: &'static str,
+}
+
 /// Every second and later occurrence the table forbids, outermost only, in
-/// document order.
+/// document order; and every required child that is absent, in document order.
+/// One walk finds both.
 pub(crate) fn duplicates<'a, 'i>(
     doc: &'a roxmltree::Document<'i>,
     once: &Once,
-) -> Vec<Duplicate<'a, 'i>> {
+) -> (Vec<Duplicate<'a, 'i>>, Vec<Absent<'a, 'i>>) {
     let mut found: Vec<Duplicate<'a, 'i>> = Vec::new();
+    let mut absent: Vec<Absent<'a, 'i>> = Vec::new();
     let mut stack: Vec<&str> = Vec::new();
-    walk(doc.root_element(), once, &mut stack, &mut found);
+    walk(
+        doc.root_element(),
+        once,
+        &mut stack,
+        &mut found,
+        &mut absent,
+    );
     // A node two rows report keeps the stricter reading: fatal before warning.
     found.sort_by_key(|d| (d.node.range().start, d.warning));
     found.dedup_by_key(|d| d.node.id());
@@ -414,7 +433,7 @@ pub(crate) fn duplicates<'a, 'i>(
             out.push(d);
         }
     }
-    out
+    (out, absent)
 }
 
 fn walk<'a, 'i>(
@@ -422,6 +441,7 @@ fn walk<'a, 'i>(
     once: &Once,
     stack: &mut Vec<&'i str>,
     found: &mut Vec<Duplicate<'a, 'i>>,
+    absent: &mut Vec<Absent<'a, 'i>>,
 ) {
     stack.push(name(n));
     if let Some(rows) = once.by_context.get(name(n)) {
@@ -450,6 +470,16 @@ fn walk<'a, 'i>(
                 }
                 nodes = next;
             }
+            if row.required
+                && nodes.is_empty()
+                && let Some(last) = row.steps.last()
+            {
+                absent.push(Absent {
+                    parent: n,
+                    child: last.name,
+                    rule: row.rule,
+                });
+            }
             nodes.sort_by_key(|n| n.range().start);
             for extra in nodes.into_iter().skip(1) {
                 found.push(Duplicate {
@@ -461,7 +491,7 @@ fn walk<'a, 'i>(
         }
     }
     for c in kids(n) {
-        walk(c, once, stack, found);
+        walk(c, once, stack, found, absent);
     }
     stack.pop();
 }
@@ -502,9 +532,11 @@ pub(crate) fn duplicate_entry(d: &Duplicate<'_, '_>, schema: &str) -> Entry {
              the first is read, this one is not"
                 .to_owned()
         } else {
-            "a further occurrence of an element CEN's syntax rule allows once; the first is \
-             read, this one is not"
-                .to_owned()
+            format!(
+                "a further occurrence of an element {}'s syntax rule allows once; the first \
+                 is read, this one is not",
+                authority(d.rule)
+            )
         },
     );
     if leaf && let Some(v) = text(d.node) {
@@ -514,6 +546,29 @@ pub(crate) fn duplicate_entry(d: &Duplicate<'_, '_>, schema: &str) -> Entry {
         e = e.rule(d.rule);
     }
     e
+}
+
+/// Who publishes a single-occurrence rule.
+fn authority(rule: &str) -> &'static str {
+    if rule.starts_with("PEPPOL-") {
+        "Peppol"
+    } else {
+        "CEN"
+    }
+}
+
+/// The [`Kind::Missing`] entry for an absent required child.
+pub(crate) fn absent_entry(a: &Absent<'_, '_>) -> Entry {
+    Entry::new(
+        Kind::Missing,
+        format!("{}/{}", path_of(a.parent), a.child),
+        format!(
+            "{}'s rule requires exactly one {} here, and there is none",
+            authority(a.rule),
+            a.child
+        ),
+    )
+    .rule(a.rule)
 }
 
 // ── Depth guard ───────────────────────────────────────────────────────────────

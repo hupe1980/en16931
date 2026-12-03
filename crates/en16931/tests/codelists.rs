@@ -243,9 +243,10 @@ fn the_profile_rule_sets_cover_their_artefacts() {
             "xrechnung-schematron/src/xsl/rule-list.xml",
             |id| id.starts_with("PEPPOL-EN16931-"),
         ),
-        // Every Peppol assertion except the national rules.
+        // Every Peppol assertion except the national rules and the cardinality
+        // rules the UBL reader holds.
         ("Peppol BIS Billing 3.0", common::peppol::UBL_SCH, |id| {
-            !common::peppol::is_national(id)
+            !common::peppol::is_national(id) && !peppol_syntax_only(id)
         }),
     ];
 
@@ -310,6 +311,17 @@ fn the_profile_rule_sets_cover_their_artefacts() {
             missing.join("\n  ")
         );
     }
+}
+
+/// Peppol's `PEPPOL-EN16931-R141` … `R276`: "exactly one child" rules on UBL
+/// elements, which the model cannot hold. `en16931-formats` generates them into
+/// its UBL reader's single-occurrence walk and reports them for a document
+/// declaring Peppol BIS; its `peppol_cardinality` tests hold that every such id
+/// in the Schematron is generated.
+fn peppol_syntax_only(id: &str) -> bool {
+    id.strip_prefix("PEPPOL-EN16931-R")
+        .and_then(|n| n.parse::<u16>().ok())
+        .is_some_and(|n| (141..=276).contains(&n))
 }
 
 /// KoSIT assertions about the document's syntax, which the model cannot hold,
@@ -672,8 +684,11 @@ fn every_peppol_rule_runs_at_the_severity_its_authority_publishes() {
         checked += 1;
         warnings += usize::from(flag == "warning");
     }
-    assert_eq!(checked, 63, "every Peppol rule this crate runs");
-    assert_eq!(warnings, 9, "the PEPPOL-COMMON-* warnings");
+    assert_eq!(checked, 66, "every Peppol rule this crate runs");
+    assert_eq!(
+        warnings, 7,
+        "the PEPPOL-COMMON-* warnings: R044–R047, R058, R059, R062"
+    );
 
     // The rewrites, read from the stylesheet.
     let xsl = std::fs::read_to_string(root.join("xrechnung-schematron/src/xsl/peppol-into-xr.xsl"))

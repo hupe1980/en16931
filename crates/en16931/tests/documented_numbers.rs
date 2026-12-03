@@ -449,7 +449,7 @@ fn national_rules_figures_are_measured() {
     let level = |l: &str| absent.iter().filter(|(_, f)| *f == l).count();
     assert_eq!(
         absent.len(),
-        ["DK", "GR", "IS", "IT", "NL", "NO", "SE"]
+        ["DK", "GR", "IS", "IT", "NL", "NO", "SE", "SK"]
             .iter()
             .map(|c| country(c))
             .sum::<usize>(),
@@ -504,8 +504,13 @@ fn national_rules_figures_are_measured() {
         },
         Claim {
             what: "absent, Sweden",
-            pattern: "SE <N>;",
+            pattern: "SE <N>, SK",
             expected: country("SE"),
+        },
+        Claim {
+            what: "absent, Slovakia",
+            pattern: "SK <N>;",
+            expected: country("SK"),
         },
         Claim {
             what: "absent, fatal",

@@ -14,22 +14,52 @@ Before 1.0, a minor release may break; every break is listed here.
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-03
+
+Peppol BIS Billing 3.1.0, measured against Peppol's own unit tests.
+
+### Breaking
+
+- **Peppol BIS Billing 3.1.0** (published 2026-11-23, mandatory 2027-02-22)
+  replaces 3.0.21-hotfix under Peppol BIS and XRechnung:
+  - `PEPPOL-COMMON-R054`, `R055`, `R056-1`, `R056-2` and `R057` are fatal.
+  - `PEPPOL-COMMON-R040` requires a 13-digit GLN; `R043` requires `[01]`, nine
+    digits and mod 97.
+  - `PEPPOL-EN16931-P0100` admits `389`; `P0112` still confines it to German
+    parties.
+  - New warnings: `PEPPOL-COMMON-R058` (Luxembourg VAT), `R059` (Luxembourg
+    matricule, scheme `0240`) and `R062` (Belgian VAT).
+  - Rule texts are 3.1.0's.
+- Under Peppol BIS, the UBL reader reports Peppol's 120 "exactly one" rules
+  (`PEPPOL-EN16931-R141` … `R276`): a missing child as `Missing`, a second as
+  `Duplicate`. They apply when the document declares Peppol BIS or `receive`'s
+  `Policy.require` is Peppol BIS.
+- `PEPPOL-EN16931-P0100` and `P0101` pick their code list by document kind
+  (Invoice or CreditNote), not by type code.
+- `PEPPOL-EN16931-R061` fires for payment means `59` as well as `49`.
+- The `billing` feature depends on `billing` 0.19. Call sites are unchanged.
+
 ### Added
 
-- `zugferd::payload`: the CII payload of a hybrid, as `zugferd::embed` writes
-  it, for callers that need the `factur-x.xml` on its own.
+- `zugferd::payload`: the CII payload `zugferd::embed` writes, on its own.
+- `PEPPOL-EN16931-R006` is registered (retired by the type: BT-18 cannot
+  repeat). 338 rules are registered, 294 run under Peppol BIS.
 
 ### Fixed
 
-- A Factur-X / ZUGFeRD hybrid names every preceding invoice (BG-3). Since
-  Factur-X 1.0.07 / ZUGFeRD 2.3 the schema allows several
-  `ram:InvoiceReferencedDocument`, and a French final invoice cites its
-  advance-payment invoices there (XP Z12-014, annex A, cases 20 and 21).
-  `embed` wrote the first and dropped the rest without a word, and `read`
-  reported a second one in a hybrid as a duplicate. A hybrid's payload is now
-  read against the schema of the profile it declares. Plain CII, the XRechnung
-  profile and a payload whose profile is not known keep D16B's single
-  reference.
+- A Factur-X / ZUGFeRD hybrid names every preceding invoice (BG-3), as the
+  Factur-X schema has allowed since 1.0.07 / ZUGFeRD 2.3, and a French final
+  invoice needs for its advance-payment invoices. `embed` dropped all but the
+  first, and `read` reported a second as a duplicate. A hybrid's payload is
+  read against its declared profile's schema; plain CII, XRechnung and an
+  unknown profile keep D16B's single reference.
+
+### Changed
+
+- CEN 1.3.17's CII Schematron swaps the ids `BR-IG-01` and `BR-IP-01`; findings
+  keep the UBL meaning (IGIC `L`, IPSI `M`), as Peppol 3.1.0 does.
+- Pins: every tag pin names its commit and the fetch fails if the tag moved;
+  veraPDF 1.30.4 by digest; ZUGFeRD corpus `02d4b56`.
 
 ## [0.11.0] — 2026-11-29
 
@@ -1363,7 +1393,9 @@ directions, ZUGFeRD / Factur-X extraction, and the command.
 - `en16931-cli`: `validate`, `convert`, `diff`, `extract`, `inspect`, `explain`,
   `rules`, `profiles`, and CI-shaped exit codes.
 
-[Unreleased]: https://github.com/hupe1980/en16931/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/hupe1980/en16931/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/hupe1980/en16931/compare/v0.11.0...v0.12.0
+[0.11.0]: https://github.com/hupe1980/en16931/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/hupe1980/en16931/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/hupe1980/en16931/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/hupe1980/en16931/compare/v0.8.0...v0.9.0

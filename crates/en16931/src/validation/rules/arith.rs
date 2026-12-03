@@ -80,6 +80,8 @@ pub(crate) fn derived_vat(base: Decimal, rate: Decimal) -> Result<Decimal, Inexa
 /// when it needs more than 28 places, which `rust_decimal` would round without
 /// saying so. For the rules that compare exactly or round to a cent; a rule
 /// with a slack of 0.02 takes `checked_mul` and its rounding at 28 places.
+///
+/// Held to an independent 256-bit oracle by `arith_oracle`, with `exact_sub`.
 pub(crate) fn exact_mul(a: Decimal, b: Decimal) -> Result<Decimal, Inexact> {
     // A zero factor gives an exact zero, whatever scale `rust_decimal` keeps.
     if a.is_zero() || b.is_zero() {
@@ -290,5 +292,58 @@ mod tests {
             derived_vat(dec!(101.01), dec!(19.333333333333333333333333333)),
             Err(Inexact::Places)
         );
+    }
+
+    /// The mantissas multiply past 2^127, yet the product, 2^25 · 10^19,
+    /// fits once its trailing zeros go; so does 2^90 · 5^38 = 2^52 · 10^38.
+    #[test]
+    fn a_product_past_2_pow_127_that_fits_is_exact() {
+        let (a, b) = (dec!(30517578125000.000000000000), dec!(10995116277760));
+        let product = dec!(335544320000000000000000000.00);
+        assert_eq!(exact_mul(a, b), Ok(product));
+        assert_eq!(exact_mul(-a, b), Ok(-product));
+        assert_eq!(exact_mul(-a, -b), Ok(product));
+        let (a, b) = (
+            Decimal::from_i128_with_scale(1 << 90, 28),
+            Decimal::from_i128_with_scale(5_i128.pow(38), 28),
+        );
+        assert_eq!(
+            exact_mul(a, b),
+            Ok(Decimal::from_i128_with_scale(1 << 52, 18))
+        );
+    }
+
+    #[test]
+    fn the_edges_of_the_range_and_the_places() {
+        let tiny = Decimal::new(1, 28);
+        assert_eq!(
+            exact_mul(Decimal::new(0, 28), Decimal::MAX),
+            Ok(Decimal::ZERO)
+        );
+        assert_eq!(exact_mul(Decimal::MAX, Decimal::ONE), Ok(Decimal::MAX));
+        assert_eq!(exact_mul(Decimal::MIN, Decimal::ONE), Ok(Decimal::MIN));
+        assert_eq!(exact_sub(Decimal::MAX, Decimal::ZERO), Ok(Decimal::MAX));
+        assert_eq!(exact_mul(Decimal::MAX, dec!(2)), Err(Inexact::Range));
+        assert_eq!(exact_mul(tiny, dec!(0.5)), Err(Inexact::Places));
+        // A mantissa product past 2^128 (the one in [2^127, 2^128) is the
+        // test above), exact once its zeros go, both signs.
+        let (a, b) = (
+            dec!(472236648286964521369600),
+            dec!(40000.000000000000000000000),
+        );
+        let product = dec!(18889465931478580854784000000);
+        assert_eq!(exact_mul(a, b), Ok(product));
+        assert_eq!(exact_mul(a, -b), Ok(-product));
+        // 2^90 aligned to scale 28 passes 2^127, and 2^90 − 0.5 fits at
+        // scale 1; 2^95 − 0.5 would need 30 digits.
+        let half = dec!(0.5000000000000000000000000000);
+        for (m, want) in [
+            (1_i128 << 90, Ok(dec!(1237940039285380274899124223.5))),
+            (1_i128 << 95, Err(Inexact::Places)),
+        ] {
+            let big = Decimal::from_i128_with_scale(m, 0);
+            assert_eq!(exact_sub(big, half), want);
+            assert_eq!(exact_sub(-big, -half), want.map(|d| -d));
+        }
     }
 }

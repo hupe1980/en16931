@@ -833,10 +833,10 @@ fn strip_invoice_xmp(text: &str) -> Option<String> {
 
 // ── veraPDF, in its official Docker image ─────────────────────────────────
 
-/// veraPDF's REST service (1.30.3), pinned by tag and digest; linux/amd64 only.
+/// veraPDF's REST service (1.30.4), pinned by tag and digest; linux/amd64 only.
 const VERAPDF_IMAGE: &str = "verapdf/rest";
 const VERAPDF_TAG: &str =
-    "v1.30.3@sha256:b0e4ce6032521f87999e92562dc226a62da1fd30f2325998d1d2f2ed6eeb5d50";
+    "v1.30.4@sha256:09ce9242f5ea27bfb464334cee5e984ef50d7b1f6f7d7e51fe6e933cfdd8d49d";
 
 /// The veraPDF container's memory limit (2 GiB) and the JVM heap inside it.
 const VERAPDF_MEMORY: i64 = 2 * 1024 * 1024 * 1024;

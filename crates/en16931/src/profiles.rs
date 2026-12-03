@@ -43,11 +43,11 @@ pub const KOSIT_CONFIG: ArtefactRef = ArtefactRef {
 /// OpenPeppol's release — the source of every `PEPPOL-EN16931-*` and
 /// `PEPPOL-COMMON-*`.
 ///
-/// BIS Billing 3.0.21-hotfix (2026-10-28), the commit tag `3.0.21` names.
+/// BIS Billing 3.1.0 (published 2026-11-23, mandatory from 2027-02-22).
 pub const PEPPOL: ArtefactRef = ArtefactRef {
     authority: "OpenPeppol",
     repo: "OpenPEPPOL/peppol-bis-invoice-3",
-    git_ref: "5df0eff7c8efafd7c79c0dacce55082d175db759",
+    git_ref: "3.1.0",
 };
 
 // ── EN 16931 core ─────────────────────────────────────────────────────────────
@@ -85,7 +85,8 @@ impl ProfileMarker for En16931 {
 
 /// BT-3 under `BR-DE-17`, verbatim from KoSIT's `supportedInvAndCNTypeCodes`.
 ///
-/// Includes `389` (self-billed), which Peppol's `P0100` excludes.
+/// Includes `389` (self-billed) between any parties; Peppol's `P0112` admits it
+/// only between two German ones.
 static XR_TYPE_CODES: &[&str] = &["326", "380", "384", "389", "381", "875", "876", "877"];
 
 /// BT-24 under `BR-DE-21` — the CIUS, the Extension, and the CVD variant.
@@ -834,19 +835,29 @@ mod tests {
 
     #[test]
     fn profiles_are_siblings_not_a_scale() {
-        // XRechnung permits BT-3 = 389 and Peppol does not.
-        let peppol_invoice_codes = |c: &str| {
-            let inv = crate::Invoice {
+        // XRechnung permits BT-3 = 389 between any parties; Peppol (3.1.0)
+        // only between two German ones.
+        let peppol_refuses = |c: &str, rule: &str| {
+            let mut inv = crate::Invoice {
                 business_process: Some(PEPPOL_BILLING_PROCESS.to_owned()),
                 type_code: Some(crate::invoice::Code::new(c)),
                 ..Default::default()
             };
-            PEPPOL_BIS_3.validate(&inv).has("PEPPOL-EN16931-P0100")
+            inv.seller.address.country = Some(crate::invoice::Code::new("DE"));
+            inv.buyer.address.country = Some(crate::invoice::Code::new("DK"));
+            PEPPOL_BIS_3.validate(&inv).has(rule)
         };
         assert!(XR_TYPE_CODES.contains(&"389"));
-        assert!(peppol_invoice_codes("389"), "Peppol rejects 389");
+        assert!(!peppol_refuses("389", "PEPPOL-EN16931-P0100"));
+        assert!(
+            peppol_refuses("389", "PEPPOL-EN16931-P0112"),
+            "389 is German-only"
+        );
         // …and Peppol permits codes XRechnung does not.
-        assert!(!peppol_invoice_codes("386"), "Peppol accepts 386");
+        assert!(
+            !peppol_refuses("386", "PEPPOL-EN16931-P0100"),
+            "Peppol accepts 386"
+        );
         assert!(!XR_TYPE_CODES.contains(&"386"));
     }
 

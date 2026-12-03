@@ -1,7 +1,7 @@
 +++
 title = "Conformance and performance"
 weight = 9
-description = "What is measured rather than claimed: CEN's unit tests, KoSIT's mutation suite, 59 published invoices, 500 documents round-tripped and crossed, and the benchmarks."
+description = "What is measured rather than claimed: CEN's and Peppol's unit tests, KoSIT's mutation suite, 59 published invoices, 500 documents round-tripped and crossed, and the benchmarks."
 +++
 
 The rule logic here is hand-written, so it is checked against the authorities'
@@ -68,6 +68,37 @@ fails the build as a new one would. They have two causes:
   amounts. BT-110 is one field, so the contradiction cannot be written down —
   and `BR-CO-15` is then satisfied by whichever value was read. Peppol's `R053`
   is the rule that catches this, and it is a syntax rule about element counts.
+
+## Peppol's unit tests
+
+Peppol BIS 3.1.0 ships its own suite in the same format, for UBL and CII.
+`tests/peppol_conformance.rs` receives every fragment as a Peppol access point
+would, with Peppol BIS required. A rule from the registry is judged by its
+findings; one of Peppol's 120 "exactly one" cardinality rules (`R141` … `R276`)
+by what the UBL reader reports. The test reads every file, including the one
+Peppol names `PEPPOL-COMMON-R048.xm`.
+
+```text
+Peppol conformance suite
+  assertions:               529
+  agreed:                   417
+  agreed, by the reader:      6
+  disagreed:                  0
+  diverged, declared:        39
+    24 × a cbc:CompanyID directly in cac:Party is not UBL
+    10 × an empty element is an absent term here (Peppol's R008 reports it)
+     2 × the binary object is not at its syntax's BG-24 place
+     1 × cac:AccountingSellerParty is not UBL
+     1 × an absent BT-129 is reported missing, not read as 1
+     1 × a base quantity on the gross price only is not BT-149
+  skipped, type-retired:     67
+  skipped, unreadable:        0
+```
+
+Divergences are declared by file, rule and case count, as CEN's are. Most are
+fragments that are not valid UBL: Peppol's Schematron matches an element
+wherever it stands, while the reader reports an element UBL does not define as
+unmapped.
 
 ## KoSIT's mutation suite
 
@@ -209,20 +240,20 @@ guess. A change that loses one file, or makes a refused one extract, fails namin
 
 | | Pinned at |
 |---|---|
-| `ConnectingEurope/eInvoicing-EN16931` | `validation-1.3.17` |
-| `itplr-kosit/xrechnung-schematron` | `v2.6.0` — its changelog says *"compatible with XRechnung 3.0"* |
-| `itplr-kosit/validator-configuration-xrechnung` | `v2026-08-31` |
-| `OpenPEPPOL/peppol-bis-invoice-3` | BIS Billing 3.0.21-hotfix, commit `5df0eff7c8efafd7c79c0dacce55082d175db759` (tag `3.0.21`) |
-| `ZUGFeRD/corpus` | commit `82e886fb21369e3e83c1e97170a4ff406deceee7` (Apache-2.0) |
+| `ConnectingEurope/eInvoicing-EN16931` | tag `validation-1.3.17`, commit `6e35e0ab8b09eb183f7d84b282e24ef95f9f5715` |
+| `itplr-kosit/xrechnung-schematron` | tag `v2.6.0`, commit `217c6cbf8ac9a99d780cefb4f044b2c2778d4744`. Its changelog says *"compatible with XRechnung 3.0"* |
+| `itplr-kosit/validator-configuration-xrechnung` | tag `v2026-08-31`, commit `b436fc4bf05ad501ab5cbb4a53fdffee3d4e18be` |
+| `OpenPEPPOL/peppol-bis-invoice-3` | BIS Billing tag `3.1.0`, commit `35f81dfd97a01043af84e4c546686fd6ff824877` (published 2026-11-23, mandatory from 2027-02-22) |
+| `ZUGFeRD/corpus` | commit `02d4b5684738cb2d9faac2cec6599dc0e86c16d5` (Apache-2.0) |
 | OASIS UBL 2.1 (`docs.oasis-open.org`) | archive SHA-256 `60b80d76394a8a2add90723ecb8e0e2e9d826775de9749df37a72d60703f86ed` — the schemas the UBL schema gate validates against |
 
 A release is an authority's normative publication, tagged or not: the tag where
-there is one, the commit otherwise. Peppol re-pointed its `3.0.21` tag to the
-3.0.21-hotfix, so its pin is the commit the tag names, and the weekly watch
-checks the tag still names it. OASIS publishes UBL 2.1 as a download, so its pin is the archive's
+there is one, the commit otherwise. **A tag pin names the commit it resolves
+to**, because tags can move: the fetch fails unless the tag still resolves to
+that commit, and the weekly watch reports a tag that has moved. OASIS publishes UBL 2.1 as a download, so its pin is the archive's
 SHA-256. Never a branch: **an authority's `master` is its next release**, and
 this project reports rules at the severities the authorities *publish*. The
-fetch fails unless a commit-pinned checkout is that commit. A
+fetch fails unless every checkout is its pinned commit. A
 KoSIT release that moves to XRechnung 4.0 is a new profile, not a newer pin.
 
 Each profile declares which of these its rules were checked against, and that
@@ -279,9 +310,10 @@ compares the index against a linear scan over every path the tables describe.
 
 ## The generated tables
 
-The workspace has 7 generated files, none written by hand: the code lists for
-`en16931`, and the element-order, prohibition and single-occurrence tables for
-each syntax in `en16931-formats`. `cargo xtask check` re-derives all 7 and
+The workspace has 8 generated files, none written by hand: the code lists for
+`en16931`; the element-order, prohibition and single-occurrence tables for
+each syntax in `en16931-formats`; and Peppol's exactly-one table for UBL.
+`cargo xtask check` re-derives all 8 and
 fails if a committed one differs, so a table cannot drift from its artefact.
 
 The generators refuse to guess. `BR-CL-01`'s test is a *disjunction* carrying two

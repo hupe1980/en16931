@@ -1,13 +1,13 @@
 +++
 title = "en16931"
-description = "The EN 16931 European e-invoice as Rust types: 334 business rules, UBL 2.1 and UN/CEFACT CII in both directions, XRechnung, Peppol BIS Billing 3.0 and ZUGFeRD / Factur-X. No XML in the model, no I/O, wasm32."
+description = "The EN 16931 European e-invoice as Rust types: 338 business rules, UBL 2.1 and UN/CEFACT CII in both directions, XRechnung, Peppol BIS Billing 3.0 and ZUGFeRD / Factur-X. No XML in the model, no I/O, wasm32."
 template = "index.html"
 
 [extra]
 lede = "Validate the invoice, not the document. Findings point at BT-151 on line 3 — never at an XPath — because the rules run against the semantic model instead of a serialised file. Two libraries and a single static binary."
 stats = [
-  { n = "334", k = "rules registered" },
-  { n = "277", k = "rules exercised by a failing fixture" },
+  { n = "338", k = "rules registered" },
+  { n = "280", k = "rules exercised by a failing fixture" },
   { n = "1 027", k = "CEN unit-test assertions run, none disagreeing" },
   { n = "500", k = "published documents read, written and crossed" },
 ]
@@ -36,16 +36,16 @@ assert_eq!(report.fatal().next().unwrap().path.to_string(), "BT-1");
 | | |
 |---|---|
 | **`en16931`** | the semantic model, the rules, the typed proof of validity. Two dependencies, no XML, no I/O, builds for `wasm32`. |
-| **`en16931-formats`** | UBL 2.1 and UN/CEFACT CII in both directions, ZUGFeRD / Factur-X extraction and embedding. Re-implements none of the 334 rules. |
+| **`en16931-formats`** | UBL 2.1 and UN/CEFACT CII in both directions, ZUGFeRD / Factur-X extraction and embedding. Re-implements none of the 338 rules. |
 | **`en16931-cli`** | the same as a command, with exit codes a CI job can branch on. |
 
 ## What makes it different
 
 **Types retire rules.** `InvoiceAmount` holds exactly two decimals, so the 21
 `BR-DEC-*` rules cannot fire; `PaymentMeans` is an enum, so the rules forbidding
-two payment groups at once have nothing left to check. Of the 334 rules
-registered, 53 are retired this way and 4 are undecidable at the semantic layer,
-with the remaining 277 exercised by their own failing fixtures.
+two payment groups at once have nothing left to check. Of the 338 rules
+registered, 54 are retired this way and 4 are undecidable at the semantic layer,
+with the remaining 280 exercised by their own failing fixtures.
 
 **Measured against the authorities.** Code lists, element order, prohibitions
 and severities are generated from or checked against CEN's, KoSIT's and

@@ -16,7 +16,7 @@ Five profiles ship:
 | XRechnung 3.0 | 282 | no | `…#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0` |
 | XRechnung 3.0 CVD | 290 | no | `…#compliant#…:xrechnung:cvd_0.9` |
 | XRechnung 3.0 Extension | 296 | no | `…#conformant#…:extension:xrechnung_3.0` |
-| Peppol BIS Billing 3.0 | 290 | **yes** | `…#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0` |
+| Peppol BIS Billing 3.0 | 294 | **yes** | `…#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0` |
 
 *Checks* counts what a profile declares. A report says how many actually ran for
 the document in hand, which can be one lower — `EN-EXT-01` has nothing to say
@@ -162,10 +162,10 @@ the second already contains the merged Peppol rules.
 
 ## Peppol's national rules
 
-Of the **102** national rules in Peppol BIS Billing 3.0.21, the 31 German
+Of the **108** national rules in Peppol BIS Billing 3.1.0, the 31 German
 `DE-R-*` rules are KoSIT's own under Peppol ids and run under the XRechnung
-profiles, and **71 are not implemented** (DK 14, GR 19, IS 10, IT 4, NL 9, NO 2,
-SE 13; 61 fatal and 10 warning). Some check a national registry's identifier
+profiles, and **77 are not implemented** (DK 14, GR 18, IS 10, IT 4, NL 9, NO 2,
+SE 13, SK 7; 60 fatal and 17 warning). Some check a national registry's identifier
 format or check digit; many are ordinary rules scoped by the seller's country —
 `NL-R-002` and `IT-R-002`…`004` make the seller's address mandatory, `SE-R-006`
 restricts the VAT rate.

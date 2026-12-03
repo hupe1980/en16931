@@ -341,9 +341,12 @@ rule!(R061, "PEPPOL-EN16931-R061",
 terms: [BtId(89)],
 "Mandate reference MUST be provided for direct debit.",
 |inv, f| {
-    // UNTDID 4461: 59 is SEPA direct debit.
+    // UNTDID 4461: 49 is direct debit, 59 SEPA direct debit; Peppol's context
+    // is `cac:PaymentMeans[normalize-space(cbc:PaymentMeansCode) = ('49', '59')]`.
     if let Some(p) = &inv.payment
-        && p.means_code.as_ref().is_some_and(|c| c.as_str() == "59")
+        && p.means_code
+            .as_ref()
+            .is_some_and(|c| matches!(normalize_space(c.as_str()).as_str(), "49" | "59"))
         && p.mandate_reference().is_none_or(str::is_empty)
     {
         f.at(Path::group_term(Group::Payment, BtId(89)));
@@ -452,6 +455,52 @@ fn mod11(v: &str) -> bool {
 }
 
 /// Peppol's `u:mod97-0208` — the Belgian enterprise number's check pair.
+/// `^[01][0-9]{9}$` and `u:mod97-0208`: a Belgian enterprise number.
+fn belgian_ten(v: &str) -> bool {
+    v.len() == 10 && v.starts_with(['0', '1']) && all_digits(v) && mod97_0208(v)
+}
+
+/// `^LU[0-9]{8}$` (upper-cased) and `u:mod89-LU_VAT`: digits 3–8 mod 89, as two
+/// digits, are digits 9–10.
+fn lu_vat(v: &str) -> bool {
+    let b = v.as_bytes();
+    if b.len() != 10 || !b.starts_with(b"LU") || !b[2..].iter().all(u8::is_ascii_digit) {
+        return false;
+    }
+    let (Ok(base), Ok(check)) = (v[2..8].parse::<u32>(), v[8..].parse::<u32>()) else {
+        return false;
+    };
+    base % 89 == check
+}
+
+/// `u:check-lux-0240`: eleven digits, a legal-form type code (digits 5–6) in
+/// 20–99, and a mod-11 check digit over weights 5,4,3,2,7,6,5,4,3,2. Type code 24
+/// also accepts the alternative digit (`1` for remainder 0, `0` for 1, else
+/// `12 − r`).
+fn lu_matricule(v: &str) -> bool {
+    if v.len() != 11 || !all_digits(v) {
+        return false;
+    }
+    let d: Vec<u32> = digit_values(v).collect();
+    let typecode = d[4] * 10 + d[5];
+    if !(20..=99).contains(&typecode) {
+        return false;
+    }
+    let sum: u32 = d[..10]
+        .iter()
+        .zip([5, 4, 3, 2, 7, 6, 5, 4, 3, 2])
+        .map(|(d, w)| d * w)
+        .sum();
+    let r = sum % 11;
+    let exp11 = if r == 0 { 0 } else { 11 - r };
+    let exp12 = match r {
+        0 => 1,
+        1 => 0,
+        _ => 12 - r,
+    };
+    d[10] == exp11 || (typecode == 24 && d[10] == exp12)
+}
+
 fn mod97_0208(v: &str) -> bool {
     let (Some(body), Some(check)) = (v.get(..8), v.get(8..10)) else {
         return false;
@@ -604,12 +653,15 @@ common_rule!(
     Fatal,
     "0088",
     false,
-    "GLN must have a valid format according to GS1 rules.",
-    |v| {
-        let v = normalize_space(v);
-        all_digits(&v) && gln(&v)
-    }
+    "GLN13 MUST have a valid format according to GS1 rules.",
+    COMMON_R040_OK
 );
+
+/// `PEPPOL-COMMON-R040`'s test: `^[0-9]{13}$` and `u:gln`.
+const COMMON_R040_OK: fn(&str) -> bool = |v| {
+    let v = normalize_space(v);
+    v.len() == 13 && all_digits(&v) && gln(&v)
+};
 common_rule!(
     COMMON_R041,
     "PEPPOL-COMMON-R041",
@@ -637,7 +689,7 @@ common_rule!(
     "0208",
     false,
     "Belgian enterprise number MUST be stated in the correct format.",
-    |v| n_digits(v, 10) && mod97_0208(&normalize_space(v))
+    |v| belgian_ten(&normalize_space(v))
 );
 common_rule!(
     COMMON_R044,
@@ -645,7 +697,7 @@ common_rule!(
     Warning,
     "0201",
     false,
-    "IPA Code (Codice Univoco Unità Organizzativa) must be stated in the correct format",
+    "IPA Code (Codice Univoco Unità Organizzativa) SHOULD be stated in the correct format",
     |v| codice_ipa(&normalize_space(v))
 );
 common_rule!(
@@ -654,7 +706,7 @@ common_rule!(
     Warning,
     "0210",
     false,
-    "Tax Code (Codice Fiscale) must be stated in the correct format",
+    "Tax Code (Codice Fiscale) SHOULD be stated in the correct format",
     |v| codice_fiscale(&normalize_space(v))
 );
 common_rule!(
@@ -663,7 +715,7 @@ common_rule!(
     Warning,
     "9907",
     true,
-    "Tax Code (Codice Fiscale) must be stated in the correct format",
+    "Tax Code (Codice Fiscale) SHOULD be stated in the correct format",
     |v| codice_fiscale(&normalize_space(v))
 );
 common_rule!(
@@ -672,7 +724,7 @@ common_rule!(
     Warning,
     "0211",
     false,
-    "Italian VAT Code (Partita Iva) must be stated in the correct format",
+    "Italian VAT Code (Partita Iva) SHOULD be stated in the correct format",
     |v| partita_iva(&normalize_space(v))
 );
 common_rule!(
@@ -715,7 +767,7 @@ common_rule!(
 common_rule!(
     COMMON_R054,
     "PEPPOL-COMMON-R054",
-    Warning,
+    Fatal,
     "0106",
     false,
     "Dutch Chamber of Commerce (KVK) numbers (0106) MUST be stated in the correct format \
@@ -725,7 +777,7 @@ common_rule!(
 common_rule!(
     COMMON_R055,
     "PEPPOL-COMMON-R055",
-    Warning,
+    Fatal,
     "0190",
     false,
     "Dutch organization identification numbers (0190) MUST be stated in the correct format \
@@ -735,7 +787,7 @@ common_rule!(
 common_rule!(
     COMMON_R056_1,
     "PEPPOL-COMMON-R056-1",
-    Warning,
+    Fatal,
     "9944",
     false,
     "Dutch VAT numbers (9944) MUST be stated in the correct format (NL123456789B12).",
@@ -744,42 +796,71 @@ common_rule!(
 common_rule!(
     COMMON_R057,
     "PEPPOL-COMMON-R057",
-    Warning,
+    Fatal,
     "0217",
     false,
     "Dutch Chamber of Commerce Establishment numbers (0217) MUST be stated in the correct \
      format (123456789012).",
     |v| n_digits(v, 12)
 );
+common_rule!(
+    COMMON_R059,
+    "PEPPOL-COMMON-R059",
+    Warning,
+    "0240",
+    false,
+    "Luxembourg Register of Legal Persons number (Matricule) MUST be stated in the correct \
+     format.",
+    |v| lu_matricule(&normalize_space(v))
+);
+
+/// The VAT identifiers Peppol's `cac:PartyTaxScheme[TaxScheme/ID = 'VAT']/cbc:CompanyID`
+/// contexts reach: the seller's (BT-31), the buyer's (BT-48) and the tax
+/// representative's (BT-63).
+fn vat_identifiers(inv: &Invoice) -> [(Option<&str>, Path); 3] {
+    [
+        (
+            inv.seller.vat_identifier.as_deref(),
+            Path::group_term(Group::Seller, BtId(31)),
+        ),
+        (
+            inv.buyer.vat_identifier.as_deref(),
+            Path::group_term(Group::Buyer, BtId(48)),
+        ),
+        (
+            inv.tax_representative
+                .as_ref()
+                .and_then(|t| t.vat_identifier.as_deref()),
+            Path::group_term(Group::TaxRepresentative, BtId(63)),
+        ),
+    ]
+}
+
+/// Report each VAT identifier whose `upper-case(normalize-space())` starts with
+/// `prefix` and fails `ok`, which receives that upper-cased value.
+fn check_vat(inv: &Invoice, f: &mut Findings<'_>, prefix: &str, ok: fn(&str) -> bool) {
+    for (vat, path) in vat_identifiers(inv) {
+        if let Some(v) = vat {
+            let v = normalize_space(v).to_uppercase();
+            if v.starts_with(prefix) && !ok(&v) {
+                f.at(path);
+            }
+        }
+    }
+}
 
 /// `PEPPOL-COMMON-R056-2` — a Dutch **VAT identifier** (BT-31, BT-48, BT-63), not
 /// a schemed identifier: `PartyTaxScheme[TaxScheme = 'VAT']/CompanyID` starting
 /// `NL`.
 pub static COMMON_R056_2: Rule = Rule {
     id: RuleId::new("PEPPOL-COMMON-R056-2"),
-    severity: Severity::Warning,
+    severity: Severity::Fatal,
     text: "Dutch VAT numbers MUST have the format (NL123456789B12).",
     terms: &[BtId(31), BtId(48), BtId(63)],
     source: Source::ArtefactOnly,
     eval: |inv, f| {
-        let tax_rep = inv
-            .tax_representative
-            .as_ref()
-            .and_then(|t| t.vat_identifier.as_deref());
-        for (vat, path) in [
-            (
-                inv.seller.vat_identifier.as_deref(),
-                Path::group_term(Group::Seller, BtId(31)),
-            ),
-            (
-                inv.buyer.vat_identifier.as_deref(),
-                Path::group_term(Group::Buyer, BtId(48)),
-            ),
-            (
-                tax_rep,
-                Path::group_term(Group::TaxRepresentative, BtId(63)),
-            ),
-        ] {
+        // Case-sensitive: Peppol tests `starts-with(normalize-space(.), 'NL')`.
+        for (vat, path) in vat_identifiers(inv) {
             if let Some(v) = vat
                 && normalize_space(v).starts_with("NL")
                 && !dutch_vat(v)
@@ -788,6 +869,28 @@ pub static COMMON_R056_2: Rule = Rule {
             }
         }
     },
+};
+
+/// `PEPPOL-COMMON-R058` — a Luxembourg VAT identifier (BT-31, BT-48, BT-63):
+/// `LU`, six digits, and their value mod 89 as two digits.
+pub static COMMON_R058: Rule = Rule {
+    id: RuleId::new("PEPPOL-COMMON-R058"),
+    severity: Severity::Warning,
+    text: "Luxembourg VAT number MUST be stated in the correct format.",
+    terms: &[BtId(31), BtId(48), BtId(63)],
+    source: Source::ArtefactOnly,
+    eval: |inv, f| check_vat(inv, f, "LU", lu_vat),
+};
+
+/// `PEPPOL-COMMON-R062` — a Belgian VAT identifier (BT-31, BT-48, BT-63): `BE`
+/// and a Belgian enterprise number (`PEPPOL-COMMON-R043`'s test).
+pub static COMMON_R062: Rule = Rule {
+    id: RuleId::new("PEPPOL-COMMON-R062"),
+    severity: Severity::Warning,
+    text: "Belgian VAT number MUST be stated in the correct format.",
+    terms: &[BtId(31), BtId(48), BtId(63)],
+    source: Source::ArtefactOnly,
+    eval: |inv, f| check_vat(inv, f, "BE", |v| belgian_ten(&v[2..])),
 };
 
 /// Every rule this module defines; [`crate::profiles::PEPPOL_BIS_3`]'s
@@ -836,6 +939,7 @@ pub static ALL: &[&Rule] = &[
     &CL007,
     &R053,
     &R054,
+    &R006,
     &R080,
     &R100,
     &R101, //
@@ -856,11 +960,14 @@ pub static ALL: &[&Rule] = &[
     &COMMON_R056_1,
     &COMMON_R056_2,
     &COMMON_R057,
+    &COMMON_R058,
+    &COMMON_R059,
+    &COMMON_R062,
 ];
 
 /// The Peppol rules the model retires — registered, never fired.
 pub static BY_TYPE: &[&Rule] = &[
-    &F001, &R008, &R043, &R044, &R051, &CL007, &R053, &R054, &R080, &R100, &R101,
+    &F001, &R008, &R043, &R044, &R051, &CL007, &R053, &R054, &R006, &R080, &R100, &R101,
 ];
 
 #[cfg(test)]
@@ -940,6 +1047,90 @@ mod tests {
         inv.buyer.vat_identifier = Some("sk2020000001".into());
         inv.seller.address.country = Some(crate::invoice::Code::new("AT"));
         assert!(fired(&P0112, &inv).is_empty());
+    }
+
+    /// 3.1.0: `P0100` admits 389; `P0112` still holds it to two German parties.
+    #[test]
+    fn p0100_admits_389_and_p0112_still_guards_it() {
+        let mut inv = Invoice {
+            type_code: Some(crate::invoice::Code::new("389")),
+            business_process: Some(crate::profiles::PEPPOL_BILLING_PROCESS.to_owned()),
+            ..Default::default()
+        };
+        inv.seller.address.country = Some(crate::invoice::Code::new("DE"));
+        inv.buyer.address.country = Some(crate::invoice::Code::new("DE"));
+        assert!(fired(&P0100, &inv).is_empty());
+        assert!(fired(&P0112, &inv).is_empty());
+        inv.buyer.address.country = Some(crate::invoice::Code::new("DK"));
+        assert!(fired(&P0100, &inv).is_empty());
+        assert_eq!(fired(&P0112, &inv).len(), 1);
+    }
+
+    /// 3.1.0's tightened tests: a GLN is exactly 13 digits; a Belgian
+    /// enterprise number starts 0 or 1, and a remainder of 0 wants check pair 97.
+    #[test]
+    fn r040_and_r043_follow_3_1_0() {
+        let r040 = |v: &str| (COMMON_R040_OK)(v);
+        assert!(r040("5790000435968"));
+        assert!(r040(" 5790000435968 "));
+        assert!(!r040("57900004359680"), "14 digits");
+        assert!(!r040("123"), "a valid check digit, but not 13 digits");
+        assert!(belgian_ten("0123456749"));
+        assert!(belgian_ten("0000000097"), "remainder 0: check pair 97");
+        assert!(!belgian_ten("2123456749"), "must start 0 or 1");
+        assert!(!belgian_ten("0123456748"));
+        assert!(!belgian_ten("012345674"));
+    }
+
+    /// `PEPPOL-COMMON-R058`, `-R062`: the VAT identifier's prefix selects the
+    /// check, case-insensitively, and only VAT identifiers are read.
+    #[test]
+    fn luxembourg_and_belgian_vat_numbers_are_checked() {
+        let with = |rule: &'static Rule, seller: &str| {
+            let mut inv = Invoice::default();
+            inv.seller.vat_identifier = Some(seller.into());
+            fired(rule, &inv)
+        };
+        assert!(with(&COMMON_R058, "LU12345613").is_empty());
+        assert!(with(&COMMON_R058, " lu12345613 ").is_empty());
+        assert_eq!(with(&COMMON_R058, "LU12345614"), ["BG-4/BT-31"]);
+        assert_eq!(with(&COMMON_R058, "LU1234561").len(), 1, "seven digits");
+        assert!(with(&COMMON_R058, "DE12345614").is_empty(), "not LU");
+        assert!(with(&COMMON_R062, "BE0123456749").is_empty());
+        assert!(with(&COMMON_R062, "be0123456749").is_empty());
+        assert_eq!(with(&COMMON_R062, "BE2123456749").len(), 1);
+        assert_eq!(with(&COMMON_R062, "BE0123456748").len(), 1);
+        let mut inv = Invoice::default();
+        inv.buyer.vat_identifier = Some("LU98765421".into());
+        inv.tax_representative = Some(crate::invoice::TaxRepresentative {
+            vat_identifier: Some("LU98765422".into()),
+            ..Default::default()
+        });
+        assert_eq!(fired(&COMMON_R058, &inv), ["BG-11/BT-63"]);
+        // A Luxembourg number under scheme 0240 is R059's, not R058's.
+        let mut inv = Invoice::default();
+        inv.seller.legal_registration = Some(crate::Identifier::schemed("LU12345614", "0240"));
+        assert!(fired(&COMMON_R058, &inv).is_empty());
+    }
+
+    /// `PEPPOL-COMMON-R059`: eleven digits, type code 20–99, mod 11; type code
+    /// 24 accepts either check digit (values from Peppol's `u:check-lux-0240`).
+    #[test]
+    fn luxembourg_matricule_follows_check_lux_0240() {
+        assert!(lu_matricule("20192212341"));
+        assert!(!lu_matricule("20192212342"));
+        assert!(!lu_matricule("20191912340"), "type code 19");
+        assert!(!lu_matricule("2019221234"), "ten digits");
+        assert!(!lu_matricule("2019221234X"));
+        // Remainder 1 outside type 24: no digit is valid.
+        assert!((0..10).all(|c| !lu_matricule(&format!("2019221008{c}"))));
+        // Type 24: remainder 0 accepts 0 and 1; remainder 3 accepts 8 and 9.
+        assert!(lu_matricule("20192412340") && lu_matricule("20192412341"));
+        assert!(lu_matricule("20192412308") && lu_matricule("20192412309"));
+        assert!(!lu_matricule("20192412307"));
+        let mut inv = Invoice::default();
+        inv.buyer.identifiers = vec![crate::Identifier::schemed("20192212342", "0240")];
+        assert_eq!(fired(&COMMON_R059, &inv), ["BG-7/BT-46"]);
     }
 
     /// `P0100` constrains BT-3 only on a Peppol billing process.
@@ -1562,7 +1753,7 @@ enum Process {
     BillingWithResponse,
 }
 
-/// BT-23 → [`Process`], as Peppol 3.0.21 derives `$profile`: four listed
+/// BT-23 → [`Process`], as Peppol 3.1.0 derives `$profile`: four listed
 /// identifiers, nothing else.
 fn peppol_process(business_process: &str) -> Option<Process> {
     match business_process.trim() {
@@ -1683,7 +1874,7 @@ rule!(R111, "PEPPOL-EN16931-R111", terms: [BtId(135), BtId(74)],
 // ── Peppol's own code lists ───────────────────────────────────────────────────
 
 rule!(CL001, "PEPPOL-EN16931-CL001", terms: [BtId(125)],
-"Mime code must be according to subset of IANA code list.",
+"Mime code MUST be according to subset of IANA code list.",
 |inv, f| {
     for (i, doc) in inv.attachments.iter().enumerate() {
         if let Some(a) = &doc.attachment
@@ -1792,6 +1983,14 @@ by_type!(
     "BT-11 is `Option<DocumentReference>`, so a second one cannot be expressed."
 );
 by_type!(
+    R006,
+    "PEPPOL-EN16931-R006",
+    "Only one invoiced object is allowed on document level",
+    "BT-18 is `Option<Identifier>`, so a second one cannot be expressed. The rule is in \
+     Peppol's CII Schematron only; a second CII `TypeCode` 130 reference is the reader's \
+     `CII-SR-458`."
+);
+by_type!(
     R100,
     "PEPPOL-EN16931-R100",
     "Only one invoiced object is allowed pr line",
@@ -1806,11 +2005,13 @@ by_type!(
 
 // ── The document type codes, per business process ─────────────────────────────
 
-/// `P0100` — BT-3 on an invoice, under billing process `01` or `02`. Excludes
-/// `389` (self-billing is a separate Peppol profile).
+/// `P0100` — BT-3 on an invoice, under billing process `01` or `02`. Since 3.1.0
+/// it admits `389` (self-billed), which `P0112` still holds to German pairs.
+/// Peppol's CII file, whose single `P0100` takes both lists, still omits `389`;
+/// this follows the UBL file, as the readers' common model must pick one.
 const P0100_CODES: &[&str] = &[
-    "102", "218", "219", "326", "331", "380", "382", "383", "384", "386", "388", "393", "395",
-    "553", "575", "623", "71", "780", "80", "817", "82", "84", "870", "875", "876", "877",
+    "102", "218", "219", "326", "331", "380", "382", "383", "384", "386", "388", "389", "393",
+    "395", "553", "575", "623", "71", "780", "80", "817", "82", "84", "870", "875", "876", "877",
 ];
 
 /// `P0101` — BT-3 on a credit note, under billing process `01` or `02`.
@@ -1819,10 +2020,11 @@ const P0101_CODES: &[&str] = &["381", "396", "532", "81", "83"];
 rule!(P0100, "PEPPOL-EN16931-P0100", terms: [bt::TYPE_CODE],
 "Invoice type code MUST be set according to the profile.",
 |inv, f| {
+    // Peppol's UBL context is `cbc:InvoiceTypeCode`: the document element, not
+    // the code, picks the list (the CII reader derives the kind from BT-3).
     if is_billing_process(inv)
+        && inv.kind == crate::DocumentKind::Invoice
         && let Some(code) = inv.type_code.as_ref()
-        // Invoice or credit-note list, by the code itself.
-        && !is_credit_note(code)
         && !crate::codes::contains(P0100_CODES, code.as_str())
     {
         f.at(Path::term(bt::TYPE_CODE));
@@ -1832,9 +2034,10 @@ rule!(P0100, "PEPPOL-EN16931-P0100", terms: [bt::TYPE_CODE],
 rule!(P0101, "PEPPOL-EN16931-P0101", terms: [bt::TYPE_CODE],
 "Credit note type code MUST be set according to the profile.",
 |inv, f| {
+    // `cbc:CreditNoteTypeCode`: a credit note's BT-3.
     if is_billing_process(inv)
+        && inv.kind == crate::DocumentKind::CreditNote
         && let Some(code) = inv.type_code.as_ref()
-        && is_credit_note(code)
         && !crate::codes::contains(P0101_CODES, code.as_str())
     {
         f.at(Path::term(bt::TYPE_CODE));
@@ -1848,12 +2051,6 @@ fn is_billing_process(inv: &Invoice) -> bool {
         .as_deref()
         .and_then(peppol_process)
         .is_some()
-}
-
-/// Whether BT-3 is a credit-note code, per `BR-CL-01`'s split (`81`, in both
-/// CEN lists, counts as a credit note, as `P0101` expects).
-fn is_credit_note(code: &crate::invoice::Code) -> bool {
-    code.is_in(lists::CREDIT_NOTE_TYPE_CODES)
 }
 
 // ── The three rules that mirror a CEN rule exactly ────────────────────────────
@@ -1942,7 +2139,7 @@ mirror_rule!(
     "BR-CL-06",
     VAT_POINT_DATE_CODES,
     terms: [bt::VAT_POINT_DATE_CODE],
-    "Invoice period description code must be according to UNCL 2005 D.16B.",
+    "Invoice period description code MUST be according to UNCL 2005 D.16B.",
     |inv, f| {
         if inv
             .vat_point_date_code

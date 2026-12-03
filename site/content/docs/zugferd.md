@@ -120,7 +120,7 @@ so they cannot satisfy `BR-16`. They are accounting aids, not invoices.
 
 ```rust
 match got.profile.is_en16931_invoice() {
-    IsInvoice::Yes     => { /* the 334 rules apply */ }
+    IsInvoice::Yes     => { /* the 338 rules apply */ }
     IsInvoice::No(why) => println!("not an invoice: {why}"),  // names BR-16
     IsInvoice::Unknown => { /* unrecognised — do not guess */ }
 }

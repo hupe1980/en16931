@@ -407,7 +407,7 @@ pub fn generate(spec: &Path) -> Result<(String, Vec<String>), String> {
          //!\n\
          //! Every table is re-verified against the artefacts by\n\
          //! `tests/codelists.rs` whenever the reference corpus is present.\n",
-        crate::fetch::PEPPOL_RELEASE
+        crate::fetch::PEPPOL_TAG
     )];
 
     let cen = format!("CEN validation artefacts `{ARTEFACT}`");
@@ -549,10 +549,7 @@ pub fn generate(spec: &Path) -> Result<(String, Vec<String>), String> {
             t.name,
             t.doc,
             &rule,
-            &format!(
-                "Peppol BIS Billing {} Schematron",
-                crate::fetch::PEPPOL_RELEASE
-            ),
+            &format!("Peppol BIS Billing {} Schematron", crate::fetch::PEPPOL_TAG),
             codes,
         ));
     }
