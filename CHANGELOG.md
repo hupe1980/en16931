@@ -14,6 +14,23 @@ Before 1.0, a minor release may break; every break is listed here.
 
 ## [Unreleased]
 
+### Added
+
+- `zugferd::payload`: the CII payload of a hybrid, as `zugferd::embed` writes
+  it, for callers that need the `factur-x.xml` on its own.
+
+### Fixed
+
+- A Factur-X / ZUGFeRD hybrid names every preceding invoice (BG-3). Since
+  Factur-X 1.0.07 / ZUGFeRD 2.3 the schema allows several
+  `ram:InvoiceReferencedDocument`, and a French final invoice cites its
+  advance-payment invoices there (XP Z12-014, annex A, cases 20 and 21).
+  `embed` wrote the first and dropped the rest without a word, and `read`
+  reported a second one in a hybrid as a duplicate. A hybrid's payload is now
+  read against the schema of the profile it declares. Plain CII, the XRechnung
+  profile and a payload whose profile is not known keep D16B's single
+  reference.
+
 ## [0.11.0] — 2026-11-29
 
 Findings say what the authority says, about the term that is wrong, and an

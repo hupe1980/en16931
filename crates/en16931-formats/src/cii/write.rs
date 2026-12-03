@@ -96,12 +96,30 @@ fn ident(x: &mut Xml, name: &str, i: &Identifier) {
     x.leaf(name, &attrs, i.content());
 }
 
+/// Which CII schema a document is written for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Flavour {
+    /// UN/CEFACT CII D16B, as the EN 16931 CII binding and XRechnung use it.
+    D16b,
+    /// The CII of a Factur-X / ZUGFeRD hybrid. Its schema allows several
+    /// `ram:InvoiceReferencedDocument`, so a final invoice can name every
+    /// advance-payment invoice it deducts.
+    #[cfg_attr(not(feature = "zugferd"), allow(dead_code))]
+    FacturX,
+}
+
 /// Write an invoice as CII D16B, reporting anything the syntax could not carry.
 ///
 /// One document element for invoices and credit notes; CII distinguishes them
 /// by BT-3 alone.
 #[must_use]
 pub(crate) fn write(inv: &Invoice) -> Written {
+    write_as(inv, Flavour::D16b)
+}
+
+/// Write an invoice as CII for `flavour`, reporting anything it could not carry.
+#[must_use]
+pub(crate) fn write_as(inv: &Invoice, flavour: Flavour) -> Written {
     let ccy = inv.currency.as_ref().map_or("", Code::as_str);
 
     let mut x = Xml::new(
@@ -248,7 +266,7 @@ pub(crate) fn write(inv: &Invoice) -> Written {
         }
         agreement(x, inv);
         delivery(x, inv);
-        settlement(x, inv, ccy);
+        settlement(x, inv, ccy, flavour);
     });
 
     let (xml, entries) = x.finish();
@@ -499,7 +517,7 @@ fn delivery(x: &mut Xml, inv: &Invoice) {
 // header: settlement — money, tax, totals
 // ---------------------------------------------------------------------------
 
-fn settlement(x: &mut Xml, inv: &Invoice, ccy: &str) {
+fn settlement(x: &mut Xml, inv: &Invoice, ccy: &str, flavour: Flavour) {
     // BT-8 in CII's spelling (UNTDID 2475). A value with no CII spelling is
     // not written; `BR-CL-06` reports it on the model.
     let bt8 = inv.vat_point_date_code.as_ref().and_then(|c| {
@@ -663,29 +681,35 @@ fn settlement(x: &mut Xml, inv: &Invoice, ccy: &str) {
             }
             x.leaf("ram:DuePayableAmount", &[], &amt(t.due));
         });
-        // BG-3 is 0..n in the model but D16B allows one
-        // `ram:InvoiceReferencedDocument`: a second fails the schema. The first
-        // is written, the rest reported.
-        if let Some((p, rest)) = inv.preceding_invoices.split_first() {
+        // BG-3 is 0..n in the model. D16B allows one
+        // `ram:InvoiceReferencedDocument`: a second fails the schema, so the
+        // first is written and the rest reported. The Factur-X schema allows
+        // them all, and nothing is left to report.
+        let written = match flavour {
+            Flavour::D16b => inv.preceding_invoices.len().min(1),
+            Flavour::FacturX => inv.preceding_invoices.len(),
+        };
+        let (kept, rest) = inv.preceding_invoices.split_at(written);
+        for p in kept {
             x.group("ram:InvoiceReferencedDocument", |x| {
                 x.leaf("ram:IssuerAssignedID", &[], p.reference.as_str());
                 if let Some(d) = p.issue_date {
                     formatted_date(x, "ram:FormattedIssueDateTime", d);
                 }
             });
-            for (i, r) in rest.iter().enumerate() {
-                x.note(
-                    Entry::new(
-                        Kind::Dropped,
-                        "ram:ApplicableHeaderTradeSettlement/ram:InvoiceReferencedDocument",
-                        "CII allows one ram:InvoiceReferencedDocument, so only the first \
-                         preceding invoice is written",
-                    )
-                    .term(format!("BG-3[{i}]"))
-                    .value(r.reference.as_str())
-                    .hint("UBL carries them all"),
-                );
-            }
+        }
+        for (i, r) in rest.iter().enumerate() {
+            x.note(
+                Entry::new(
+                    Kind::Dropped,
+                    "ram:ApplicableHeaderTradeSettlement/ram:InvoiceReferencedDocument",
+                    "CII allows one ram:InvoiceReferencedDocument, so only the first \
+                     preceding invoice is written",
+                )
+                .term(format!("BG-3[{i}]"))
+                .value(r.reference.as_str())
+                .hint("UBL carries them all"),
+            );
         }
         if let Some(a) = &inv.accounting_reference {
             x.group("ram:ReceivableSpecifiedTradeAccountingAccount", |x| {
@@ -994,6 +1018,108 @@ mod tests {
             ),
             "{}",
             out.xml
+        );
+    }
+
+    /// The Factur-X schema allows every `ram:InvoiceReferencedDocument`: a final
+    /// invoice names each advance-payment invoice it deducts, and nothing is
+    /// reported lost.
+    #[test]
+    fn a_factur_x_payload_names_every_preceding_invoice() {
+        let mut inv = Invoice::default();
+        inv.preceding_invoices = ["ADV-1", "ADV-2", "ADV-3"]
+            .into_iter()
+            .map(|r| PrecedingInvoice {
+                reference: DocumentReference::new(r),
+                issue_date: Some(Date::parse("2026-10-01").expect("date")),
+            })
+            .collect();
+        let out = write_as(&inv, Flavour::FacturX);
+        assert_eq!(
+            out.xml.matches("<ram:InvoiceReferencedDocument>").count(),
+            3,
+            "{}",
+            out.xml
+        );
+        for r in ["ADV-1", "ADV-2", "ADV-3"] {
+            assert!(
+                out.xml
+                    .contains(&format!("<ram:IssuerAssignedID>{r}</ram:IssuerAssignedID>")),
+                "{r}"
+            );
+        }
+        assert!(
+            !out.entries
+                .iter()
+                .any(|d| d.term.as_deref().is_some_and(|t| t.starts_with("BG-3"))),
+            "{:?}",
+            out.entries
+        );
+    }
+
+    /// A hybrid's payload is read with every preceding invoice; the same XML on
+    /// its own is held to D16B, which reports the second as a duplicate.
+    #[test]
+    fn a_factur_x_payload_reads_back_every_preceding_invoice() {
+        let mut inv = Invoice::default();
+        inv.preceding_invoices = ["ADV-1", "ADV-2"]
+            .into_iter()
+            .map(|r| PrecedingInvoice {
+                reference: DocumentReference::new(r),
+                issue_date: None,
+            })
+            .collect();
+        let xml = write_as(&inv, Flavour::FacturX).xml;
+
+        let hybrid = crate::read_xml_as(xml.as_bytes(), true).expect("read");
+        assert_eq!(hybrid.invoice.preceding_invoices.len(), 2);
+        assert!(
+            !hybrid
+                .entries
+                .iter()
+                .any(|e| e.kind == crate::report::Kind::Duplicate),
+            "{:?}",
+            hybrid.entries
+        );
+
+        let plain = crate::read_xml_as(xml.as_bytes(), false).expect("read");
+        assert_eq!(plain.invoice.preceding_invoices.len(), 1);
+        assert!(
+            plain
+                .entries
+                .iter()
+                .any(|e| e.kind == crate::report::Kind::Duplicate),
+            "{:?}",
+            plain.entries
+        );
+    }
+
+    /// Only the header's `ram:InvoiceReferencedDocument` may repeat in a
+    /// hybrid: a line's second is still a duplicate.
+    #[test]
+    fn a_hybrid_payload_still_holds_a_line_to_one_invoice_reference() {
+        let xml = format!(
+            "<rsm:CrossIndustryInvoice xmlns:rsm=\"{}\" xmlns:ram=\"{}\">\
+             <rsm:SupplyChainTradeTransaction><ram:IncludedSupplyChainTradeLineItem>\
+             <ram:SpecifiedLineTradeSettlement>\
+             <ram:InvoiceReferencedDocument><ram:IssuerAssignedID>A</ram:IssuerAssignedID>\
+             </ram:InvoiceReferencedDocument>\
+             <ram:InvoiceReferencedDocument><ram:IssuerAssignedID>B</ram:IssuerAssignedID>\
+             </ram:InvoiceReferencedDocument>\
+             </ram:SpecifiedLineTradeSettlement>\
+             </ram:IncludedSupplyChainTradeLineItem></rsm:SupplyChainTradeTransaction>\
+             </rsm:CrossIndustryInvoice>",
+            ns::RSM,
+            ns::RAM
+        );
+        let read = crate::read_xml_as(xml.as_bytes(), true).expect("read");
+        assert!(
+            read.entries
+                .iter()
+                .any(|e| e.kind == crate::report::Kind::Duplicate
+                    && e.path.contains("SpecifiedLineTradeSettlement")),
+            "{:?}",
+            read.entries
         );
     }
 

@@ -269,10 +269,14 @@ fn split_steps(path: &'static str) -> Vec<&'static str> {
     out
 }
 
+/// One row of a generated single-occurrence table:
+/// `(rule, level, context, relative path)`.
+pub(crate) type OnceRow = (&'static str, &'static str, &'static str, &'static str);
+
 /// Compile the canonical row spelling the generator writes:
 /// `cac:A[upper:cac:B/cbc:C=VAT]/cbc:D`, a leading `//` for a descendant step.
-fn compile(rows: &'static [(&'static str, &'static str, &'static str, &'static str)]) -> Vec<Row> {
-    rows.iter()
+fn compile(rows: impl IntoIterator<Item = &'static OnceRow>) -> Vec<Row> {
+    rows.into_iter()
         .map(|(rule, level, context, relative)| {
             let anchored = context.starts_with('/') && !context.starts_with("//");
             let mut when = None;
@@ -366,10 +370,8 @@ pub(crate) struct Once {
 }
 
 impl Once {
-    /// Compile a generated table.
-    pub(crate) fn new(
-        rows: &'static [(&'static str, &'static str, &'static str, &'static str)],
-    ) -> Self {
+    /// Compile a generated table, or the rows of one a caller keeps.
+    pub(crate) fn new(rows: impl IntoIterator<Item = &'static OnceRow>) -> Self {
         let rows = compile(rows);
         let mut by_context: std::collections::HashMap<&'static str, Vec<usize>> =
             std::collections::HashMap::new();

@@ -76,7 +76,9 @@ mod embed;
 mod extract;
 mod profile;
 
-pub use embed::{EmbedError, EmbedOptions, Embeddable, Existing, Metadata, Relationship, embed};
+pub use embed::{
+    EmbedError, EmbedOptions, Embeddable, Existing, Metadata, Relationship, embed, payload,
+};
 pub use extract::{Divergence, Extracted, FILENAMES, Limits, Xmp, embedded_files, extract};
 pub use profile::{IsInvoice, Profile};
 

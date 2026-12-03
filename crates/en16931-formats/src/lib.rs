@@ -371,7 +371,9 @@ pub fn read(bytes: &[u8]) -> Result<Read, Error> {
 pub fn read_with(bytes: &[u8], limits: &zugferd::Limits) -> Result<Read, Error> {
     if bytes.starts_with(b"%PDF") {
         let got = zugferd::extract(bytes, limits)?;
-        let mut read = read_xml(&got.xml)?;
+        // A hybrid's payload is held to the schema of the profile it declares,
+        // as `embed` writes it.
+        let mut read = read_xml_as(&got.xml, got.profile.follows_factur_x_schema())?;
         read.pdf = Some(got);
         return Ok(read);
     }
@@ -381,6 +383,14 @@ pub fn read_with(bytes: &[u8], limits: &zugferd::Limits) -> Result<Read, Error> 
 /// Read an XML document: decode, parse, find and cut duplicates, read.
 #[cfg(any(feature = "ubl", feature = "cii"))]
 fn read_xml(bytes: &[u8]) -> Result<Read, Error> {
+    read_xml_as(bytes, false)
+}
+
+/// [`read_xml`]; a CII `hybrid_payload` is held to the Factur-X / ZUGFeRD
+/// schema rather than to D16B where they differ.
+#[cfg(any(feature = "ubl", feature = "cii"))]
+#[cfg_attr(not(feature = "cii"), allow(unused_variables))]
+fn read_xml_as(bytes: &[u8], hybrid_payload: bool) -> Result<Read, Error> {
     let text = xml::decode(bytes)?;
     let doc = xml::parse(&text)?;
     let root = doc.root_element();
@@ -434,6 +444,8 @@ fn read_xml(bytes: &[u8]) -> Result<Read, Error> {
         #[cfg(feature = "ubl")]
         Syntax::Ubl => (ubl::once_table(), "the UBL 2.1 schema"),
         #[cfg(feature = "cii")]
+        Syntax::Cii if hybrid_payload => (cii::once_table_factur_x(), "the Factur-X schema"),
+        #[cfg(feature = "cii")]
         Syntax::Cii => (cii::once_table(), "the D16B schema"),
     };
     let duplicates = xml::duplicates(&doc, once);
@@ -483,6 +495,9 @@ fn read_xml(bytes: &[u8]) -> Result<Read, Error> {
 /// A profile that declares extension groups (the XRechnung Extension) has them
 /// written; for any other, they are reported as [`Kind::Prohibited`].
 ///
+/// CII is written as D16B. The payload of a Factur-X / ZUGFeRD hybrid can
+/// carry more, and `zugferd::payload` writes it.
+///
 /// ```
 /// use en16931::profiles::XRechnung;
 /// use en16931::validation::profile::Validated;
@@ -496,9 +511,21 @@ fn read_xml(bytes: &[u8]) -> Result<Read, Error> {
 #[cfg(any(feature = "ubl", feature = "cii"))]
 #[must_use]
 pub fn write<P: ProfileMarker>(validated: &Validated<P>, syntax: Syntax) -> Written {
+    write_proof(validated, |invoice| {
+        write_model(invoice, syntax, P::PROFILE)
+    })
+}
+
+/// Write a proof's invoice with the given writer, BT-24 stamped from the
+/// profile it proved.
+#[cfg(any(feature = "ubl", feature = "cii"))]
+pub(crate) fn write_proof<P: ProfileMarker>(
+    validated: &Validated<P>,
+    write: impl FnOnce(&Invoice) -> Written,
+) -> Written {
     let mut invoice = validated.invoice().clone();
     invoice.specification_id = Some(P::PROFILE.specification_id.to_owned());
-    let written = write_model(&invoice, syntax, P::PROFILE);
+    let written = write(&invoice);
     debug_assert!(
         !written.entries.iter().any(|e| e.kind == Kind::Schema),
         "a proof carries every element the schemas require: {:?}",

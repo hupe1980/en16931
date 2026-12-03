@@ -31,6 +31,26 @@ pub(crate) fn once_table() -> &'static crate::xml::Once {
     TABLE.get_or_init(|| crate::xml::Once::new(once::ONCE))
 }
 
+/// `(context, relative path)` of the elements the Factur-X / ZUGFeRD schema
+/// allows several of where D16B allows one: the header's BG-3, from Factur-X
+/// 1.0.07 / ZUGFeRD 2.3 on.
+const FACTUR_X_MANY: &[(&str, &str)] = &[(
+    "ApplicableHeaderTradeSettlement",
+    "InvoiceReferencedDocument",
+)];
+
+/// The single-occurrence table of the payload of a Factur-X / ZUGFeRD hybrid:
+/// D16B's, less the schema rows of [`FACTUR_X_MANY`]. CEN's syntax rules all
+/// stay.
+pub(crate) fn once_table_factur_x() -> &'static crate::xml::Once {
+    static TABLE: std::sync::OnceLock<crate::xml::Once> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        crate::xml::Once::new(once::ONCE.iter().filter(|(rule, _, context, relative)| {
+            !(rule.is_empty() && FACTUR_X_MANY.contains(&(*context, *relative)))
+        }))
+    })
+}
+
 #[doc(hidden)]
 pub mod prohibitions_generated;
 

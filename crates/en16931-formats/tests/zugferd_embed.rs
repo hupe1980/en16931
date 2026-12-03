@@ -20,6 +20,7 @@ use std::time::{Duration, Instant, SystemTime};
 use en16931::profiles::{self, En16931, XRechnung};
 use en16931::validation::profile::Validated;
 use en16931_formats::Syntax;
+use en16931_formats::report::{Entry, Kind};
 use en16931_formats::zugferd::{
     self, EmbedError, EmbedOptions, Embeddable, Existing, Limits, Metadata, Relationship,
 };
@@ -196,7 +197,7 @@ fn assert_embedded<P: Embeddable>(input: &[u8], out: &[u8], proof: &Validated<P>
     assert!(got.divergence.is_empty(), "{origin}: {:?}", got.divergence);
     assert_eq!(
         got.xml,
-        en16931_formats::write(proof, Syntax::Cii).xml.as_bytes(),
+        zugferd::payload(proof).xml.as_bytes(),
         "{origin}: payload"
     );
     assert_eq!(got.filename, P::FILENAME, "{origin}");
@@ -237,6 +238,169 @@ fn both_profiles_embed_and_read_back_in_every_shape() {
             "xrechnung.xml"
         );
     }
+}
+
+/// The example invoice of `profile`, naming two preceding invoices (BG-3).
+fn with_two_preceding<P: Embeddable>(profile: &en16931::Profile) -> Validated<P> {
+    let mut invoice = en16931::examples::for_profile(profile).expect("shipped profile");
+    invoice.preceding_invoices = ["ADV-1", "ADV-2"]
+        .into_iter()
+        .map(|r| en16931::invoice::PrecedingInvoice {
+            reference: en16931::DocumentReference::new(r),
+            issue_date: None,
+        })
+        .collect();
+    Validated::<P>::new(invoice).expect("still valid")
+}
+
+/// How many `ram:InvoiceReferencedDocument` a CII document carries.
+fn bg3_count(xml: &[u8]) -> usize {
+    String::from_utf8_lossy(xml)
+        .matches("<ram:InvoiceReferencedDocument>")
+        .count()
+}
+
+/// Whether `entries` report a preceding invoice (BG-3) left out.
+fn drops_bg3(entries: &[Entry]) -> bool {
+    entries.iter().any(|e| {
+        e.kind == Kind::Dropped && e.term.as_deref().is_some_and(|t| t.starts_with("BG-3"))
+    })
+}
+
+/// The payload is `write`'s CII, except that a Factur-X hybrid names every
+/// preceding invoice; XRechnung's is `write`'s byte for byte.
+#[test]
+fn the_payload_is_the_cii_write_of_the_proof_but_for_bg_3() {
+    let en = proof::<En16931>(&profiles::EN16931);
+    assert_eq!(
+        zugferd::payload(&en).xml,
+        en16931_formats::write(&en, Syntax::Cii).xml
+    );
+    let xr = proof::<XRechnung>(&profiles::XRECHNUNG);
+    assert_eq!(
+        zugferd::payload(&xr).xml,
+        en16931_formats::write(&xr, Syntax::Cii).xml
+    );
+
+    let en = with_two_preceding::<En16931>(&profiles::EN16931);
+    let payload = zugferd::payload(&en);
+    assert_eq!(bg3_count(payload.xml.as_bytes()), 2);
+    assert!(!drops_bg3(&payload.entries), "{:?}", payload.entries);
+    let cii = en16931_formats::write(&en, Syntax::Cii);
+    assert_eq!(bg3_count(cii.xml.as_bytes()), 1);
+    assert!(drops_bg3(&cii.entries), "{:?}", cii.entries);
+
+    let xr = with_two_preceding::<XRechnung>(&profiles::XRECHNUNG);
+    let payload = zugferd::payload(&xr);
+    assert_eq!(payload.xml, en16931_formats::write(&xr, Syntax::Cii).xml);
+    assert_eq!(bg3_count(payload.xml.as_bytes()), 1);
+    assert!(drops_bg3(&payload.entries), "{:?}", payload.entries);
+}
+
+/// A Factur-X hybrid names every preceding invoice and reads them all back,
+/// with nothing reported; an XRechnung hybrid carries one.
+#[test]
+fn a_hybrid_names_and_reads_back_every_preceding_invoice() {
+    let input = blank(SHAPES[0]);
+
+    let en = with_two_preceding::<En16931>(&profiles::EN16931);
+    let out = zugferd::embed(&input, &en, &fixed()).expect("embeds");
+    assert_embedded(&input, &out, &en, "EN 16931 with two BG-3");
+    let got = zugferd::extract(&out, &Limits::default()).expect("extracts");
+    assert_eq!(bg3_count(&got.xml), 2);
+    let read = en16931_formats::read(&out).expect("reads");
+    let refs: Vec<&str> = read
+        .invoice
+        .preceding_invoices
+        .iter()
+        .map(|p| p.reference.as_str())
+        .collect();
+    assert_eq!(refs, ["ADV-1", "ADV-2"]);
+    assert!(read.entries.is_empty(), "{:?}", read.entries);
+
+    let xr = with_two_preceding::<XRechnung>(&profiles::XRECHNUNG);
+    let out = zugferd::embed(&input, &xr, &fixed()).expect("embeds");
+    assert_embedded(&input, &out, &xr, "XRechnung with two BG-3");
+    let got = zugferd::extract(&out, &Limits::default()).expect("extracts");
+    assert_eq!(bg3_count(&got.xml), 1);
+    let read = en16931_formats::read(&out).expect("reads");
+    assert_eq!(read.invoice.preceding_invoices.len(), 1);
+    assert!(read.entries.is_empty(), "{:?}", read.entries);
+}
+
+/// `out` with its embedded payload's BT-24 replaced by `specification_id`.
+fn with_specification_id(out: &[u8], specification_id: &str) -> Vec<u8> {
+    let mut doc = lopdf::Document::load_mem(out).expect("parses");
+    let mut edited = 0;
+    for object in doc.objects.values_mut() {
+        if let Object::Stream(s) = object
+            && s.dict.get(b"Type").and_then(Object::as_name).ok() == Some(b"EmbeddedFile")
+        {
+            let xml =
+                String::from_utf8(s.decompressed_content().expect("inflates")).expect("utf-8");
+            let group = xml
+                .find("<ram:GuidelineSpecifiedDocumentContextParameter>")
+                .expect("BT-24's group");
+            let start = group + xml[group..].find("<ram:ID>").expect("BT-24") + "<ram:ID>".len();
+            let end = start + xml[start..].find('<').expect("closed");
+            let xml = format!("{}{specification_id}{}", &xml[..start], &xml[end..]);
+            s.set_plain_content(xml.into_bytes());
+            edited += 1;
+        }
+    }
+    assert_eq!(edited, 1, "one embedded payload");
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).expect("saves");
+    bytes
+}
+
+/// The schema a hybrid's payload is held to follows the profile it declares:
+/// a second BG-3 is a duplicate under XRechnung or an unknown profile.
+#[test]
+fn a_second_preceding_invoice_is_a_duplicate_outside_the_factur_x_profiles() {
+    let input = blank(SHAPES[0]);
+    let en = with_two_preceding::<En16931>(&profiles::EN16931);
+    let out = zugferd::embed(&input, &en, &fixed()).expect("embeds");
+
+    for (specification_id, profile) in [
+        (
+            profiles::XRECHNUNG.specification_id,
+            zugferd::Profile::XRechnung,
+        ),
+        ("urn:example:unknown", zugferd::Profile::Unknown),
+    ] {
+        let forged = with_specification_id(&out, specification_id);
+        let read = en16931_formats::read(&forged).expect("reads");
+        assert_eq!(read.pdf.as_ref().expect("a PDF").profile, profile);
+        assert_eq!(read.invoice.preceding_invoices.len(), 1, "{profile:?}");
+        assert!(
+            read.entries.iter().any(|e| e.kind == Kind::Duplicate
+                && e.path
+                    .ends_with("ApplicableHeaderTradeSettlement/InvoiceReferencedDocument")),
+            "{profile:?}: {:?}",
+            read.entries
+        );
+    }
+}
+
+/// A hybrid's two preceding invoices convert to UBL whole; to CII, the second
+/// is reported lost.
+#[cfg(feature = "ubl")]
+#[test]
+fn a_hybrid_with_two_preceding_invoices_converts() {
+    use en16931_formats::Loss;
+
+    let input = blank(SHAPES[0]);
+    let en = with_two_preceding::<En16931>(&profiles::EN16931);
+    let out = zugferd::embed(&input, &en, &fixed()).expect("embeds");
+
+    let ubl = en16931_formats::convert(&out, Syntax::Ubl, Loss::Refuse).expect("converts");
+    assert_eq!(ubl.document.matches("<cac:BillingReference>").count(), 2);
+
+    let cii = en16931_formats::convert(&out, Syntax::Cii, Loss::Allow).expect("converts");
+    assert_eq!(bg3_count(cii.document.as_bytes()), 1);
+    assert!(drops_bg3(&cii.lost), "{:?}", cii.lost);
+    assert!(en16931_formats::convert(&out, Syntax::Cii, Loss::Refuse).is_err());
 }
 
 #[test]
