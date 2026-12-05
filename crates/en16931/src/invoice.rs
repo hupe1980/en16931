@@ -815,8 +815,9 @@ impl InvoiceLine {
     /// ```
     ///
     /// BT-146 (`BR-26`) is set to net amount / quantity, or zero for a zero
-    /// quantity. Use [`with_price`](Self::with_price) when the price has a base
-    /// quantity (BT-149) or the quotient does not terminate.
+    /// quantity or a quotient beyond a decimal's range (`PEPPOL-EN16931-R120`
+    /// then reports the line). Use [`with_price`](Self::with_price) when the
+    /// price has a base quantity (BT-149) or the quotient does not terminate.
     #[must_use]
     pub fn new(
         id: impl Into<String>,

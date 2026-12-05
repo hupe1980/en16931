@@ -17,7 +17,7 @@ use std::cmp::Ordering;
 use proptest::prelude::*;
 use rust_decimal::Decimal;
 
-use super::arith::{Inexact, exact_mul, exact_sub, exact_sum};
+use super::arith::{Inexact, cmp_products, exact_mul, exact_sub, exact_sum};
 use crate::InvoiceAmount;
 
 /// A magnitude below 2^256: four `u64` limbs, least significant first.
@@ -259,6 +259,113 @@ fn any_decimal() -> impl Strategy<Value = Decimal> {
     ]
 }
 
+/// An exact value as its sign and decimal digits: the integer part without
+/// leading zeros, the fraction without trailing zeros. `None` for zero.
+fn digits(e: Exact) -> Option<(bool, String, String)> {
+    let (mut m, mut text) = (e.magnitude, String::new());
+    while m != Wide::from_u128(0) {
+        let (q, r) = m.div10();
+        text.insert(0, char::from(b'0' + u8::try_from(r).expect("a digit")));
+        m = q;
+    }
+    if text.is_empty() {
+        return None;
+    }
+    let point = usize::try_from(e.scale).expect("small");
+    let text = format!("{}{text}", "0".repeat(point.saturating_sub(text.len())));
+    let (whole, fraction) = text.split_at(text.len() - point);
+    Some((
+        e.negative,
+        whole.trim_start_matches('0').to_owned(),
+        fraction.trim_end_matches('0').to_owned(),
+    ))
+}
+
+/// `a × b` against `c × d`, by comparing the products' decimal digits.
+fn oracle_cmp(a: Decimal, b: Decimal, c: Decimal, d: Decimal) -> Ordering {
+    let magnitude = |(_, w, f): &(bool, String, String)| (w.len(), w.clone(), f.clone());
+    match (digits(Exact::product(a, b)), digits(Exact::product(c, d))) {
+        (None, None) => Ordering::Equal,
+        (None, Some((n, ..))) => {
+            if n {
+                Ordering::Greater
+            } else {
+                Ordering::Less
+            }
+        }
+        (Some((n, ..)), None) => {
+            if n {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            }
+        }
+        (Some(x), Some(y)) => match (x.0, y.0) {
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+            (false, false) => magnitude(&x).cmp(&magnitude(&y)),
+            (true, true) => magnitude(&y).cmp(&magnitude(&x)),
+        },
+    }
+}
+
+/// Two products that are equal or nearly so, which independent draws never
+/// are: the factors swapped, a factor of ten moved between them across scales,
+/// both factors padded with zeros to scale 28 (products up to 56 places apart),
+/// or one factor nudged by its last place.
+fn product_pairs() -> impl Strategy<Value = (Decimal, Decimal, Decimal, Decimal)> {
+    let rescaled = |d: Decimal, by: i32| {
+        let s = i64::from(d.scale()) + i64::from(by);
+        u32::try_from(s)
+            .ok()
+            .filter(|&s| s <= 28)
+            .map(|s| Decimal::from_i128_with_scale(d.mantissa(), s))
+    };
+    // `d` with zeros appended up to scale 28, as far as the mantissa allows.
+    let padded = |d: Decimal| {
+        let mut p = d;
+        while p.scale() < 28 {
+            match p
+                .mantissa()
+                .checked_mul(10)
+                .filter(|m| m.unsigned_abs() < 1 << 96)
+            {
+                Some(m) => p = Decimal::from_i128_with_scale(m, p.scale() + 1),
+                None => break,
+            }
+        }
+        p
+    };
+    let nudged = |d: Decimal, up: bool| {
+        let ulp = Decimal::from_i128_with_scale(1, d.scale());
+        if up {
+            d.checked_add(ulp)
+        } else {
+            d.checked_sub(ulp)
+        }
+        .unwrap_or(d)
+    };
+    (
+        any_decimal(),
+        any_decimal(),
+        any_decimal(),
+        any_decimal(),
+        0u8..6,
+        any::<bool>(),
+    )
+        .prop_map(move |(a, b, c, d, how, up)| match how {
+            0 => (a, b, c, d),
+            1 => (a, b, b, a),
+            2 => match (rescaled(a, -1), rescaled(b, 1)) {
+                (Some(c), Some(d)) => (a, b, c, d),
+                _ => (a, b, b, a),
+            },
+            3 => (a, b, a, nudged(b, up)),
+            4 => (a, b, padded(a), padded(b)),
+            _ => (a, b, padded(a), nudged(padded(b), up)),
+        })
+}
+
 fn config() -> ProptestConfig {
     let cases = std::env::var("PROPTEST_CASES")
         .ok()
@@ -283,6 +390,12 @@ proptest! {
     fn exact_sub_is_the_oracles(a in any_decimal(), b in any_decimal()) {
         let (got, want) = (exact_sub(a, b), expect(Exact::difference(a, b)));
         prop_assert!(agrees(got, want), "{a} − {b}: {got:?}, oracle {want:?}");
+    }
+
+    #[test]
+    fn cmp_products_is_the_oracles((a, b, c, d) in product_pairs()) {
+        let (got, want) = (cmp_products(a, b, c, d), oracle_cmp(a, b, c, d));
+        prop_assert_eq!(got, want, "{} × {} against {} × {}", a, b, c, d);
     }
 
     #[test]

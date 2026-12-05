@@ -65,7 +65,7 @@ required-features = ["ubl"]
 # dependency would be a wildcard, which `deny.toml` bans).
 en16931      = { workspace = true, features = ["serde", "billing", "svrl"] }
 # `tests/billing_seam.rs`: a derived `billing` document through both writers.
-billing      = "0.19"
+billing      = "0.20"
 lopdf        = { version = "0.44", default-features = false }
 proptest     = "1.11"
 # The suites parse what the writers emit under every feature set.

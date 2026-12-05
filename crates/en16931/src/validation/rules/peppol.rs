@@ -6,9 +6,11 @@
 //! XRechnung's merged instances ([`XR_R120`], [`XR_R040`]) widen to ±0.5 for
 //! HUF. Everything else here is exact, including `R046`.
 
+use core::cmp::Ordering;
+
 use rust_decimal::Decimal;
 
-use super::arith::{BEYOND_RANGE, exact_mul, exact_sub, exact_sum};
+use super::arith::{cmp_products, exact_sub, exact_sum};
 use super::{Findings, Rule, RuleId, Severity, Source};
 use crate::bt::BtId;
 use crate::bt::{Group, Path};
@@ -38,14 +40,6 @@ pub(crate) fn currency_slack(inv: &Invoice) -> Decimal {
     }
 }
 
-/// `|expected − actual| ≤ slack`, matching `u:slack`'s inclusive comparison.
-/// A difference beyond `Decimal`'s range is never within the slack.
-fn within(expected: Decimal, actual: Decimal, slack: Decimal) -> bool {
-    expected
-        .checked_sub(actual)
-        .is_some_and(|difference| difference.abs() <= slack)
-}
-
 macro_rules! rule {
     (
         $konst:ident, $id:literal,
@@ -68,6 +62,13 @@ macro_rules! rule {
 // ── R120 — the line amount, ±0.02 ─────────────────────────────────────────────
 
 /// `R120`'s check, parameterised by the profile's slack policy.
+///
+/// Decided exactly: `|q × p ÷ b − x| ≤ s`, with `x` the net amount less the
+/// charges plus the allowances, is `(x − s) × b ≤ q × p ≤ (x + s) × b` for a
+/// positive base quantity (reversed for a negative one), two comparisons of
+/// products ([`cmp_products`]). No quotient is rounded, so the slack's boundary
+/// holds at every scale and no line is left unchecked by an overflow; only the
+/// expected amount a finding displays is rounded.
 pub(crate) fn check_line_amount(
     inv: &Invoice,
     f: &mut Findings<'_>,
@@ -84,48 +85,43 @@ pub(crate) fn check_line_amount(
             continue; // R121 reports this; dividing would panic.
         }
         let sum = |v: &[LineAllowanceCharge]| exact_sum(v.iter().map(|a| a.amount));
-        let (charges, allowances) = (sum(&line.charges), sum(&line.allowances));
-        let path = Path::at_term(Group::Line, i, bt::LINE_NET_AMOUNT);
+        // Amounts are `i64`s of cents: these sums are exact.
+        let target = line.net_amount.into_decimal() - sum(&line.charges) + sum(&line.allowances);
         let (quantity, price) = (
             line.quantity.into_decimal(),
             line.price.net_price.into_decimal(),
         );
-        // R120 compares within a slack of 0.02, so rounding at 28 places,
-        // as XPath's decimal arithmetic does, never changes its outcome; only
-        // an overflow is reported. The exact product comes first, then the
-        // larger factor divided first, which keeps its digits where the
-        // product alone overflows or a tiny base quantity would magnify the
-        // rounding; only then the rounded product.
-        let (large, small) = if quantity.abs() >= price.abs() {
-            (quantity, price)
-        } else {
-            (price, quantity)
+        let fits = |bound: Decimal, wanted: Ordering| {
+            let o = cmp_products(quantity, price, bound, base);
+            o == Ordering::Equal || (o == wanted) == base.is_sign_positive()
         };
-        let divided_first = |multiply: fn(Decimal, Decimal) -> Option<Decimal>| {
-            large
-                .checked_div(base)
-                .and_then(|share| multiply(share, small))
-        };
-        let exact = |a: Decimal, b: Decimal| exact_mul(a, b).ok();
-        let expected = exact(quantity, price)
-            .and_then(|p| p.checked_div(base))
-            .or_else(|| divided_first(exact))
-            .or_else(|| {
-                quantity
-                    .checked_mul(price)
-                    .and_then(|p| p.checked_div(base))
-            })
-            .or_else(|| divided_first(Decimal::checked_mul))
-            .and_then(|p| p.checked_add(charges))
-            .and_then(|p| p.checked_sub(allowances));
-        match expected {
-            None => f.at_with_hint(path, BEYOND_RANGE),
-            Some(expected) if !within(expected, line.net_amount.into_decimal(), tolerance) => {
-                f.arithmetic(path, expected.round_dp(2), line.net_amount);
-            }
-            Some(_) => {}
+        if fits(target - tolerance, Ordering::Greater) && fits(target + tolerance, Ordering::Less) {
+            continue;
+        }
+        let path = Path::at_term(Group::Line, i, bt::LINE_NET_AMOUNT);
+        let charges = sum(&line.charges) - sum(&line.allowances);
+        match line_net_shown(quantity, price, base).and_then(|e| e.checked_add(charges)) {
+            Some(expected) => f.arithmetic(path, expected.round_dp(2), line.net_amount),
+            None => f.at_with_hint(path, EXPECTED_BEYOND_RANGE),
         }
     }
+}
+
+/// Advice for an exact finding whose expected amount a decimal cannot show.
+const EXPECTED_BEYOND_RANGE: &str = "The expected amount exceeds the range of a decimal.";
+
+/// `q × p ÷ b` to show in a finding, rounded at 28 places: the larger factor
+/// divided first where the product overflows.
+fn line_net_shown(quantity: Decimal, price: Decimal, base: Decimal) -> Option<Decimal> {
+    let (large, small) = if quantity.abs() >= price.abs() {
+        (quantity, price)
+    } else {
+        (price, quantity)
+    };
+    quantity
+        .checked_mul(price)
+        .and_then(|p| p.checked_div(base))
+        .or_else(|| large.checked_div(base).and_then(|s| s.checked_mul(small)))
 }
 
 rule!(R120, "PEPPOL-EN16931-R120",
@@ -150,17 +146,21 @@ fn check_basis(
     let (Some(base), Some(pct)) = (base, pct) else {
         return;
     };
-    // A stated amount fits an `i64` of cents, far below `Decimal::MAX / 100`,
-    // so none matches a product beyond `Decimal`'s range. R040 compares within
-    // a slack, so the product's rounding at 28 places is accepted.
-    let Some(product) = base.into_decimal().checked_mul(pct.into_decimal()) else {
-        f.at_with_hint(path, BEYOND_RANGE);
+    // `|base × pct − 100 × amount| ≤ 100 × slack`, decided exactly.
+    let (base, pct, hundred) = (
+        base.into_decimal(),
+        pct.into_decimal(),
+        Decimal::ONE_HUNDRED,
+    );
+    let amount_d = amount.into_decimal();
+    if cmp_products(base, pct, amount_d - tolerance, hundred) != Ordering::Less
+        && cmp_products(base, pct, amount_d + tolerance, hundred) != Ordering::Greater
+    {
         return;
-    };
-    // Compared a hundredfold, so the division by 100 rounds nothing away.
-    let hundredfold = amount.into_decimal() * Decimal::ONE_HUNDRED;
-    if !within(product, hundredfold, tolerance * Decimal::ONE_HUNDRED) {
-        f.arithmetic(path, (product / Decimal::ONE_HUNDRED).round_dp(2), amount);
+    }
+    match base.checked_mul(pct) {
+        Some(product) => f.arithmetic(path, (product / hundred).round_dp(2), amount),
+        None => f.at_with_hint(path, EXPECTED_BEYOND_RANGE),
     }
 }
 
@@ -974,6 +974,14 @@ pub static BY_TYPE: &[&Rule] = &[
 mod tests {
     use super::*;
 
+    /// Runs `rule` alone on `inv` and returns its findings' hints.
+    fn hints(rule: &'static Rule, inv: &Invoice) -> Vec<Option<String>> {
+        let mut out = Vec::new();
+        let mut sink = crate::validation::Findings::for_test(&mut out, rule);
+        (rule.eval)(inv, &mut sink);
+        out.into_iter().map(|f| f.hint).collect()
+    }
+
     /// Runs `rule` alone on `inv` and returns its findings' paths.
     fn fired(rule: &'static Rule, inv: &Invoice) -> Vec<String> {
         let mut out = Vec::new();
@@ -1151,9 +1159,41 @@ mod tests {
         assert_eq!(SLACK, Decimal::from_str_exact("0.02").unwrap());
         // Inclusive, matching `u:slack`'s `>=` / `<=`.
         let d = |s: &str| Decimal::from_str_exact(s).unwrap();
-        assert!(within(d("10.00"), d("10.02"), SLACK));
-        assert!(within(d("10.00"), d("9.98"), SLACK));
-        assert!(!within(d("10.00"), d("10.03"), SLACK));
+        for (price, holds) in [
+            ("10.02", true),
+            ("9.98", true),
+            ("10.03", false),
+            ("9.97", false),
+        ] {
+            let inv = one_line(Decimal::ONE, d(price), "10.00");
+            assert_eq!(fired(&R120, &inv).is_empty(), holds, "{price}");
+        }
+    }
+
+    /// The slack's boundary at every scale, where a rounded quotient misses it.
+    /// Both judged by exact rational arithmetic: 2·10⁻¹⁹ × −8512733.89852706914
+    /// ÷ −10⁻²⁸ is 17025467797054138.28 exactly, 0.02 from the stated amount
+    /// (Decimal's division lost a digit and fired); the second quotient is
+    /// −2.2·10⁻²⁴, so 0.02 is just past the slack (rounded to zero, it passed).
+    #[test]
+    fn r120_decides_the_boundary_exactly() {
+        let d = |s: &str| Decimal::from_str_exact(s).unwrap();
+        let mut inv = one_line(
+            d("0.0000000000000000002"),
+            d("-8512733.89852706914"),
+            "17025467797054138.30",
+        );
+        inv.lines[0].price.base_quantity =
+            Some(crate::Quantity::new(d("-0.0000000000000000000000000001")));
+        assert!(fired(&R120, &inv).is_empty());
+
+        let mut inv = one_line(
+            d("0.0000000000109083657177"),
+            d("-0.0000000000000000022674805"),
+            "0.02",
+        );
+        inv.lines[0].price.base_quantity = Some(crate::Quantity::new(d("0.0000112876357593645")));
+        assert_eq!(fired(&R120, &inv).len(), 1);
     }
 
     /// One line, no line allowances or charges, from the shipped Peppol example.
@@ -1175,7 +1215,10 @@ mod tests {
     #[test]
     fn r120_fires_when_the_expected_line_amount_overflows() {
         let product_overflows = one_line(Decimal::MAX, Decimal::TWO, "10.00");
-        assert_eq!(fired(&R120, &product_overflows).len(), 1);
+        assert_eq!(
+            hints(&R120, &product_overflows),
+            [Some(EXPECTED_BEYOND_RANGE.to_owned())]
+        );
         let difference_overflows = one_line(Decimal::MAX, Decimal::ONE, "-1.00");
         assert_eq!(fired(&R120, &difference_overflows).len(), 1);
     }
@@ -1239,9 +1282,8 @@ mod tests {
         }
     }
 
-    /// A price per 3 with a line charge: the share 0.333… (28 places) plus
-    /// 10.00 needs more digits than a `Decimal` holds. R120 compares within
-    /// 0.02, so the rounding at 28 places is accepted, not reported.
+    /// A price per 3 with a line charge: the share 0.333… does not terminate,
+    /// and R120 is decided exactly all the same.
     #[test]
     fn r120_accepts_a_base_quantity_with_a_line_charge() {
         let d = |s: &str| Decimal::from_str_exact(s).unwrap();
@@ -1431,8 +1473,8 @@ mod tests {
         }
     }
 
-    /// 1.01 × 33.333333333333333333333333333 % needs 29 places; R040
-    /// compares within 0.02, so the rounding at 28 places is accepted.
+    /// 1.01 × 33.333333333333333333333333333 % needs 29 places, and R040
+    /// is decided on the exact product.
     #[test]
     fn r040_accepts_a_product_with_more_than_28_places() {
         let mut inv = one_line(Decimal::ONE, Decimal::ONE, "1.00");
@@ -1440,6 +1482,25 @@ mod tests {
             "0.34",
             "1.01",
             "33.333333333333333333333333333",
+        )];
+        assert!(fired(&R040, &inv).is_empty());
+    }
+
+    /// 0.03 × 66.666666666666666666666666667 % is 0.0200…01: just past the
+    /// slack of a stated 0.00, though rounded at 28 places it is exactly 0.02.
+    #[test]
+    fn r040_decides_the_boundary_exactly() {
+        let mut inv = one_line(Decimal::ONE, Decimal::ONE, "1.00");
+        inv.allowances = vec![document_allowance(
+            "0.00",
+            "0.03",
+            "66.666666666666666666666666667",
+        )];
+        assert_eq!(fired(&R040, &inv).len(), 1);
+        inv.allowances = vec![document_allowance(
+            "0.00",
+            "0.03",
+            "66.666666666666666666666666666",
         )];
         assert!(fired(&R040, &inv).is_empty());
     }
@@ -1493,7 +1554,7 @@ mod tests {
             reason: None,
             reason_code: None,
         }];
-        assert_eq!(fired(&R040, &inv).len(), 1);
+        assert_eq!(hints(&R040, &inv), [Some(EXPECTED_BEYOND_RANGE.to_owned())]);
     }
 
     /// The ported `u:*` helpers accept published real identifiers and reject
@@ -2257,5 +2318,45 @@ mod merge_tests {
         assert_eq!(currency_slack(&huf), HUF_SLACK);
         assert_eq!(fixed_slack(&huf), SLACK, "Peppol does not widen for HUF");
         assert_eq!(currency_slack(&Invoice::default()), SLACK);
+    }
+
+    /// XRechnung's HUF slack of 0.5 is inclusive, decided as exactly as 0.02.
+    #[test]
+    fn the_huf_slack_is_inclusive_and_exact() {
+        let line = |price: &str| {
+            let mut l = crate::invoice::InvoiceLine::new(
+                "1",
+                "x",
+                crate::Quantity::ONE,
+                "C62",
+                InvoiceAmount::parse("10.00").unwrap(),
+                "S",
+                None,
+            );
+            l.price.net_price =
+                crate::UnitPriceAmount::new(Decimal::from_str_exact(price).unwrap());
+            Invoice {
+                currency: Some(crate::invoice::Code::new("HUF")),
+                lines: vec![l],
+                ..Default::default()
+            }
+        };
+        let fires = |rule: &'static Rule, inv: &Invoice| {
+            let mut out = Vec::new();
+            (rule.eval)(
+                inv,
+                &mut crate::validation::Findings::for_test(&mut out, rule),
+            );
+            !out.is_empty()
+        };
+        for (price, holds) in [
+            ("10.5", true),
+            ("9.5", true),
+            ("10.500000000000000000000000001", false),
+            ("9.49", false),
+        ] {
+            assert_eq!(!fires(&XR_R120, &line(price)), holds, "{price}");
+        }
+        assert!(fires(&R120, &line("10.5")), "Peppol keeps 0.02 in HUF");
     }
 }

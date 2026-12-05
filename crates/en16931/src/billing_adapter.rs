@@ -1,5 +1,5 @@
 //! A derived [`billing::Document`] and a header become one invoice — behind the
-//! `billing` feature, against `billing` 0.19.
+//! `billing` feature, against `billing` 0.20.
 //!
 //! `billing` derives the amounts; the caller supplies the header (number, dates,
 //! BT-3, BT-24, parties, payment instructions, notes and so on).
