@@ -5,7 +5,7 @@ description = "Turn a derived billing document and a header into an EN 16931 inv
 +++
 
 Behind `features = ["billing"]`, `en16931` combines a
-[`billing`](https://crates.io/crates/billing) 0.19 document with a header into
+[`billing`](https://crates.io/crates/billing) 0.20 document with a header into
 one semantic invoice. The division of labour is worth stating even if you use a
 different engine, because the same seams appear whatever produced the
 arithmetic:
@@ -30,7 +30,7 @@ let invoice = billing_adapter::from_billing(&document, header)?;
 validate(&invoice).into_result()?;
 ```
 
-The header is an ordinary `Invoice`. `billing` 0.19 states units as BT-130
+The header is an ordinary `Invoice`. `billing` 0.20 states units as BT-130
 codes and carries a VAT treatment on every line, so the call needs nothing else.
 
 ## Every amount is the document's

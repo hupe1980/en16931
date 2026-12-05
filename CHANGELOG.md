@@ -14,6 +14,26 @@ Before 1.0, a minor release may break; every break is listed here.
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-05
+
+The rules with a slack are decided exactly, at every scale.
+
+### Breaking
+
+- The `billing` feature depends on `billing` 0.20. Call sites are unchanged.
+
+### Fixed
+
+- `PEPPOL-EN16931-R120` (line net amount) and `R040` (allowance or charge
+  basis), and XRechnung's merges of both, decided their ±0.02 (±0.5 in HUF) on
+  a product or quotient rounded to 28 places, and were wrong in both
+  directions near the boundary. `0.0000000000000000002 × −8512733.89852706914
+  ÷ −0.0000000000000000000000000001` is 17025467797054138.28 exactly, so a
+  stated .30 passes; it fired. Both are now two exact comparisons of products,
+  so nothing is rounded and no line is left unchecked by an overflow.
+- Such a finding whose expected amount exceeds a decimal says so in its hint,
+  instead of "cannot be checked".
+
 ## [0.12.0] — 2026-12-03
 
 Peppol BIS Billing 3.1.0, measured against Peppol's own unit tests.

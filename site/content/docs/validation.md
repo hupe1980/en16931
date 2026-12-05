@@ -428,10 +428,11 @@ base quantities that `R120` would divide by, empty codes, thousands of lines —
 and asserts that validation terminates, never panics, is **deterministic and
 stably ordered**, and never cites a rule id that `explain()` cannot resolve.
 
-Nor does a rule pass because its arithmetic failed. A sum is exact; a product
-or difference that leaves `Decimal`'s range, or that a rule comparing to the
-digit would need more than 28 places for, fails the rule with a hint saying
-which.
+Nor does a rule pass because its arithmetic failed. Sums are exact. The slack
+rules (`R120`, `R040`) never divide or round: `quantity × price ÷ base` within
+0.02 is decided as two exact comparisons of products, so the boundary holds at
+every scale. A rule that compares to the digit and needs a product a `Decimal`
+cannot hold fails, with a hint saying why.
 
 The property suite runs on every commit; coverage-guided fuzzing of the readers
 runs in CI beside it.

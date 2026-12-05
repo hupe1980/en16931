@@ -31,7 +31,7 @@ svrl = []
 serde = ["dep:serde", "rust_decimal/serde"]
 # Convert to and from `time::Date`.
 time = ["dep:time"]
-# `billing_adapter::from_billing`: a `billing` 0.19 document and a header to an invoice.
+# `billing_adapter::from_billing`: a `billing` 0.20 document and a header to an invoice.
 billing = ["dep:billing"]
 
 [dependencies]
@@ -39,7 +39,7 @@ billing = ["dep:billing"]
 rust_decimal.workspace = true
 thiserror.workspace    = true
 
-billing = { version = "0.19", optional = true }
+billing = { version = "0.20", optional = true }
 serde   = { workspace = true, optional = true }
 time    = { version = "0.3", optional = true, default-features = false }
 sepa    = { version = "0.5", default-features = false, optional = true }

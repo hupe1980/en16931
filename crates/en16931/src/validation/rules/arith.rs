@@ -16,6 +16,8 @@
 //!
 //! A 0.5 % VAT rate is the case that tells them apart.
 
+use core::cmp::Ordering;
+
 use rust_decimal::Decimal;
 
 use crate::InvoiceAmount;
@@ -79,7 +81,7 @@ pub(crate) fn derived_vat(base: Decimal, rate: Decimal) -> Result<Decimal, Inexa
 /// `a × b` when a `Decimal` holds it exactly: an error when it overflows, or
 /// when it needs more than 28 places, which `rust_decimal` would round without
 /// saying so. For the rules that compare exactly or round to a cent; a rule
-/// with a slack of 0.02 takes `checked_mul` and its rounding at 28 places.
+/// with a slack compares products instead ([`cmp_products`]).
 ///
 /// Held to an independent 256-bit oracle by `arith_oracle`, with `exact_sub`.
 pub(crate) fn exact_mul(a: Decimal, b: Decimal) -> Result<Decimal, Inexact> {
@@ -143,6 +145,72 @@ pub(crate) fn exact_sum(amounts: impl IntoIterator<Item = InvoiceAmount>) -> Dec
     amounts.into_iter().fold(Decimal::new(0, 2), |sum, amount| {
         sum + amount.into_decimal()
     })
+}
+
+/// `a × b` against `c × d`, exactly.
+///
+/// For the rules that compare within a slack: a quotient bounded by a slack is
+/// a product compared with a product (`q × p ÷ b ≤ u` is `q × p ≤ u × b` for a
+/// positive `b`), so no product is rounded and nothing overflows. Each product
+/// is taken in 512 bits: two 96-bit mantissas and a scale difference of at most
+/// 56 places (`10⁵⁶ < 2¹⁸⁷`) need 379.
+///
+/// Held to an independent 256-bit oracle by `arith_oracle`.
+pub(crate) fn cmp_products(a: Decimal, b: Decimal, c: Decimal, d: Decimal) -> Ordering {
+    let sign = |x: Decimal, y: Decimal| match (
+        x.is_zero() || y.is_zero(),
+        x.is_sign_negative() == y.is_sign_negative(),
+    ) {
+        (true, _) => 0,
+        (false, true) => 1,
+        (false, false) => -1,
+    };
+    let (left, right) = (sign(a, b), sign(c, d));
+    if left != right || left == 0 {
+        return left.cmp(&right);
+    }
+    let scale = (a.scale() + b.scale()).max(c.scale() + d.scale());
+    let magnitudes = magnitude(a, b, scale).cmp(&magnitude(c, d, scale));
+    if left > 0 {
+        magnitudes
+    } else {
+        magnitudes.reverse()
+    }
+}
+
+/// `|x × y|` as a 512-bit integer at `scale` places, most significant limb first.
+fn magnitude(x: Decimal, y: Decimal, scale: u32) -> [u64; 8] {
+    let limbs = |m: u128| [m as u64, (m >> 64) as u64];
+    let (mx, my) = (
+        limbs(x.mantissa().unsigned_abs()),
+        limbs(y.mantissa().unsigned_abs()),
+    );
+    // Little-endian while computing.
+    let mut n = [0_u64; 8];
+    for (i, &u) in mx.iter().enumerate() {
+        let mut carry = 0_u128;
+        for (j, &v) in my.iter().enumerate() {
+            let t = u128::from(n[i + j]) + u128::from(u) * u128::from(v) + carry;
+            n[i + j] = t as u64;
+            carry = t >> 64;
+        }
+        n[i + 2] = carry as u64;
+    }
+    let mut shift = scale - x.scale() - y.scale();
+    while shift > 0 {
+        let step = shift.min(19);
+        let k = 10_u64.pow(step);
+        let mut carry = 0_u128;
+        for limb in &mut n {
+            let t = u128::from(*limb) * u128::from(k) + carry;
+            *limb = t as u64;
+            carry = t >> 64;
+        }
+        debug_assert_eq!(carry, 0, "379 bits fit 512");
+        shift -= step;
+    }
+    n.reverse();
+    n
 }
 
 /// Whether a stated VAT amount is within the artefacts' ±1.00 of `expected`.
