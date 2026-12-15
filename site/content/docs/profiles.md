@@ -228,10 +228,17 @@ and the `-a` rule then fires on the mismatch, which is the verdict KoSIT's own
 validator reaches on those files.
 
 `BR-DE-19` and `-20` want a *correct IBAN*, and the crate implements ISO 7064
-mod-97-10 — no registry, no network, so it still runs on `wasm32`. It cannot tell
-you the account exists, only that the string is not a typo, which catches the
-overwhelming majority of real errors. Both are **warnings**, matching KoSIT's
-*soll*: a suspicion, not a rejection.
+mod-97-10 — no network, so it still runs on `wasm32`; the optional `sepa`
+feature adds the ISO 13616 registry's length and structure per country. It
+cannot tell you the account exists, only that the string is not a typo, which
+catches the overwhelming majority of real errors. Both are **warnings**,
+matching KoSIT's *soll*: a suspicion, not a rejection.
+
+The finding's hint names what failed — a character, the length for the
+country, the check digits — and never the check digits that *would* pass: a
+mod-97 failure is almost always a mistyped character in the account number, and
+digits that make it pass would turn a typo into a valid-looking IBAN of someone
+else's account.
 
 They are not alone. The German text is the tell — a rule that says *soll*
 rather than *muss* does not reject an invoice — and KoSIT's Schematron marks

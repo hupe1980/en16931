@@ -725,3 +725,106 @@ fn cash_rounding_is_bt_114() {
             .unwrap()
     );
 }
+
+// ── billing's AdjustmentBasis and PEPPOL-EN16931-R040 agree ────────────────────
+
+mod basis_agreement {
+    use super::*;
+    use billing::ErrorKind;
+    use proptest::prelude::*;
+
+    /// `R040` findings under the Peppol profile.
+    fn r040(inv: &Invoice) -> usize {
+        profiles::PEPPOL_BIS_3
+            .validate(inv)
+            .findings()
+            .iter()
+            .filter(|f| f.rule.as_str() == "PEPPOL-EN16931-R040")
+            .count()
+    }
+
+    fn doc(amount: Decimal, basis: Option<(Decimal, Decimal)>) -> billing::Result<Document> {
+        let mut adj = LineAdjustment::allowance(amount);
+        if let Some((base, pct)) = basis {
+            adj = adj.with_basis(base, Percent::new(pct));
+        }
+        builder()
+            .line(Line::fixed("Posten", dec!(10000000000000)).with_adjustment(adj))
+            .build()
+    }
+
+    /// A stated amount at, just inside and just outside ±0.02 of
+    /// `base × pct / 100`, stated finer than a cent so billing's reduction
+    /// to the document scale is in play too.
+    fn case() -> impl Strategy<Value = (Decimal, Decimal, Decimal)> {
+        let base = (0i64..=1_000_000_000_000, 0u32..=3).prop_map(|(c, pad)| {
+            // Cents, padded with trailing zeros (`300.00000` fits the scale).
+            let mut d = Decimal::new(c, 2);
+            d.rescale(2 + pad);
+            d
+        });
+        // 0 to 100 %, up to six decimals.
+        let pct = (0i64..=100_000_000, 0u32..=6)
+            .prop_map(|(p, s)| Decimal::new(p % (100 * 10i64.pow(s) + 1), s));
+        let offset = prop::sample::select(vec![
+            dec!(-0.03),
+            dec!(-0.025),
+            dec!(-0.021),
+            dec!(-0.0201),
+            dec!(-0.02),
+            dec!(-0.0199),
+            dec!(-0.015),
+            dec!(-0.01),
+            dec!(-0.005),
+            dec!(0),
+            dec!(0.005),
+            dec!(0.01),
+            dec!(0.015),
+            dec!(0.0199),
+            dec!(0.02),
+            dec!(0.0201),
+            dec!(0.021),
+            dec!(0.025),
+            dec!(0.03),
+        ]);
+        (base, pct, offset, 2u32..=5).prop_filter_map("in range", |(base, pct, off, dp)| {
+            let exact = base.checked_mul(pct)? / Decimal::ONE_HUNDRED;
+            let amount = exact.round_dp(dp).checked_add(off)?;
+            (amount >= Decimal::ZERO).then_some((amount, base, pct))
+        })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(
+            std::env::var("PROPTEST_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(4_000)
+        ))]
+
+        /// billing builds the allowance exactly when R040 stays silent on it.
+        #[test]
+        fn billing_refuses_the_basis_exactly_when_r040_fires((amount, base, pct) in case()) {
+            // The same document without the basis: the reduced amount as billing states it.
+            let plain = doc(amount, None).expect("an allowance without a basis builds");
+            let mut inv = from_billing(&plain, header()).expect("converts");
+            prop_assert_eq!(r040(&inv), 0);
+            let a = &mut inv.lines[0].allowances[0];
+            a.base_amount = Some(InvoiceAmount::from_decimal_exact(base).expect("cents"));
+            a.percentage = Some(Percentage::new(pct));
+            let fires = r040(&inv) > 0;
+
+            match doc(amount, Some((base, pct))) {
+                Ok(d) => {
+                    prop_assert!(!fires, "billing accepted, R040 fires: {amount} vs {base} × {pct} %");
+                    let converted = from_billing(&d, header()).expect("converts");
+                    prop_assert_eq!(r040(&converted), 0);
+                }
+                Err(e) => {
+                    prop_assert!(
+                        matches!(e.kind(), ErrorKind::AdjustmentBasis | ErrorKind::Overflow),
+                        "unexpected refusal {e:?}"
+                    );
+                    prop_assert!(fires, "billing refused ({e}), R040 silent: {amount} vs {base} × {pct} %");
+                }
+            }
+        }
+    }
+}

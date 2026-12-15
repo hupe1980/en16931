@@ -60,8 +60,9 @@ CEN's:
   represent extension data the invoice carries, so writing it out would lose it.
 - **`EN-EXT-02`** — a sub-line group keyed to a BG-25 line that does not exist,
   which every consumer skips and no writer emits.
-- **`EN-SEPA-01`** — BT-90 does not look like a SEPA Creditor Identifier (EPC
-  AT-02). A warning, and only checked when the optional `sepa` feature is on.
+- **`EN-SEPA-01`** — BT-90 is not a SEPA Creditor Identifier (EPC AT-02): its
+  length, characters, country or EPC262-08 check digits are wrong. A warning,
+  the same check in every build, and its hint names the part that failed.
 
 ## The nine VAT category families
 

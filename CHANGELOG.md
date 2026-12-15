@@ -14,6 +14,66 @@ Before 1.0, a minor release may break; every break is listed here.
 
 ## [Unreleased]
 
+## [0.14.0] — 2026-12-15
+
+A creditor identifier gets one verdict in every build, and SEPA findings say
+what is wrong.
+
+### Breaking
+
+- The `billing` feature depends on `billing` 0.21. Call sites are unchanged:
+  the adapter does not call `exact_net`, whose signature 0.21 changed.
+- The `sepa` feature depends on `sepa` 0.10. IBAN verdicts are unchanged (no
+  difference over 20 408 generated inputs against 0.5).
+- `EN-SEPA-01` and `is_valid_creditor_identifier` are one check, this crate's
+  own, with or without the `sepa` feature: 8 to 35 letters and digits
+  (whitespace ignored), an ISO 3166-1 alpha-2 country code (or `XK`), and
+  EPC262-08 check digits. Without the feature
+  this used to be a shape check only; with it, `sepa` 0.5 accepted any two
+  letters as the country, so `ZZ31ZZZ09999999999` passed. It fires now in both.
+  A differential test holds the check to `sepa` 0.10 over every two-letter
+  prefix.
+
+### Added
+
+- `EN-SEPA-01`, `BR-DE-19` and `BR-DE-20` findings carry a hint naming what
+  failed: the length (for the country, with `sepa`), a character, the country
+  code, the BBAN structure, or the check digits. A hint never states the check
+  digits that would pass: a mod-97 failure is almost always a mistyped
+  character, and digits that make it pass would turn a typo into a
+  valid-looking identifier of someone else's account. A control character in
+  the input reaches the hint escaped.
+- `SECURITY.md`, and a status section in the README.
+
+### Changed
+
+- The SEPA identifier checks work on at most 36 significant characters and
+  allocate nothing in proportion to the input, however long BT-84, BT-90 or
+  BT-91 is.
+- Releases publish by crates.io Trusted Publishing: a short-lived token from
+  the release job's OIDC identity, no stored registry token. Every GitHub
+  Action is pinned by commit on a Node 24 release (`just pins` and CI fail on
+  one that is not), and every workflow's token is read-only unless a job says
+  otherwise.
+
+### Fixed
+
+- `serde_json` 1.0.157 in the lockfile (RUSTSEC-2026-0649, -0650, -0659).
+- `serde` 1.0.230 in the lockfile; 1.0.229 was yanked, and `cargo audit` failed on it.
+- The site said `EN-SEPA-01` was "only checked when the optional `sepa`
+  feature is on"; it ran a weaker check without it. Both are gone.
+- The ZUGFeRD hostile-input suite bounded each case by wall time and failed
+  when the machine was busy; it bounds the work now (thread CPU time), and the
+  watchdog's wall-clock cap still stops a case that blocks.
+
+### Tests
+
+- `billing` 0.21 decides an adjustment basis (`AdjustmentBasis`,
+  PEPPOL-EN16931-R040) exactly, on the reduced amount. A property test checks
+  that billing refuses a stated basis exactly when `R040` fires on the
+  converted invoice, at and around ±0.02 and with amounts stated finer than a
+  cent. A copy of billing with the slack narrowed by one unit at 10⁻⁵ fails it.
+
 ## [0.13.0] — 2026-12-05
 
 The rules with a slack are decided exactly, at every scale.
@@ -1413,7 +1473,9 @@ directions, ZUGFeRD / Factur-X extraction, and the command.
 - `en16931-cli`: `validate`, `convert`, `diff`, `extract`, `inspect`, `explain`,
   `rules`, `profiles`, and CI-shaped exit codes.
 
-[Unreleased]: https://github.com/hupe1980/en16931/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/hupe1980/en16931/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/hupe1980/en16931/compare/v0.13.0...v0.14.0
+[0.13.0]: https://github.com/hupe1980/en16931/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/hupe1980/en16931/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/hupe1980/en16931/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/hupe1980/en16931/compare/v0.10.0...v0.10.1

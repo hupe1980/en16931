@@ -17,7 +17,7 @@ I/O, no `unsafe`; two dependencies, and it builds for `wasm32`.
 
 ```toml
 [dependencies]
-en16931 = "0.13"
+en16931 = "0.14"
 rust_decimal = "1"
 ```
 
@@ -158,9 +158,9 @@ The 1 339 syntax rules (`UBL-*`, `CII-*`) belong to `en16931-formats`.
 |---|---|
 | `serde` | `Serialize` / `Deserialize`; types with invariants re-check them |
 | `svrl` | SVRL rendering of a report; no dependencies |
-| `sepa` | IBAN checks against the ISO 13616 registry, and `EN-SEPA-01` on BT-90 |
+| `sepa` | IBAN checks against the ISO 13616 registry (length and structure per country) |
 | `time` | conversions to and from `time::Date` |
-| `billing` | `billing_adapter::from_billing`: a [`billing`](https://crates.io/crates/billing) 0.20 document and a header to an invoice |
+| `billing` | `billing_adapter::from_billing`: a [`billing`](https://crates.io/crates/billing) 0.21 document and a header to an invoice |
 
 ## Documentation
 
