@@ -827,6 +827,16 @@ fn cpu_time() -> Duration {
     START.get_or_init(std::time::Instant::now).elapsed()
 }
 
+/// The wall-clock cap holds where CPU time cannot see: a hostile case that
+/// blocks (waits, sleeps) uses no CPU, so only the watchdog stops it.
+#[test]
+#[should_panic(expected = "killed by the watchdog")]
+fn a_blocking_case_is_killed_at_the_wall_clock_cap() {
+    common::watchdog::isolated("a_blocking_case_is_killed_at_the_wall_clock_cap", || {
+        std::thread::sleep(common::watchdog::MAX_WALL * 3);
+    });
+}
+
 const MIB: usize = 1024 * 1024;
 
 /// The limits the hostile cases run under: 1 MiB per stream, 2 MiB per call,
