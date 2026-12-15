@@ -1,14 +1,13 @@
 +++
 title = "Conformance and performance"
 weight = 9
-description = "What is measured rather than claimed: CEN's and Peppol's unit tests, KoSIT's mutation suite, 59 published invoices, 500 documents round-tripped and crossed, and the benchmarks."
+description = "EN 16931 conformance, measured: CEN's and Peppol's unit tests, KoSIT's mutation suite, 59 published invoices, 500 documents round-tripped, benchmarks."
 +++
 
-The rule logic here is hand-written, so it is checked against the authorities'
-own test suites, at pinned releases, on every change. Every suite summary on
-this page is pasted from the suite's output and checked against it, and every
-count in the prose is asserted by the suite that measures it; the benchmark
-timings are measured, not asserted.
+The hand-written rules are checked against the authorities' own test suites, at
+pinned releases, on every change. Every suite summary below is the suite's
+output, and every count in the prose is asserted by the suite that measures it;
+benchmark timings are measured, not asserted.
 
 ## CEN's unit tests
 
@@ -48,8 +47,8 @@ CEN conformance suite
 Every expectation a test states is checked against the report of the **full**
 rule set — a test may state several (`BR-29` and `BR-30` must both stay silent).
 CEN's files say nothing about 35 of the 227 core rules, most of them the
-`BR-DEC-*` decimal checks the model's amount types retire. CEN's fragments are
-minimal by design, so what *other* rules do on them is not an expectation.
+`BR-DEC-*` decimal checks the model's amount types retire. What *other* rules do
+on CEN's minimal fragments is not an expectation.
 
 **Type-retired rules are checked through the reader.** Sixteen rules (`BR-12`
 … `BR-46`, `BR-CL-03`) require a term the model cannot lack, so no invoice built
@@ -59,15 +58,14 @@ all agree.
 
 **Zero disagreements.** Each divergence is declared by file and rule with a
 reason, and the list is asserted exactly: a divergence that starts agreeing
-fails the build as a new one would. They have two causes:
+fails the build as a new one would. Two causes:
 
 - UBL can carry a group that is present and empty — `<cac:PostalAddress/>`,
-  `<cac:BillingReference/>`, `<cac:InvoicePeriod/>` — and this model cannot. An
-  address with no fields *is* an absent address; there is no third state.
+  `<cac:BillingReference/>`, `<cac:InvoicePeriod/>`. The model has no third
+  state: an address with no fields is an absent address.
 - UBL permits two `cac:TaxTotal` elements in the same currency with different
-  amounts. BT-110 is one field, so the contradiction cannot be written down —
-  and `BR-CO-15` is then satisfied by whichever value was read. Peppol's `R053`
-  is the rule that catches this, and it is a syntax rule about element counts.
+  amounts. BT-110 is one field, so `BR-CO-15` is satisfied by whichever value
+  was read. Peppol's `R053`, a syntax rule about element counts, catches this.
 
 ## Peppol's unit tests
 
@@ -95,10 +93,9 @@ Peppol conformance suite
   skipped, unreadable:        0
 ```
 
-Divergences are declared by file, rule and case count, as CEN's are. Most are
-fragments that are not valid UBL: Peppol's Schematron matches an element
-wherever it stands, while the reader reports an element UBL does not define as
-unmapped.
+Divergences are declared by file, rule and case count. Most are fragments that
+are not valid UBL: Peppol's Schematron matches an element wherever it stands,
+while the reader reports an element UBL does not define as unmapped.
 
 ## KoSIT's mutation suite
 
@@ -111,8 +108,7 @@ instructions:
 ```
 
 Remove BT-10 and `BR-DE-15` must fire. The `identity` mutation asserts the
-*unmutated* invoice is clean, which catches rules that are too **eager** — the
-failure mode a corpus of deliberately-broken documents structurally cannot see.
+*unmutated* invoice is clean, which catches rules that are too **eager**.
 
 ```text
 XRechnung mutation suite
@@ -126,9 +122,8 @@ XRechnung mutation suite
 
 ## Published example invoices
 
-The 59 complete invoices CEN and OpenPeppol ship as examples of correct usage. No
-per-rule expectation, just a blunt one: *the authority publishes this as valid*,
-so **nothing fatal may fire**.
+The 59 complete invoices CEN and OpenPeppol ship as examples of correct usage.
+The authority publishes them as valid, so **nothing fatal may fire**.
 
 ```text
 published example invoices
@@ -137,14 +132,14 @@ published example invoices
   skipped:                  2  (each named with its reason)
 ```
 
-The skipped ones are named with their reason: one is a bug-report reproduction
-rather than an example, and one fails CEN's own `BR-06`.
+One skipped file is a bug-report reproduction rather than an example; the other
+fails CEN's own `BR-06`.
 
-One excuse is narrower than a skip: CEN's 2017 Swedish Peppol samples carry
+CEN's 2017 Swedish Peppol samples carry
 placeholder organisation numbers and GLNs whose check digits do not hold, so
 Peppol's own `PEPPOL-COMMON-R049` and `R040` reject them, here as in Peppol's
 validator. Those two findings are excused for those files by name; everything
-else in them is still checked.
+else in them is checked.
 
 ## The syntax corpora
 
@@ -170,38 +165,27 @@ scans all 501 files.
 Each finds a class the one before it cannot: `roundtrip` works on a fixture this
 crate wrote, `fidelity` on documents it did not, and `cross_syntax` on a binding
 that is *consistently* wrong — see [what crossing the syntaxes
-proves](@/docs/syntaxes.md#what-crossing-the-syntaxes-proves). Every defect of
-that class produces a schema-valid document the reader reads without complaint,
-which is why the property is asserted over a corpus rather than argued from the
-code.
+proves](@/docs/syntaxes.md#what-crossing-the-syntaxes-proves). `schema_gate`
+catches what the round trips cannot: they read back by local name, so a
+permitted element with the wrong child type or namespace survives all of them.
 
-`schema_gate` closes the gap those leave: the round trips read back by local
-name, so a permitted element with the wrong child type or namespace survives
-all of them. Written UBL is validated against the OASIS UBL 2.1 schemas, pinned
-by the SHA-256 of OASIS's archive.
+## Reader robustness: malformed and mangled documents
 
-## The readers, over documents somebody else's tooling mangled
-
-The 500 published documents are all *well-formed by construction* — the
-authorities publish invalid **documents**, not broken **files**. A truncated
-stream, a duplicated element, a value no producer would emit: none of that is in
-any corpus, and all of it arrives from a real counterparty.
-
+The 500 published documents are all well-formed; a truncated stream, a
+duplicated element or a value no producer would emit is in no corpus.
 `reader_robustness` mutates this crate's own complete fixture in both syntaxes
-and presses on through everything a caller does next — validate, write, read
-back:
+and runs everything a caller does next — validate, write, read back:
 
 | | Covers |
 |---|---|
 | random single and triple mutations | truncation, dropped characters, duplicated elements, renamed tags, deep nesting, an injected doctype — **structural** corruption |
 | a dense deterministic sweep | **every** value replaced with each of 16 adversarial strings |
 
-The dense sweep does the work. A complete invoice has around a hundred value
-nodes, so random targeting reaches any given converter a few per cent of the
-time; replacing every value guarantees each converter meets each input.
+Random targeting reaches a given converter a few per cent of the time; the
+dense sweep guarantees each converter meets each input.
 
-It asserts that the mutations **reach** the reader. That the reader *reports*
-what it refuses is checked one element at a time by `reader_absence`: every
+That the reader *reports* what it refuses is checked one element at a time by
+`reader_absence`: every
 element of the complete invoice and credit note, in both syntaxes, gets an
 unholdable value, an invalid and a foreign `currencyID`, and is deleted. Each
 case must keep the value, invent none, or be reported:
@@ -233,10 +217,10 @@ The 151 PDFs of the public ZUGFeRD corpus are extracted one by one, and the
 outcome is asserted **per file**: 148 come back with an invoice, and each one
 that does not is named with its reason — a PDF with nothing attached,
 Mustang's deliberately misnamed `factur-y.xml`, and Mustang's sample declaring
-the encoding `UTF-8-W/O-BOM`, which is refused by name rather than decoded on a
-guess. A change that loses one file, or makes a refused one extract, fails naming it.
+the encoding `UTF-8-W/O-BOM`, which is refused rather than decoded on a guess.
+A change that loses a file, or makes a refused one extract, fails naming it.
 
-## Every source is pinned to a release
+## Pinned artefact versions
 
 | | Pinned at |
 |---|---|
@@ -247,26 +231,22 @@ guess. A change that loses one file, or makes a refused one extract, fails namin
 | `ZUGFeRD/corpus` | commit `02d4b5684738cb2d9faac2cec6599dc0e86c16d5` (Apache-2.0) |
 | OASIS UBL 2.1 (`docs.oasis-open.org`) | archive SHA-256 `60b80d76394a8a2add90723ecb8e0e2e9d826775de9749df37a72d60703f86ed` — the schemas the UBL schema gate validates against |
 
-A release is an authority's normative publication, tagged or not: the tag where
-there is one, the commit otherwise. **A tag pin names the commit it resolves
-to**, because tags can move: the fetch fails unless the tag still resolves to
-that commit, and the weekly watch reports a tag that has moved. OASIS publishes UBL 2.1 as a download, so its pin is the archive's
-SHA-256. Never a branch: **an authority's `master` is its next release**, and
-this project reports rules at the severities the authorities *publish*. The
-fetch fails unless every checkout is its pinned commit. A
-KoSIT release that moves to XRechnung 4.0 is a new profile, not a newer pin.
+Pins are releases — the tag where there is one, the commit otherwise — never a
+branch: an authority's `master` is its next release. **A tag pin names the
+commit it resolves to**: the fetch fails unless every checkout is its pinned
+commit, and the weekly watch reports a tag that has moved. OASIS publishes UBL
+2.1 as a download, so its pin is the archive's SHA-256. A KoSIT release that
+moves to XRechnung 4.0 is a new profile, not a newer pin.
 
-Each profile declares which of these its rules were checked against, and that
-list travels in every report — including the JSON one you store. A test asserts
-every declared ref is one the fetch actually clones, so a profile cannot cite a
-release the suites never ran on.
+Each profile declares which of these its rules were checked against, and every
+report carries that list. A test asserts every declared ref is one the fetch
+clones.
 
 ## Why the artefacts are not committed
 
-The CEN artefacts are EUPL-1.2, a reciprocal licence, and keeping them out of the
-tree is what keeps every crate here `MIT OR Apache-2.0`. The suites that need
-them skip without them, and CI sets `EN16931_REQUIRE_SPEC=1` so a skip *there* is
-a **failure**.
+The CEN artefacts are EUPL-1.2, a reciprocal licence; every crate here is
+`MIT OR Apache-2.0`. The suites that need them skip without them, and CI sets
+`EN16931_REQUIRE_SPEC=1` so a skip *there* is a **failure**.
 
 ## The documentation is tested too
 
@@ -274,7 +254,7 @@ A test walks every README, every source file and every page of this site, finds
 each measured figure in its sentence, and compares it against the value the code
 produces. See [contributing](@/docs/contributing.md#the-documentation-is-tested).
 
-## Measured, not asserted
+## Validation benchmarks
 
 ```text
 validate/core/5                      1.50 µs      ← the 5-line invoice
@@ -288,10 +268,10 @@ profile/XRechnung 3.0 Extension/5    5.05 µs
 the digits.
 
 The Extension is faster than the CIUS it extends because its documents trip
-fewer rules, and at this scale findings cost more than predicates. `en16931`
-builds for `wasm32-unknown-unknown`, so validation can run in the browser.
+fewer rules, and findings cost more than predicates. `en16931` builds for
+`wasm32-unknown-unknown`, so validation can run in the browser.
 
-## Measured, not asserted — the syntax layer
+## Read, write and convert benchmarks
 
 ```text
 read/ubl/5              21.4 µs        write/ubl/5             67.5 µs
@@ -316,9 +296,9 @@ each syntax in `en16931-formats`; and Peppol's exactly-one table for UBL.
 `cargo xtask check` re-derives all 8 and
 fails if a committed one differs, so a table cannot drift from its artefact.
 
-The generators refuse to guess. `BR-CL-01`'s test is a *disjunction* carrying two
-different lists, so the table declares which branch it wants and the generator
-fails if the shape changes. `BR-CL-08`'s UNCL 4451 is bound differently by each of
+The generators refuse to guess. `BR-CL-01`'s test is a *disjunction* of two
+lists, so the table declares which branch it wants and the generator fails if
+the shape changes. `BR-CL-08`'s UNCL 4451 is bound differently by each of
 CEN's three syntaxes — EDIFACT 381 codes ⊂ UBL 383 ⊂ CII 401, three frozen UNTDID
 directory revisions — so the generator checks that they still form a chain, takes
 the union, and stops outright if one binding ever gains a code another dropped.

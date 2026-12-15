@@ -1,8 +1,4 @@
 #![cfg(feature = "zugferd")]
-#![expect(
-    clippy::disallowed_methods,
-    reason = "a test bounds how long a hostile input may take"
-)]
 
 //! ZUGFeRD / Factur-X extraction, against PDFs built in the test rather than
 //! checked in, so each case's structure is visible in the source.
@@ -801,10 +797,45 @@ fn data_is_correct_for_the_profiles_that_carry_no_lines() {
 // typed error naming the defect, promptly.
 
 use en16931_formats::zugferd::{Error, Limit, PdfStream, TreeDefect};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-/// What a hostile case may take; generous for a debug build.
+/// The CPU time a hostile case may take; generous for a debug build.
+///
+/// CPU time, not wall time: a loaded machine (a parallel `cargo test`, a busy
+/// CI runner) stretches the wall clock but not the work done. The watchdog's
+/// `MAX_WALL` still bounds the wall clock.
 const PROMPTLY: Duration = Duration::from_secs(1);
+
+/// CPU time this thread has used (`CLOCK_THREAD_CPUTIME_ID`).
+#[cfg(unix)]
+fn cpu_time() -> Duration {
+    let t = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+    Duration::new(
+        t.tv_sec.unsigned_abs(),
+        u32::try_from(t.tv_nsec).expect("nanoseconds below 10^9"),
+    )
+}
+
+/// Elsewhere, the wall clock since the first call.
+#[cfg(not(unix))]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test bounds how long a hostile input may take"
+)]
+fn cpu_time() -> Duration {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed()
+}
+
+/// The wall-clock cap holds where CPU time cannot see: a hostile case that
+/// blocks (waits, sleeps) uses no CPU, so only the watchdog stops it.
+#[test]
+#[should_panic(expected = "killed by the watchdog")]
+fn a_blocking_case_is_killed_at_the_wall_clock_cap() {
+    common::watchdog::isolated("a_blocking_case_is_killed_at_the_wall_clock_cap", || {
+        std::thread::sleep(common::watchdog::MAX_WALL * 3);
+    });
+}
 
 const MIB: usize = 1024 * 1024;
 
@@ -820,9 +851,9 @@ const BOMB: usize = 1 + 258 * (4 * MIB / 258);
 
 /// `extract` under [`SMALL`], timed against [`PROMPTLY`].
 fn extract_promptly(pdf: &[u8]) -> Result<en16931_formats::zugferd::Extracted, Error> {
-    let start = Instant::now();
+    let start = cpu_time();
     let got = en16931_formats::zugferd::extract(pdf, &SMALL);
-    let took = start.elapsed();
+    let took = cpu_time() - start;
     assert!(took < PROMPTLY, "took {took:?}: {:?}", got.as_ref().err());
     got
 }
@@ -1271,10 +1302,11 @@ fn embedded_files_is_bounded_too() {
     common::watchdog::isolated("embedded_files_is_bounded_too", || {
         let mut objects = lawful_head("");
         objects[3] = stream("/Filter /FlateDecode", &bomb());
-        let start = Instant::now();
+        let start = cpu_time();
         let err = en16931_formats::zugferd::embedded_files(&raw_pdf(&objects), &SMALL)
             .expect_err("over the limit");
-        assert!(start.elapsed() < PROMPTLY);
+        let took = cpu_time() - start;
+        assert!(took < PROMPTLY, "took {took:?}");
         assert!(matches!(err, Error::LimitExceeded { .. }), "{err:?}");
     });
 }

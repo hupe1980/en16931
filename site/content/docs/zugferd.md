@@ -1,18 +1,17 @@
 +++
 title = "ZUGFeRD and Factur-X"
 weight = 6
-description = "Extract the CII payload from a ZUGFeRD or Factur-X hybrid PDF, embed a validated invoice into a PDF/A-3 file, compare the PDF's XMP metadata against the payload, and know which profiles are not EN 16931 invoices at all."
+description = "Extract CII from ZUGFeRD and Factur-X PDFs in Rust, embed a validated invoice into PDF/A-3, check XMP against the payload, and classify MINIMUM and BASIC WL."
 +++
 
-ZUGFeRD (Germany) and Factur-X (France) are the same thing under two names: a
+ZUGFeRD (Germany) and Factur-X (France) are one format under two names: a
 **PDF/A-3** document with a CII payload embedded as an attachment. The pages are
-for a human, the XML is for a machine, and they are supposed to say the same
-thing.
+for a human, the XML for a machine, and they must say the same thing.
 
-Behind `features = ["zugferd"]`, because the PDF layer takes the dependency graph
-from 13 crates to 57 and breaks `wasm32`.
+Enable `features = ["zugferd"]`; the PDF layer takes the dependency graph from
+13 crates to 57 and does not build for `wasm32`.
 
-## Extracting
+## Extracting the XML from a ZUGFeRD PDF
 
 ```rust
 use en16931_formats::zugferd::{self, Limits};
@@ -26,11 +25,10 @@ got.divergence;        // where those two disagree
 got.relationship;      // the /AFRelationship value found
 ```
 
-Extraction is the common direction — receiving is more common than sending — and
-the one with no PDF/A risk. To read the payload into the model as well, hand the
-whole PDF to `en16931_formats::read`, or to `read_with(&pdf_bytes, &limits)` under
-your own `Limits`; to decide whether to process it, to
-`en16931_formats::receive`, whose `Policy` carries the `Limits`:
+To read the payload into the model as well, pass the whole PDF to
+`en16931_formats::read`, or to `read_with(&pdf_bytes, &limits)` under your own
+`Limits`. To decide whether to process it, use `en16931_formats::receive`,
+whose `Policy` carries the `Limits`:
 
 ```rust
 use en16931_formats::{Policy, Recommendation, zugferd::Limits};
@@ -44,13 +42,14 @@ match got.recommendation {
 }
 ```
 
-A PDF over a limit is a rejected document whose container layer says which
+A PDF over a limit is a rejected document whose container layer names the
 limit; the payload is never read.
 
-**A PDF from a stranger is bounded, not trusted.** A PDF amplifies: a 522 KB
-file can carry a stream that inflates to 512 MiB, and a 572-byte file can carry
-an embedded-files tree whose `/Kids` lists itself. Capping the input does not
-bound either, so every call states its `Limits` and the reader enforces them:
+### Limits for untrusted PDFs
+
+A PDF amplifies: a 522 KB file can carry a stream that inflates to 512 MiB, and
+a 572-byte file can carry an embedded-files tree whose `/Kids` lists itself.
+Capping the input bounds neither, so every call states its `Limits`:
 
 | Limit | Default | Bounds |
 |---|---|---|
@@ -58,23 +57,20 @@ bound either, so every call states its `Limits` and the reader enforces them:
 | `max_total_bytes` | 128 MiB | what one call may inflate in sum |
 | `max_objects` | 10 000 | how many objects one walk over the PDF's structure may visit |
 
-The invoice is chosen by name **before** anything is inflated, so a bomb in an
-attachment that is not the invoice is never opened. Over a limit, the call
-returns `Error::LimitExceeded` naming the stream and the limit; a cyclic, oversized
-or malformed name tree is `Error::EmbeddedFilesTree`; a stream whose filter does not
-decode is `Error::Undecodable` — never its still-encoded bytes. Input size and
-parse time stay the caller's to cap.
+The invoice is chosen by name **before** anything is inflated, so a bomb in
+another attachment is never opened. Over a limit, the call returns
+`Error::LimitExceeded` naming the stream and the limit; a cyclic, oversized or
+malformed name tree is `Error::EmbeddedFilesTree`; a stream whose filter does
+not decode is `Error::Undecodable` — never its still-encoded bytes. Input size
+and parse time stay the caller's to cap.
 
-## The XMP is not decoration
+## XMP metadata versus the payload
 
-It is how a receiver discovers an invoice is there and which profile it claims,
-*before parsing anything*. A PDF whose metadata says BASIC while the payload says
-EN 16931 validates, opens, and is wrong in a way no schema notices: a receiver
-routing on the XMP and one routing on BT-24 process the same file differently,
-and both behave correctly.
-
-So both are read and compared. `Divergence::NoXmp` says when a counterparty
-scanning metadata first will not see an e-invoice at all.
+Receivers use the XMP to discover an invoice and its profile *before parsing
+anything*. A PDF whose metadata says BASIC while the payload says EN 16931
+passes every schema, yet a receiver routing on the XMP and one routing on BT-24
+process it differently. Both are read and compared; `Divergence::NoXmp` flags a
+file a metadata-first receiver will not recognise as an e-invoice.
 
 The metadata is read **by namespace**. `DocumentFileName` and `ConformanceLevel`
 come only from the ZUGFeRD / Factur-X schemas — Factur-X, ZUGFeRD 2, ZUGFeRD 1
@@ -84,16 +80,11 @@ additional-data schema uses the same property names for a *further* attachment,
 and old release-candidate metadata survives re-stamping; neither is mistaken for
 the invoice's. A packet that is not well-formed XML counts as no metadata.
 
-## What else the read checks
+## Structural defects reported on every read
 
-Getting the invoice out is the easy half. The hard half is that a hybrid PDF can
-be **structurally wrong in ways nothing complains about**: it opens, it renders,
-every viewer shows the attachment — and the counterparty's intake never sees an
-e-invoice. Those defects come back as a rejected invoice weeks later, with no
-error message to search for.
-
-Every extraction therefore reports how the payload is wired in, as `Divergence`
-values:
+A hybrid PDF can open, render and show its attachment in every viewer, and
+still be invisible to the counterparty's intake. Every extraction reports how
+the payload is wired in, as `Divergence` values:
 
 | | What breaks |
 |---|---|
@@ -103,20 +94,19 @@ values:
 | `NotPdfA3` — `pdfaid:part` is not `3` | parts 1 and 2 of ISO 19005 forbid embedding a file of arbitrary type at all, so the file contradicts itself and veraPDF will say so |
 | `Relationship`, `Profile`, `Filename`, `NoXmp` | the metadata and the payload disagree |
 
-None of these stops extraction: the payload still comes back verbatim, which is
-what you diagnose with. They are what a **sender** wants to know before the file
-leaves, and `en16931 inspect invoice.pdf` prints them.
+None of these stops extraction: the payload still comes back verbatim. Senders
+can check a file before it leaves with `en16931 inspect invoice.pdf`.
 
-The payload is then read against the schema of the profile it declares. Where
-the Factur-X / ZUGFeRD schema allows more than D16B — several preceding
-invoices (BG-3), since Factur-X 1.0.07 / ZUGFeRD 2.3 — a hybrid in a
-Factur-X profile is read whole. XRechnung, and a payload whose profile is not
-known, are held to D16B: a second BG-3 is a duplicate there.
+The payload is read against the schema of the profile it declares. Where the
+Factur-X / ZUGFeRD schema allows more than D16B — several preceding invoices
+(BG-3), since Factur-X 1.0.07 / ZUGFeRD 2.3 — a hybrid in a Factur-X profile is
+read whole. XRechnung, and a payload whose profile is not known, are held to
+D16B: a second BG-3 is a duplicate there.
 
-## Not every ZUGFeRD profile is an EN 16931 invoice
+## Which ZUGFeRD profiles are EN 16931 invoices?
 
-This is the trap in the profile matrix. **MINIMUM and BASIC WL carry no lines**,
-so they cannot satisfy `BR-16`. They are accounting aids, not invoices.
+**MINIMUM and BASIC WL carry no lines**, so they cannot satisfy `BR-16`. They
+are accounting aids, not invoices.
 
 ```rust
 match got.profile.is_en16931_invoice() {
@@ -126,8 +116,7 @@ match got.profile.is_en16931_invoice() {
 }
 ```
 
-An unrecognised profile is `Unknown`, never quietly the core model. A type system
-that says MINIMUM is an EN 16931 invoice is worse than no type system.
+An unrecognised profile is `Unknown`, never the core model by default.
 
 `receive` draws the same line from the payload's BT-24, through
 `en16931::profiles::classify`:
@@ -149,7 +138,7 @@ community corpus, `receive` recommends 81 accept, 56 reject and 14 undefined;
 the rejections are ZUGFeRD 1 documents (not EN 16931), withdrawn XRechnung
 identifiers, and genuine findings.
 
-## Writing: `embed`, into a PDF/A-3 file you rendered
+## Creating a ZUGFeRD PDF with `embed`
 
 ```rust
 use en16931::profiles::En16931;
@@ -160,12 +149,10 @@ let proof = Validated::<En16931>::new(invoice)?;
 let hybrid = zugferd::embed(&rendered_pdf_a3, &proof, &EmbedOptions::default())?;
 ```
 
-Or, without writing Rust: `en16931 embed rendered.pdf invoice.xml -o invoice.pdf`.
+From the shell: `en16931 embed rendered.pdf invoice.xml -o invoice.pdf`.
 
-A ZUGFeRD file is not "a PDF with an attachment". It is a **PDF/A-3** document,
-and a file that is no longer valid PDF/A is no longer a valid ZUGFeRD invoice.
-So the work splits the way every other implementation splits it — factur-x,
-Mustang, drafthorse, ZUGFeRD-csharp:
+A file that is no longer valid PDF/A is no longer a valid ZUGFeRD invoice. The
+work splits as in factur-x, Mustang, drafthorse and ZUGFeRD-csharp:
 
 - **The rendering is yours**, and it must already be PDF/A-3. `embed` reads the
   declaration in the XMP and refuses anything else — PDF/A-1 or -2, no PDF/A at
@@ -182,31 +169,28 @@ Mustang, drafthorse, ZUGFeRD-csharp:
   derived from the invoice ("Seller: Invoice 123", the factur-x convention), in
   the XMP and the Info dictionary alike.
 - **It appends; it does not rewrite.** The output is your file followed by one
-  incremental update, so your bytes are an unchanged prefix of the result,
-  nothing your conformance rests on is touched, and a signature can still follow.
-  Every XMP property your renderer wrote is kept byte for byte.
+  incremental update: your bytes are an unchanged prefix, and a signature can
+  still follow. Every XMP property your renderer wrote is kept byte for byte.
 - **The same invoice gives the same bytes.** The embedded file's `/ModDate` is
   BT-2 at 00:00 UTC unless `EmbedOptions::modified` says otherwise; `embed`
-  never reads the clock, so a sealed bill can be re-generated and compared.
+  never reads the clock.
 
 Before it returns, `embed` reads the result back with `extract` and refuses to
-hand over a file with any divergence — it cannot produce the defects the reader
-reports.
+return a file with any divergence.
 
-### What says it works: veraPDF
+### PDF/A-3 conformance: veraPDF
 
-Most of a PDF/A-3 file's conformance is checkable only by a PDF/A validator, not
-by a Rust assertion. The test suite runs **veraPDF** (PDF/A-3b, in its official Docker image)
-over every file `embed` writes in it: both profiles, into blank PDF/A-3b files
-of every shape — with and without an existing extension-schema bag, with a
+The test suite runs **veraPDF** (PDF/A-3b, in its official Docker image) over
+every file `embed` writes in it: both profiles, into blank PDF/A-3b files of
+every shape — with and without an existing extension-schema bag, with a
 cross-reference table and a stream — and into every PDF/A-3 sample of the
 ZUGFeRD community corpus with its own invoice removed. Any failed rule fails the
 build.
 
-### `/AFRelationship`
+### Which `/AFRelationship` to use
 
-The relationship decides whether the XML **is** the invoice or merely
-accompanies one, and the published guidance disagrees:
+The relationship says whether the XML **is** the invoice or accompanies one, and
+the published guidance disagrees:
 
 | Profile | Guidance |
 |---|---|
@@ -215,8 +199,8 @@ accompanies one, and the published guidance disagrees:
 
 `embed` writes `Alternative` and offers `Source` (`EmbedOptions::relationship`).
 `Data` is not offered: for the profiles it writes, every source agrees it is
-wrong. The reader reports what it finds and raises `Divergence::Relationship`
-only for `Data` on a profile that carries lines.
+wrong. The reader raises `Divergence::Relationship` only for `Data` on a
+profile that carries lines.
 
 ## Provenance
 
@@ -228,21 +212,19 @@ and its [XMP extension schema](https://github.com/akretion/factur-x/blob/master/
 and the crate marks them ⚠. **`fx:Version` is the Factur-X XMP schema's version
 (`1.0`), not ZUGFeRD's.**
 
-## Two details `embed` handles
+## Two XMP details `embed` handles
 
 **The XMP namespace URI** is
 `urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#`. The mixed case and the
-trailing `#` are both load-bearing, and the sample PDFs in the Factur-X 1.0 info
-package spell it in lowercase, which is wrong.
+trailing `#` are both required; the sample PDFs in the Factur-X 1.0 info package
+spell it in lowercase, which is wrong.
 
-**The Factur-X extension-schema block cannot be pasted into an arbitrary XMP
-packet as its own `rdf:Description`.** XMP allows each property once per packet
-and `pdfaExtension:schemas` is a property — so a PDF generator that already
-writes extension schemas of its own already carries that bag, and a second one
-makes Adobe-lineage parsers and veraPDF reject the whole packet, silently
-ending the file's PDF/A conformance. Merge the fx schema's `rdf:li` into the
-existing bag — which is what `embed` does. The defect is invisible to every XML
-parser, which is why the writer is checked against veraPDF.
+**The Factur-X extension schema must be merged, not appended.** XMP allows each
+property once per packet, and `pdfaExtension:schemas` is a property: a second
+bag beside the generator's own makes Adobe-lineage parsers and veraPDF reject
+the whole packet, ending the file's PDF/A conformance. `embed` merges the fx
+schema's `rdf:li` into the existing bag. No XML parser sees the defect, which is
+why the writer is checked against veraPDF.
 
 ## See also
 

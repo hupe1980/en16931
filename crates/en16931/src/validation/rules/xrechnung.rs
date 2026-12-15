@@ -167,35 +167,193 @@ rule!(BR_DE_30, "BR-DE-30", Fatal, terms: [BtId(90)],
     }
 });
 
-/// Whether BT-90 is a well-formed SEPA Creditor Identifier (EPC AT-02).
+// ── SEPA identifiers: one check, and the reason it failed ─────────────────────
+
+/// What is wrong with an IBAN or a SEPA Creditor Identifier.
 ///
-/// `CC##ZZZxxxxxxxx`: country, two mod-97 check digits over the national
-/// identifier, a three-character business code, then the identifier itself.
+/// It names the part that failed and never the check digits that would pass:
+/// a mod-97 failure is almost always a mistyped character in the body, and
+/// digits that "fix" it would make a wrong identifier look valid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Defect {
+    /// Letters and digits outside `min..=max`; `found == max + 1` means more.
+    Length {
+        min: usize,
+        max: usize,
+        found: usize,
+    },
+    /// A character that is neither an ASCII letter nor a digit.
+    Character(char),
+    /// Characters 1–2: no country that assigns the identifier.
+    Country([char; 2]),
+    /// An IBAN whose length does not match its country (ISO 13616 registry).
+    #[cfg_attr(
+        not(feature = "sepa"),
+        expect(dead_code, reason = "only the ISO 13616 registry reports it")
+    )]
+    CountryLength {
+        country: [char; 2],
+        expected: usize,
+        found: usize,
+    },
+    /// An IBAN character at 1-based `position` that the country's BBAN
+    /// structure does not admit.
+    #[cfg_attr(
+        not(feature = "sepa"),
+        expect(dead_code, reason = "only the ISO 13616 registry reports it")
+    )]
+    Structure { country: [char; 2], position: usize },
+    /// Characters 3–4 are not two digits.
+    CheckDigitsNotDigits,
+    /// The check digits do not match the rest.
+    CheckDigits,
+    /// A refusal `sepa` reports that this crate does not know yet.
+    #[cfg_attr(
+        not(feature = "sepa"),
+        expect(dead_code, reason = "only the ISO 13616 registry reports it")
+    )]
+    Unrecognised,
+}
+
+/// Which identifier a [`Defect`] is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Identifier {
+    Iban,
+    Creditor,
+}
+
+impl Defect {
+    /// One English sentence for a finding's hint.
+    fn hint(self, id: Identifier) -> String {
+        let name = match id {
+            Identifier::Iban => "An IBAN",
+            Identifier::Creditor => "A SEPA creditor identifier",
+        };
+        match self {
+            Self::Length { min, max, found } if found > max => {
+                format!(
+                    "{name} has {min} to {max} letters and digits; this one has more than {max}."
+                )
+            }
+            Self::Length { min, max, found } => {
+                format!("{name} has {min} to {max} letters and digits; this one has {found}.")
+            }
+            Self::Character(c) => format!("{c:?} is not a letter or digit."),
+            Self::Country([a, b]) => match id {
+                Identifier::Creditor => {
+                    format!("\"{a}{b}\" is not an ISO 3166-1 country code.")
+                }
+                Identifier::Iban => {
+                    format!("An IBAN starts with a two-letter country code, not \"{a}{b}\".")
+                }
+            },
+            Self::CountryLength {
+                country: [a, b],
+                expected,
+                found,
+            } => format!("An IBAN from {a}{b} has {expected} characters; this one has {found}."),
+            Self::Structure {
+                country: [a, b],
+                position,
+            } => format!("Character {position} does not fit the {a}{b} IBAN format."),
+            Self::CheckDigitsNotDigits => "Characters 3 and 4 must be the check digits.".to_owned(),
+            Self::CheckDigits => {
+                "The check digits do not match: a character is likely mistyped.".to_owned()
+            }
+            Self::Unrecognised => format!("{name} is not well-formed."),
+        }
+    }
+}
+
+/// At most `CAP` non-whitespace characters of `s`, and how many were kept:
+/// `CAP` itself means "at least `CAP`". Bounded work past the first `CAP`
+/// significant characters, and no heap allocation, however long `s` is.
+fn significant<const CAP: usize>(s: &str) -> ([char; CAP], usize) {
+    let mut buf = ['\0'; CAP];
+    let mut n = 0;
+    for c in s.chars().filter(|c| !c.is_whitespace()).take(CAP) {
+        buf[n] = c;
+        n += 1;
+    }
+    (buf, n)
+}
+
+/// One step of ISO 7064 mod 97-10 over `c` (A = 10 … Z = 35).
+fn mod97_step(m: u32, c: char) -> u32 {
+    match c.to_digit(36) {
+        Some(v) if v >= 10 => (m * 100 + v) % 97,
+        Some(v) => (m * 10 + v) % 97,
+        None => m,
+    }
+}
+
+/// Whether `cc` may open a SEPA Creditor Identifier: an ISO 3166-1 alpha-2
+/// code — the BR-CL-14 list without CEN's `1A` and the VAT prefix `XI` — or
+/// `XK` (Kosovo, under which SWIFT allocates). The list `sepa` checks against.
+fn is_creditor_identifier_country(cc: [char; 2]) -> bool {
+    let [a, b] = cc.map(|c| c.to_ascii_uppercase());
+    let (Ok(a), Ok(b)) = (u8::try_from(a), u8::try_from(b)) else {
+        return false;
+    };
+    let code = [a, b];
+    let Ok(code) = core::str::from_utf8(&code) else {
+        return false;
+    };
+    match code {
+        "XK" => true,
+        "XI" | "1A" => false,
+        c => crate::codes::generated::COUNTRY_CODES
+            .binary_search(&c)
+            .is_ok(),
+    }
+}
+
+/// What is wrong with a SEPA Creditor Identifier (EPC AT-02), or `None`.
 ///
-/// Without the `sepa` feature this is a shape check only; the check digits are
-/// not verified.
+/// `CC##BBBnnn…`: whitespace ignored, 8–35 ASCII letters and digits, a SEPA
+/// country, two check digits `98 − (n mod 97)` over the national identifier,
+/// the country and `00` (EPC262-08: the business code `BBB` is excluded).
+fn creditor_identifier_defect(s: &str) -> Option<Defect> {
+    const MAX: usize = 35;
+    let (buf, n) = significant::<{ MAX + 1 }>(s);
+    if !(8..=MAX).contains(&n) {
+        return Some(Defect::Length {
+            min: 8,
+            max: MAX,
+            found: n,
+        });
+    }
+    let id = &buf[..n];
+    if let Some(&c) = id.iter().find(|c| !c.is_ascii_alphanumeric()) {
+        return Some(Defect::Character(c));
+    }
+    let cc = [id[0], id[1]];
+    if !is_creditor_identifier_country(cc) {
+        return Some(Defect::Country(cc.map(|c| c.to_ascii_uppercase())));
+    }
+    let (Some(d1), Some(d2)) = (id[2].to_digit(10), id[3].to_digit(10)) else {
+        return Some(Defect::CheckDigitsNotDigits);
+    };
+    let m = id[7..]
+        .iter()
+        .chain(&cc)
+        .chain(&['0', '0'])
+        .fold(0, |m, &c| mod97_step(m, c));
+    (98 - m != d1 * 10 + d2).then_some(Defect::CheckDigits)
+}
+
+/// Whether BT-90 is a well-formed SEPA Creditor Identifier (EPC AT-02): 8–35
+/// letters and digits (whitespace ignored), a country that assigns them, and
+/// EPC262-08 check digits. The same check with or without the `sepa` feature.
 #[must_use]
 pub fn is_valid_creditor_identifier(s: &str) -> bool {
-    #[cfg(feature = "sepa")]
-    {
-        sepa::validate_creditor_id(s).is_ok()
-    }
-    #[cfg(not(feature = "sepa"))]
-    {
-        let c: String = s.chars().filter(|c| !c.is_whitespace()).collect();
-        c.len() >= 8
-            && c.len() <= 35
-            && c.bytes().all(|b| b.is_ascii_alphanumeric())
-            && c[..2].bytes().all(|b| b.is_ascii_alphabetic())
-            && c[2..4].bytes().all(|b| b.is_ascii_digit())
-    }
+    creditor_identifier_defect(s).is_none()
 }
 
 /// `EN-SEPA-01` — BT-90 should be a well-formed SEPA Creditor Identifier.
 ///
 /// This crate's own rule (`BR-DE-30` only requires BT-90 to be present). A
-/// warning; with the `sepa` feature it includes the mod-97 check digits,
-/// without it the shape only.
+/// warning; its hint names the part that failed.
 pub static EN_SEPA_01: Rule = Rule {
     id: RuleId::new("EN-SEPA-01"),
     severity: Severity::Warning,
@@ -206,11 +364,13 @@ pub static EN_SEPA_01: Rule = Rule {
     eval: |inv, f| {
         if let Some(PaymentMeans::DirectDebit(d)) =
             inv.payment.as_ref().and_then(|p| p.means.as_ref())
-            && d.creditor_identifier
-                .as_deref()
-                .is_some_and(|id| !id.is_empty() && !is_valid_creditor_identifier(id))
+            && let Some(id) = d.creditor_identifier.as_deref().filter(|id| !id.is_empty())
+            && let Some(defect) = creditor_identifier_defect(id)
         {
-            f.at(Path::group_term(Group::Payment, BtId(90)));
+            f.at_with_hint(
+                Path::group_term(Group::Payment, BtId(90)),
+                defect.hint(Identifier::Creditor),
+            );
         }
     },
 };
@@ -243,59 +403,108 @@ rule!(BR_DE_26, "BR-DE-26", Warning, terms: [bt::TYPE_CODE, bt::PRECEDING_INVOIC
 
 // ── BR-DE-19 / BR-DE-20 — IBAN, checked offline ───────────────────────────────
 
+/// The longest IBAN (ISO 13616).
+const IBAN_MAX: usize = 34;
+
+/// What the checksum alone finds wrong with an IBAN: 5–34 letters and digits
+/// (whitespace ignored), two letters, two digits, ISO 7064 mod 97-10.
+fn checksum_defect(s: &str) -> Option<Defect> {
+    let (buf, n) = significant::<{ IBAN_MAX + 1 }>(s);
+    if !(5..=IBAN_MAX).contains(&n) {
+        return Some(Defect::Length {
+            min: 5,
+            max: IBAN_MAX,
+            found: n,
+        });
+    }
+    let iban = &buf[..n];
+    if let Some(&c) = iban.iter().find(|c| !c.is_ascii_alphanumeric()) {
+        return Some(Defect::Character(c));
+    }
+    if !iban[0].is_ascii_alphabetic() || !iban[1].is_ascii_alphabetic() {
+        return Some(Defect::Country([iban[0], iban[1]]));
+    }
+    if !iban[2].is_ascii_digit() || !iban[3].is_ascii_digit() {
+        return Some(Defect::CheckDigitsNotDigits);
+    }
+    // Move the first four characters to the end; the remainder must be 1.
+    let m = iban[4..]
+        .iter()
+        .chain(&iban[..4])
+        .fold(0, |m, &c| mod97_step(m, c));
+    (m != 1).then_some(Defect::CheckDigits)
+}
+
+/// What is wrong with an IBAN: with the `sepa` feature, against the ISO 13616
+/// registry's length and BBAN structure per country; without it, the checksum.
+fn iban_defect(s: &str) -> Option<Defect> {
+    #[cfg(feature = "sepa")]
+    {
+        // Bounded before `sepa` copies the input.
+        let (buf, n) = significant::<{ IBAN_MAX + 1 }>(s);
+        if n > IBAN_MAX {
+            return Some(Defect::Length {
+                min: 15,
+                max: IBAN_MAX,
+                found: n,
+            });
+        }
+        let compact: String = buf[..n].iter().collect();
+        let pair = |c: &str| {
+            let mut it = c.chars();
+            [it.next().unwrap_or('?'), it.next().unwrap_or('?')]
+        };
+        match sepa::validate_iban(&compact) {
+            Ok(_) => None,
+            Err(e) => Some(match e {
+                sepa::IbanError::InvalidLength { len } => Defect::Length {
+                    min: 15,
+                    max: IBAN_MAX,
+                    found: len,
+                },
+                sepa::IbanError::InvalidCharacter { ch } => Defect::Character(ch),
+                sepa::IbanError::InvalidChecksum { .. } => Defect::CheckDigits,
+                sepa::IbanError::WrongLengthForCountry {
+                    country,
+                    expected,
+                    actual,
+                } => Defect::CountryLength {
+                    country: pair(&country),
+                    expected,
+                    found: actual,
+                },
+                sepa::IbanError::InvalidCountryCode { code } => Defect::Country(pair(&code)),
+                sepa::IbanError::NonNumericCheckDigits { .. } => Defect::CheckDigitsNotDigits,
+                sepa::IbanError::InvalidBbanFormat {
+                    country, position, ..
+                } => Defect::Structure {
+                    country: pair(&country),
+                    position,
+                },
+                _ => Defect::Unrecognised,
+            }),
+        }
+    }
+    #[cfg(not(feature = "sepa"))]
+    {
+        checksum_defect(s)
+    }
+}
+
 /// Offline IBAN check: ISO 7064 mod-97-10, plus (with the `sepa` feature) the
 /// ISO 13616 registry's per-country length and BBAN structure via
 /// [`sepa::validate_iban`]. Without the feature, wrong lengths with a valid
 /// checksum pass.
 #[must_use]
 pub fn is_valid_iban(s: &str) -> bool {
-    #[cfg(feature = "sepa")]
-    {
-        sepa::validate_iban(s).is_ok()
-    }
-    #[cfg(not(feature = "sepa"))]
-    {
-        is_valid_iban_checksum(s)
-    }
+    iban_defect(s).is_none()
 }
 
 /// The checksum-only fallback, and the reference the `sepa` path must agree
 /// with on everything it accepts.
 #[must_use]
 pub fn is_valid_iban_checksum(s: &str) -> bool {
-    let compact: String = s.chars().filter(|c| !c.is_whitespace()).collect();
-    if compact.len() < 5 || compact.len() > 34 {
-        return false;
-    }
-    if !compact.bytes().all(|b| b.is_ascii_alphanumeric()) {
-        return false;
-    }
-    let bytes = compact.as_bytes();
-    if !bytes[0].is_ascii_alphabetic()
-        || !bytes[1].is_ascii_alphabetic()
-        || !bytes[2].is_ascii_digit()
-        || !bytes[3].is_ascii_digit()
-    {
-        return false;
-    }
-    // Move the first four characters to the end, map letters to 10..35, and
-    // take the remainder mod 97 incrementally.
-    let rearranged = compact[4..].chars().chain(compact[..4].chars());
-    let mut remainder: u32 = 0;
-    for c in rearranged {
-        let value = if c.is_ascii_digit() {
-            u32::from(c as u8 - b'0')
-        } else {
-            u32::from(c.to_ascii_uppercase() as u8 - b'A') + 10
-        };
-        // Two digits for a letter, one for a digit.
-        remainder = if value >= 10 {
-            (remainder * 100 + value) % 97
-        } else {
-            (remainder * 10 + value) % 97
-        };
-    }
-    remainder == 1
+    checksum_defect(s).is_none()
 }
 
 rule!(BR_DE_19, "BR-DE-19", Warning, terms: [bt::PAYMENT_ACCOUNT],
@@ -306,9 +515,12 @@ rule!(BR_DE_19, "BR-DE-19", Warning, terms: [bt::PAYMENT_ACCOUNT],
     if means_code(inv) == Some("58")
         && let Some(p) = &inv.payment
         && let Some(acc) = p.account_identifier()
-        && !is_valid_iban(acc)
+        && let Some(defect) = iban_defect(acc)
     {
-        f.at(Path::group_term(Group::Payment, bt::PAYMENT_ACCOUNT));
+        f.at_with_hint(
+            Path::group_term(Group::Payment, bt::PAYMENT_ACCOUNT),
+            defect.hint(Identifier::Iban),
+        );
     }
 });
 
@@ -321,9 +533,12 @@ rule!(BR_DE_20, "BR-DE-20", Warning, terms: [BtId(91)],
         && let Some(PaymentMeans::DirectDebit(d)) =
             inv.payment.as_ref().and_then(|p| p.means.as_ref())
         && let Some(acc) = d.debited_account.as_deref()
-        && !is_valid_iban(acc)
+        && let Some(defect) = iban_defect(acc)
     {
-        f.at(Path::group_term(Group::Payment, BtId(91)));
+        f.at_with_hint(
+            Path::group_term(Group::Payment, BtId(91)),
+            defect.hint(Identifier::Iban),
+        );
     }
 });
 
@@ -1301,5 +1516,276 @@ mod sepa_tests {
         assert!(!is_valid_creditor_identifier(""));
         // `DE98ZZZ09999999999` is the identifier from KoSIT's own examples.
         assert!(is_valid_creditor_identifier("DE98ZZZ09999999999"));
+    }
+
+    // ── SEPA identifiers: one verdict, and a hint naming the part ───────────
+    //
+    // Fixture check digits are computed outside this crate (Python, ISO 7064
+    // mod 97-10), never by the code under test.
+
+    fn sepa_01(id: &str) -> Vec<crate::validation::Finding> {
+        use crate::invoice::{DirectDebit, PaymentInstructions};
+        let inv = Invoice {
+            payment: Some(PaymentInstructions {
+                means: Some(PaymentMeans::DirectDebit(DirectDebit {
+                    creditor_identifier: Some(id.to_owned()),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut out = Vec::new();
+        let mut sink = crate::validation::Findings::for_test(&mut out, &EN_SEPA_01);
+        (EN_SEPA_01.eval)(&inv, &mut sink);
+        out
+    }
+
+    fn sepa_01_hint(id: &str) -> String {
+        let out = sepa_01(id);
+        assert_eq!(out.len(), 1, "{id:?}: {out:?}");
+        out[0]
+            .hint
+            .clone()
+            .expect("EN-SEPA-01 always carries a hint")
+    }
+
+    #[test]
+    fn a_creditor_identifier_is_judged_the_same_in_every_build() {
+        for ok in [
+            "DE98ZZZ09999999999",
+            "DE98 ZZZ0 9999 9999 99",
+            "de98zzz09999999999",
+            "XK94ZZZ09999999999", // Kosovo: user-assigned, used by SWIFT and the EPC
+            "US97ZZZ09999999999", // an ISO 3166 country, as `sepa` accepts
+            "DE18ZZZX",           // 8 characters, the shortest
+            "DE87ZZZ1234567890123456789012345678", // 35, the longest
+        ] {
+            assert_eq!(creditor_identifier_defect(ok), None, "{ok}");
+            assert!(sepa_01(ok).is_empty(), "{ok}");
+        }
+        // Self-consistent check digits over a code no country holds.
+        assert_eq!(
+            creditor_identifier_defect("ZZ31ZZZ09999999999"),
+            Some(Defect::Country(['Z', 'Z']))
+        );
+        // `XI` is a VAT prefix, not an assigning country; `1A` is CEN's Kosovo.
+        assert_eq!(
+            creditor_identifier_defect("XI03ZZZ09999999999"),
+            Some(Defect::Country(['X', 'I']))
+        );
+        assert!(matches!(
+            creditor_identifier_defect("1A98ZZZ09999999999"),
+            Some(Defect::Country(_))
+        ));
+    }
+
+    #[test]
+    fn a_creditor_identifier_hint_names_the_part_and_never_the_digits() {
+        assert_eq!(
+            sepa_01_hint("ZZ31ZZZ09999999999"),
+            "\"ZZ\" is not an ISO 3166-1 country code."
+        );
+        let typo = sepa_01_hint("DE98ZZZ09999999998");
+        assert_eq!(
+            typo,
+            "The check digits do not match: a character is likely mistyped."
+        );
+        assert!(!typo.chars().any(|c| c.is_ascii_digit()), "{typo}");
+        assert_eq!(
+            sepa_01_hint("DEAAZZZ09999999999"),
+            "Characters 3 and 4 must be the check digits."
+        );
+        assert_eq!(
+            sepa_01_hint("DE98ZZZ"),
+            "A SEPA creditor identifier has 8 to 35 letters and digits; this one has 7."
+        );
+        assert_eq!(
+            sepa_01_hint("DE87ZZZ12345678901234567890123456789"),
+            "A SEPA creditor identifier has 8 to 35 letters and digits; this one has more than 35."
+        );
+    }
+
+    /// A control sequence in BT-90 reaches the hint escaped, never raw.
+    #[test]
+    fn a_control_character_reaches_the_hint_escaped() {
+        let hint = sepa_01_hint("DE98\u{1b}[2JZZZ0999");
+        assert!(!hint.chars().any(char::is_control), "{hint:?}");
+        assert!(hint.contains("\\u{1b}"), "{hint}");
+        // Multi-byte characters at the slice boundaries do not panic.
+        for s in [
+            "Dé98ZZZ09999999999",
+            "DEé8ZZZ09999999999",
+            "DE98ZZZé9999999999",
+        ] {
+            assert_eq!(
+                creditor_identifier_defect(s),
+                Some(Defect::Character('é')),
+                "{s}"
+            );
+        }
+    }
+
+    /// A 10 MiB BT-90 is judged on its first 36 significant characters.
+    #[test]
+    fn a_huge_identifier_is_refused_on_its_length() {
+        let huge = "D".repeat(10 << 20);
+        assert!(matches!(
+            creditor_identifier_defect(&huge),
+            Some(Defect::Length { found: 36, .. })
+        ));
+        assert!(matches!(
+            iban_defect(&huge),
+            Some(Defect::Length { found: 35, .. })
+        ));
+        assert!(matches!(
+            checksum_defect(&huge),
+            Some(Defect::Length { found: 35, .. })
+        ));
+    }
+
+    #[test]
+    fn an_iban_hint_names_the_part_and_never_the_digits() {
+        let typo = iban_defect("DE89370400440532013001").map(|d| d.hint(Identifier::Iban));
+        assert_eq!(
+            typo.as_deref(),
+            Some("The check digits do not match: a character is likely mistyped.")
+        );
+        assert_eq!(
+            iban_defect("DE89-3704-0044-0532-0130-00").map(|d| d.hint(Identifier::Iban)),
+            Some("'-' is not a letter or digit.".to_owned())
+        );
+        assert_eq!(
+            iban_defect("0089370400440532013000").map(|d| d.hint(Identifier::Iban)),
+            Some("An IBAN starts with a two-letter country code, not \"00\".".to_owned())
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "sepa")]
+    fn an_iban_of_the_wrong_length_for_its_country_says_so() {
+        assert_eq!(
+            iban_defect("DE8937040044053201300").map(|d| d.hint(Identifier::Iban)),
+            Some("An IBAN from DE has 22 characters; this one has 21.".to_owned())
+        );
+    }
+
+    /// `BR-DE-19` carries the hint on its finding.
+    #[test]
+    fn br_de_19_carries_the_hint() {
+        use crate::invoice::PaymentInstructions;
+        let inv = Invoice {
+            payment: Some(PaymentInstructions::sepa_credit_transfer(
+                "DE89370400440532013001",
+                None,
+            )),
+            ..Default::default()
+        };
+        let mut out = Vec::new();
+        let mut sink = crate::validation::Findings::for_test(&mut out, &BR_DE_19);
+        (BR_DE_19.eval)(&inv, &mut sink);
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(
+            out[0].hint.as_deref(),
+            Some("The check digits do not match: a character is likely mistyped.")
+        );
+    }
+
+    /// The in-crate check against `sepa` 0.10, the independent implementation:
+    /// every two-letter prefix, with check digits `sepa` computes.
+    #[test]
+    #[cfg(feature = "sepa")]
+    fn creditor_identifier_agrees_with_sepa_on_every_prefix() {
+        let mut checked = 0;
+        for a in 'A'..='Z' {
+            for b in 'A'..='Z' {
+                let cc = format!("{a}{b}");
+                for (biz, nat) in [("ZZZ", "09999999999"), ("A1B", "X"), ("000", "Q9")] {
+                    let digits = sepa::creditor_id_check_digits(nat, &cc);
+                    let good = format!("{cc}{digits}{biz}{nat}");
+                    let wrong =
+                        format!("{cc}{}{biz}{nat}", if digits == "42" { "43" } else { "42" });
+                    for s in [
+                        good.clone(),
+                        wrong,
+                        good.to_lowercase(),
+                        format!(" {good} "),
+                    ] {
+                        assert_eq!(
+                            is_valid_creditor_identifier(&s),
+                            sepa::validate_creditor_id(&s).is_ok(),
+                            "{s:?}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(checked, 676 * 3 * 4);
+    }
+
+    #[cfg(feature = "sepa")]
+    mod against_sepa {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn config() -> ProptestConfig {
+            ProptestConfig::with_cases(
+                std::env::var("PROPTEST_CASES")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(4_000),
+            )
+        }
+
+        /// Shaped like a creditor identifier: any country, `sepa`'s check
+        /// digits or arbitrary ones, any business code, a national identifier
+        /// of 0 to 29 characters, then case and whitespace noise.
+        fn shaped() -> impl Strategy<Value = String> {
+            (
+                "[A-Z0-9]{2}",
+                prop::bool::ANY,
+                "[0-9A-Z]{2}",
+                "[A-Z0-9]{3}",
+                "[A-Za-z0-9]{0,29}",
+                prop::bool::ANY,
+                prop::bool::ANY,
+            )
+                .prop_map(|(cc, valid, any, biz, nat, lower, spaced)| {
+                    let digits = if valid && cc.chars().all(|c| c.is_ascii_alphabetic()) {
+                        sepa::creditor_id_check_digits(&nat, &cc)
+                    } else {
+                        any
+                    };
+                    let s = format!("{cc}{digits}{biz}{nat}");
+                    let s = if lower { s.to_lowercase() } else { s };
+                    if spaced {
+                        s.chars().flat_map(|c| [c, ' ']).collect()
+                    } else {
+                        s
+                    }
+                })
+        }
+
+        proptest! {
+            #![proptest_config(config())]
+
+            #[test]
+            fn creditor_identifier_agrees_with_sepa(
+                s in prop_oneof![shaped(), "[ \tA-Za-z0-9é\u{1b}-]{0,40}"]
+            ) {
+                prop_assert_eq!(
+                    is_valid_creditor_identifier(&s),
+                    sepa::validate_creditor_id(&s).is_ok(),
+                    "{:?}", s
+                );
+            }
+
+            /// The length bound in front of `sepa` changes no verdict.
+            #[test]
+            fn iban_agrees_with_sepa(s in "[ A-Za-z0-9-]{0,50}") {
+                prop_assert_eq!(is_valid_iban(&s), sepa::validate_iban(&s).is_ok(), "{:?}", s);
+            }
+        }
     }
 }

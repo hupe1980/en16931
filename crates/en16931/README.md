@@ -5,9 +5,8 @@ business rules, and the national profiles built on it — XRechnung 3.0 and
 Peppol BIS Billing 3.0.
 
 Build an invoice, reconcile its totals, validate it, and get a typed proof of
-validity. Findings name business terms (`BG-25[2]/BT-151`), not XPaths, because
-the rules run against the model rather than a serialised document. No XML, no
-I/O, no `unsafe`; two dependencies, and it builds for `wasm32`.
+validity. Findings name business terms (`BG-25[2]/BT-151`), not XPaths. No XML,
+no I/O, no `unsafe`; two dependencies; builds for `wasm32`.
 
 [Documentation](https://hupe1980.github.io/en16931) ·
 [API reference](https://docs.rs/en16931) ·
@@ -17,13 +16,13 @@ I/O, no `unsafe`; two dependencies, and it builds for `wasm32`.
 
 ```toml
 [dependencies]
-en16931 = "0.13"
+en16931 = "0.14"
 rust_decimal = "1"
 ```
 
-Reading or writing UBL, CII or ZUGFeRD / Factur-X documents is
-[`en16931-formats`](https://crates.io/crates/en16931-formats); the same as a
-command is [`en16931-cli`](https://crates.io/crates/en16931-cli).
+UBL, CII and ZUGFeRD / Factur-X documents:
+[`en16931-formats`](https://crates.io/crates/en16931-formats). A validator
+command: [`en16931-cli`](https://crates.io/crates/en16931-cli).
 
 ## Example
 
@@ -85,7 +84,7 @@ assert_eq!(proof.invoice().number.as_deref(), Some("R-2026-0001"));
 ```
 
 Or start from a valid invoice and change what differs; the report names
-exactly what the change broke:
+exactly what broke:
 
 ```rust
 use en16931::{examples, profiles};
@@ -102,9 +101,8 @@ assert_eq!(report.fatal().map(|f| f.rule.as_str()).collect::<Vec<_>>(), ["BR-DE-
   EN 16931-1, with a type per semantic data type: `InvoiceAmount` (exactly two
   decimals, checked arithmetic), `UnitPriceAmount`, `Quantity`, `Percentage`
   (per cent, not a fraction), `Date` (a calendar day), `Identifier`, `Code`.
-  The terms the standard makes mandatory are still `Option` in the model, so an
-  invalid document can be represented and reported on; the builder takes them as
-  arguments.
+  Mandatory terms are `Option`, so an invalid document can be reported on; the
+  builder takes them as arguments.
 - **Reconciliation.** `build_reconciled` and `Reconciler` derive the VAT
   breakdown (BG-23) and the document totals (BG-22) from the lines.
 - **Validation.** `validate` runs the core rules; `Profile::validate` and
@@ -112,8 +110,7 @@ assert_eq!(report.fatal().map(|f| f.rule.as_str()).collect::<Vec<_>>(), ["BR-DE-
   (`relevel`) recorded on the report. Every finding carries the rule id, its
   severity, the business-term path, the authority's message verbatim (KoSIT's
   in German) and, where the crate knows a remedy, a hint.
-- **Profiles.** Five ship, each with its checks and the authority releases
-  they were verified against:
+- **Profiles.** Five ship, each verified against pinned authority releases:
 
   | Profile | Checks |
   |---|---:|
@@ -158,9 +155,9 @@ The 1 339 syntax rules (`UBL-*`, `CII-*`) belong to `en16931-formats`.
 |---|---|
 | `serde` | `Serialize` / `Deserialize`; types with invariants re-check them |
 | `svrl` | SVRL rendering of a report; no dependencies |
-| `sepa` | IBAN checks against the ISO 13616 registry, and `EN-SEPA-01` on BT-90 |
+| `sepa` | IBAN checks against the ISO 13616 registry (length and structure per country) |
 | `time` | conversions to and from `time::Date` |
-| `billing` | `billing_adapter::from_billing`: a [`billing`](https://crates.io/crates/billing) 0.20 document and a header to an invoice |
+| `billing` | `billing_adapter::from_billing`: a [`billing`](https://crates.io/crates/billing) 0.21 document and a header to an invoice |
 
 ## Documentation
 

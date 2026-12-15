@@ -221,6 +221,24 @@ tracked:
 #    .specify/: its reader cannot open it. The reference corpus is no exception;
 #    its location lives in .cargo/config.toml (`EN16931_REFERENCE`) and the code
 #    reads the variable.
+# A tag or branch can be moved to other code; a commit cannot. Every action a
+# workflow runs is named by commit, with its tag or branch as a comment
+# (`owner/repo@<40 hex> # v1.2.3`). Local reusable workflows (`./…`) are ours.
+[doc("Fail if a workflow runs an action not pinned by commit.")]
+pins:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    bad=$(grep -rnE '^\s*(- )?uses:' .github/workflows \
+      | grep -vE 'uses: \./' \
+      | grep -vE 'uses: [^ @]+@[0-9a-f]{40} # [^ ]+$' || true)
+    if [ -n "$bad" ]; then
+      echo "$bad"
+      echo
+      echo "Pin each by commit: owner/repo@<40-hex sha> # <tag>."
+      exit 1
+    fi
+    echo "  every action is pinned by commit ✓"
+
 [doc("Check ROADMAP ↔ specs/, and that nothing published cites internal paths.")]
 concepts-check:
     #!/usr/bin/env bash
@@ -304,6 +322,8 @@ site-serve:
 site-check: tracked
     zola --root site build
     zola --root site check --skip-external-links
+    @for f in site/content/docs/*.md; do s=$(basename "$f" .md); [ "$s" = _index ] && continue; \
+        grep -q "/docs/$s/" site/static/llms.txt || { echo "site/static/llms.txt does not list docs/$s"; exit 1; }; done
 
 # Re-render the Open Graph card from its SVG source.
 #
@@ -429,5 +449,5 @@ publish-dry:
     cargo publish --workspace --dry-run
 
 # ── Everything CI runs, locally ───────────────────────────────────────────────
-ci: fmt-check lint features doc test-artefacts test-no-features codegen-check wasm deps tracked site-check concepts-check
+ci: fmt-check lint features doc test-artefacts test-no-features codegen-check wasm deps tracked pins site-check concepts-check
     @echo "✓ all green"

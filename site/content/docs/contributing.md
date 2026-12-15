@@ -1,7 +1,7 @@
 +++
 title = "Contributing"
 weight = 10
-description = "Set up the en16931 workspace: fetch the CEN, KoSIT and Peppol artefacts, run the full CI gate locally, and regenerate the tables derived from the standard."
+description = "Contributing to en16931: fetch the CEN, KoSIT and Peppol artefacts, run the CI gate locally with just, regenerate tables, add a rule, and release."
 +++
 
 Three crates, one workspace, one version. [`just`](https://just.systems) is the
@@ -15,14 +15,12 @@ just references      # fetch the CEN / KoSIT / Peppol artefacts into the referen
 just ci              # everything CI runs, locally
 ```
 
-## The artefacts
+## Fetching the reference corpus
 
-The reference corpus is **not committed**. The CEN artefacts are EUPL-1.2, a reciprocal
-licence, and keeping them out of the tree is what keeps every crate here
-`MIT OR Apache-2.0`.
+The reference corpus is **not committed**: the CEN artefacts are EUPL-1.2, a
+reciprocal licence, and every crate here is `MIT OR Apache-2.0`.
 
-The suites that need it skip without it, so `just references` is the first thing to
-run. CI sets `EN16931_REQUIRE_SPEC=1`, which turns a skip into a **failure**;
+The suites that need it skip without it. CI sets `EN16931_REQUIRE_SPEC=1`, which turns a skip into a **failure**;
 `just test-artefacts` does the same locally.
 
 Every source is pinned in `xtask/src/fetch.rs`. `cargo xtask watch` reports, as
@@ -31,8 +29,7 @@ watch* workflow keeps one issue open per moved source.
 
 ## Test-time tools
 
-Two suites drive an external validator. Neither is a dependency of any crate;
-each skips with a printed line when its tool is missing, and fails under
+Two suites drive an external validator, not a crate dependency. Each skips with a printed line when its tool is missing, and fails under
 `EN16931_REQUIRE_SPEC=1`, as in CI.
 
 | Tool | Suite | What it checks |
@@ -40,7 +37,7 @@ each skips with a printed line when its tool is missing, and fails under
 | `xmllint` (libxml2) | `schema_gate` | every CII and UBL document the suites write against its schema |
 | Docker, with a running daemon | `zugferd_embed` | every PDF `zugferd::embed` writes, with veraPDF (PDF/A-3b) — the pinned `verapdf/rest` image, started once per run through `testcontainers` and pulled on first use (linux/amd64; emulated on Apple silicon) |
 
-## The recipes worth knowing
+## Just recipes
 
 | | |
 |---|---|
@@ -62,21 +59,15 @@ each skips with a printed line when its tool is missing, and fails under
 | `just mutants-diff` | mutate the lines your change touches; fails on a survivor the baseline does not record |
 | `just mutants` | the full mutation sweep of the rules — optional and slow |
 
-A few notes:
-
-- **`just deps`** measures the dependency-graph sizes the documentation quotes.
-  Raising one is a decision: the small graph is why `en16931` builds for
-  `wasm32`.
-- **`just features`** lints every feature combination, because `--all-features`
-  cannot see code that is dead or does not compile without a feature.
-- **`just tracked`** runs locally only: a checkout has only the tracked files,
-  so a needed file that `.gitignore` hides is invisible to CI. Anchor ignore
-  patterns (`/NOTES.md`, not `NOTES.md`).
+- **`just deps`**: raising a graph size is a decision — the small graph is why
+  `en16931` builds for `wasm32`.
+- **`just features`**: `--all-features` cannot see code that is dead or does not
+  compile without a feature.
+- **`just tracked`** runs locally only, since a CI checkout has only tracked
+  files. Anchor ignore patterns (`/NOTES.md`, not `NOTES.md`).
 - **`just wasm`** builds `-p en16931` only; the formats crate's PDF parser does
   not build for that target.
-- **Mutation testing** is local and optional: `just mutants-diff` mutates the
-  lines your change touches; `just mutants` is the full, slow sweep of the rules.
-  It is not run in CI.
+- **Mutation testing** is local only, not run in CI.
 - **Fuzzing** runs in CI for 60 seconds per target; `just fuzz <target> 3600`
   is a long local run.
 
@@ -86,18 +77,17 @@ Measured figures — rule counts, the coverage split, profile check counts,
 code-list totals, conformance counts — are read back out of every README, every
 source file and every page of this site, and compared against the code that
 produces them (`crates/en16931/tests/documented_numbers.rs`). Reword a sentence
-holding one and the test says its pattern stopped matching. Documentation
-describes the current state only; history belongs in the
+holding one and the test reports that its pattern stopped matching.
+Documentation describes the current state only; history belongs in the
 [changelog](https://github.com/hupe1980/en16931/blob/main/CHANGELOG.md).
 
-## No advisory is set aside
+## Security advisories
 
-`just audit` runs `cargo audit --deny warnings` over `Cargo.lock`, and nothing
-is ignored: there is no `.cargo/audit.toml`. A security advisory or a yanked
-crate anywhere in the lockfile fails it, and CI runs the same command. The fix
-is a dependency update, not an ignore entry.
+`just audit` runs `cargo audit --deny warnings` over `Cargo.lock`, as CI does.
+There is no `.cargo/audit.toml`: an advisory or a yanked crate fails it, and the
+fix is a dependency update, not an ignore entry.
 
-## Generated code
+## Regenerating code
 
 The workspace has 8 generated files, derived from the artefacts and none written
 by hand: the code lists for `en16931`; the element-order, prohibition and single-occurrence
@@ -108,9 +98,9 @@ cargo xtask codegen     # regenerate every generated file
 cargo xtask check       # fail if a committed one differs
 ```
 
-Each generator exits non-zero rather than emitting a table it could not derive
-cleanly. If you change one, change the generator — a hand-edit will be reverted
-by the next `codegen` run and caught by CI in between.
+Each generator exits non-zero rather than emit a table it could not derive
+cleanly. Change the generator, never the output: a hand-edit is reverted by the
+next `codegen` run and caught by CI.
 
 ## Adding a rule
 
@@ -121,12 +111,8 @@ unrepresentable) or `Why::Undecidable` (CEN's own Schematron binds it to
 is uncovered and undeclared, if a declared rule has since become covered, and if
 anything else is declared undecidable.
 
-A rule nobody has seen fire may be inverted, unreachable, or checking the wrong
-field, and a suite of valid documents would be green either way.
-
-If the rule is this crate's own rather than an authority's, namespace it `EN-*`.
-A `BR-` id that CEN did not publish is indistinguishable from one that it did,
-and someone will eventually go looking for it in CEN's index.
+Namespace a rule of this crate's own `EN-*`: a `BR-` id CEN did not publish is
+indistinguishable from one it did.
 
 ## Releasing
 
@@ -140,10 +126,11 @@ carries one entry for the three:
 git tag "v$(cargo pkgid -p en16931 | sed 's/.*#//')" && git push --tags
 ```
 
-They publish in dependency order: `en16931`, then `en16931-formats`, then
-`en16931-cli`. The changelog is the one document the [documented-number
-suite](#the-documentation-is-tested) does not scan, because it records
-superseded figures on purpose.
+The tag runs `.github/workflows/release.yml`, which publishes `en16931`,
+`en16931-formats` and `en16931-cli` in that order by crates.io Trusted
+Publishing; no registry token is stored. The changelog is the one document the
+[documented-number suite](#the-documentation-is-tested) does not scan, because
+it records superseded figures on purpose.
 
 ## This site
 

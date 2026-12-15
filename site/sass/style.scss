@@ -150,6 +150,8 @@ a:hover { text-decoration-thickness: 2px; }
 // ── content ─────────────────────────────────────────────────────────────────
 
 .band { padding-block: clamp(2rem, 5vw, 3.25rem); }
+.faq h3 { font-size: 1.05rem; margin: 1.5rem 0 .35rem; }
+.faq h3 + p { margin-top: 0; max-width: 70ch; }
 
 .stats {
   display: grid; gap: 1rem;

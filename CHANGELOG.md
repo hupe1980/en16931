@@ -14,6 +14,54 @@ Before 1.0, a minor release may break; every break is listed here.
 
 ## [Unreleased]
 
+## [0.14.0] — 2026-12-15
+
+One verdict per creditor identifier in every build, and SEPA findings that say
+what is wrong.
+
+### Breaking
+
+- `billing` 0.21 for the `billing` feature; call sites are unchanged.
+- `sepa` 0.10 for the `sepa` feature; IBAN verdicts are unchanged over 20 408
+  generated inputs.
+- `EN-SEPA-01` and `is_valid_creditor_identifier` are one in-crate check with
+  or without `sepa`: 8 to 35 letters and digits, an ISO 3166-1 alpha-2 country
+  (or `XK`), EPC262-08 check digits. `ZZ31ZZZ09999999999` is now refused in
+  both builds; a differential test holds the check to `sepa` 0.10.
+
+### Added
+
+- Findings of `EN-SEPA-01`, `BR-DE-19` and `BR-DE-20` carry a hint naming the
+  failing part: length, character, country, BBAN structure or check digits.
+  A hint never states check digits that would pass, and escapes control
+  characters.
+- `SECURITY.md`; a Status section in the README.
+- Site: a FAQ with `FAQPage` structured data, `llms.txt`, and both licences in
+  the structured data.
+
+### Changed
+
+- The SEPA identifier checks read at most 36 significant characters and
+  allocate nothing in proportion to the input.
+- Releases publish by crates.io Trusted Publishing; no registry token is
+  stored. Every GitHub Action is pinned by commit (`just pins` enforces it),
+  and workflow tokens are read-only by default.
+- Docs and READMEs tightened.
+
+### Fixed
+
+- `serde_json` 1.0.157 (RUSTSEC-2026-0649, -0650, -0659); `serde` 1.0.230
+  (1.0.229 was yanked).
+- The site claimed `EN-SEPA-01` ran only with the `sepa` feature.
+- The ZUGFeRD hostile-input tests bound thread CPU time instead of wall time,
+  so a busy machine no longer fails them; the watchdog still caps wall time.
+
+### Tests
+
+- A property test checks that `billing` refuses an adjustment basis
+  (`AdjustmentBasis`) exactly when `PEPPOL-EN16931-R040` fires, at and around
+  ±0.02 and with amounts finer than a cent.
+
 ## [0.13.0] — 2026-12-05
 
 The rules with a slack are decided exactly, at every scale.
@@ -1413,7 +1461,9 @@ directions, ZUGFeRD / Factur-X extraction, and the command.
 - `en16931-cli`: `validate`, `convert`, `diff`, `extract`, `inspect`, `explain`,
   `rules`, `profiles`, and CI-shaped exit codes.
 
-[Unreleased]: https://github.com/hupe1980/en16931/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/hupe1980/en16931/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/hupe1980/en16931/compare/v0.13.0...v0.14.0
+[0.13.0]: https://github.com/hupe1980/en16931/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/hupe1980/en16931/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/hupe1980/en16931/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/hupe1980/en16931/compare/v0.10.0...v0.10.1

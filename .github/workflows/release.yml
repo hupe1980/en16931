@@ -2,6 +2,14 @@ name: Release
 
 # Trigger: push a semver tag — `git tag v0.2.0 && git push --tags`
 #
+# Publishes to crates.io by Trusted Publishing (GitHub OIDC): no crates.io token
+# is stored anywhere. The publish job exchanges a short-lived GitHub OIDC token
+# for a crates.io token that rust-lang/crates-io-auth-action revokes when the job
+# ends.
+#
+# crates.io trusts this workflow for en16931, en16931-formats and en16931-cli
+# only in the `crates-io` environment, which only `v*` tags may deploy to.
+#
 # One tag releases every published member, because they share one version
 # (`[workspace.package] version`) and are published in dependency order.
 on:
@@ -12,6 +20,10 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+
+# Least privilege: every job reads; a job that needs more says so.
+permissions:
+  contents: read
 
 jobs:
   # ── Re-run the full CI suite against the tagged commit ──────────────────────
@@ -25,8 +37,10 @@ jobs:
     needs: ci
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
       - name: Tag, both manifests and the workspace agree
         run: |
           set -euo pipefail
@@ -52,12 +66,15 @@ jobs:
     name: Publish to crates.io
     needs: [ci, verify-version]
     runs-on: ubuntu-latest
-    environment: crates-io        # require manual approval in GitHub
+    environment: crates-io        # the identity crates.io trusts; `v*` tags only
     permissions:
       contents: write             # needed to create a GitHub release
+      id-token: write             # Trusted Publishing: the job's OIDC identity
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
 
       # `--workspace` resolves the publish order from the dependency graph and
       # waits for the index between crates. Doing it by hand needs both, and
@@ -67,15 +84,19 @@ jobs:
       #
       # `xtask` is `publish = false`, so it is skipped without an --exclude.
       - name: Dry run
-        run: cargo publish --workspace --dry-run
+        run: cargo publish --workspace --dry-run --locked
+
+      - name: Exchange the OIDC token for a short-lived crates.io token
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
 
       - name: Publish
-        run: cargo publish --workspace
+        run: cargo publish --workspace --locked
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 
       - name: Create GitHub release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           generate_release_notes: true
           name: ${{ github.ref_name }}
