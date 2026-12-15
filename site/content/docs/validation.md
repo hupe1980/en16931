@@ -1,14 +1,14 @@
 +++
 title = "Validation"
 weight = 3
-description = "The 338 EN 16931 business rules as Rust: the nine VAT category families, four tolerance regimes, severity from the authority, and reports in JSON or SVRL."
+description = "EN 16931 validation in Rust: 338 business rules, VAT category tables, tolerance regimes, authority severities, suppression, and JSON or SVRL reports."
 +++
 
 `validate(&invoice)` runs the core EN 16931 rule set and returns a report.
-`profiles::XRECHNUNG.validate(&invoice)` runs core plus XRechnung. Neither ever
-sees a document, and both point their findings at business terms.
+`profiles::XRECHNUNG.validate(&invoice)` runs core plus XRechnung. Both work on
+the model, not a document, and point their findings at business terms.
 
-## What is in the registry
+## Which rules are registered?
 
 338 rules registered: 54 rules retired by the type system — no state of the
 model can make them fire — 4 undecidable at the semantic layer (CEN binds them
@@ -27,8 +27,6 @@ conformance corpus
   exercised by a case:   280  (100% of checkable)
   declared uncovered:      0
 ```
-
-The composition, by family:
 
 | Family | Count | What |
 |---|---:|---|
@@ -50,29 +48,20 @@ says which.
 
 ### This crate's own four
 
-Namespaced `EN-*` because inventing a `BR-` id would be indistinguishable from
-CEN's:
-
 - **`EN-CURRENCY-01`** — BT-5 is `XXX`, ISO 4217 for *no currency*. `BR-CL-04`
-  accepts it because it is a real code, so an unconfigured document validates
-  cleanly as an invoice denominated in nothing.
+  accepts it, so without this rule an invoice denominated in nothing validates.
 - **`EN-EXT-01`** — the §14c Abs. 1 UStG hazard: the profile in hand cannot
   represent extension data the invoice carries, so writing it out would lose it.
-- **`EN-EXT-02`** — a sub-line group keyed to a BG-25 line that does not exist,
-  which every consumer skips and no writer emits.
+- **`EN-EXT-02`** — a sub-line group keyed to a BG-25 line that does not exist.
 - **`EN-SEPA-01`** — BT-90 is not a SEPA Creditor Identifier (EPC AT-02): its
-  length, characters, country or EPC262-08 check digits are wrong. A warning,
-  the same check in every build, and its hint names the part that failed.
+  length, characters, country or EPC262-08 check digits are wrong. A warning in
+  every build; its hint names the part that failed.
 
 ## The nine VAT category families
 
 EN 16931-1 §6.4.3 writes these as **nine parallel tables** with the same ten row
-headings. `BR-S-08` and `BR-Z-08` are the same sentence with a different category
-and a different answer to *"may this category appear at several rates?"*.
-
-So the logic lives in one checker per row, parameterised by a table, and the rule
-entries are emitted per category by a macro — each keeping **its own real id**,
-because a report saying `BR-CATEGORY-08` would be useless to look up.
+headings. One checker per row, parameterised by a table; each category keeps
+**its own real id** in reports.
 
 | Row | Taxed (`S`, `L`, `M`) | Zero-tax (`Z`, `E`, `AE`, `K`, `G`, `O`) |
 |---|---|---|
@@ -82,9 +71,6 @@ because a report saying `BR-CATEGORY-08` would be useless to look up.
 | `-09` tax | `= base × rate`, ±1.00 | `= 0`, exact |
 | `-10` reason | **forbidden** | **required** |
 
-Every column differs, which is exactly why the standard writes nine tables rather
-than one parameterised rule.
-
 **`BR-IG-*` is IGIC (`L`), `BR-IP-*` is IPSI (`M`)**, as in CEN's UBL Schematron
 and the category code list. CEN 1.3.17's CII Schematron swaps the two ids:
 its `BR-IP-01` tests `L`. Peppol BIS 3.1.0 ships a corrected copy, and this
@@ -92,14 +78,10 @@ crate follows the same meaning in both syntaxes. So for an IGIC line missing its
 breakdown, the report says `BR-IG-01` where CEN's CII run says `BR-IP-01`.
 `tests/artefact_pin.rs` pins the swap and fails once CEN corrects it.
 
-`BR-*-08` is the keystone: the only rule tying invoice lines to the VAT
-breakdown, and therefore the only thing that turns a mis-attributed line into a
-*reported* error rather than a silently wrong invoice.
+`BR-*-08` is the only rule tying invoice lines to the VAT breakdown: it is what
+turns a mis-attributed line into a reported error.
 
-## The four tolerance regimes
-
-Impossible to get right from the standard's prose, and where a hand-written
-engine most easily diverges from the Schematron everyone else runs:
+## Which tolerances apply?
 
 | Regime | Rules | Tolerance | Whose | Where |
 |---|---|---|---|---|
@@ -108,15 +90,11 @@ engine most easily diverges from the Schematron everyone else runs:
 | Line & allowance derivation | `R120`, `R040` | **±0.02** | Peppol | profile |
 | …the same rules, in HUF | `R120`, `R040` | **±0.5** | XRechnung | profile |
 
-**None of it is in the standard.** §6.4.2 states `BR-CO-17` as a plain equation
-with no slack; the ±1.00 is an artefact decision, the ±0.02 a Peppol one, and the
-±0.5 XRechnung's — it rewrites Peppol's constant to `if($documentCurrencyCode =
-'HUF') then 0.5 else 0.02` when it merges the rules in, because HUF has no minor
-unit in practice. Peppol never widens it.
-
-So the same forint invoice can be a valid XRechnung and an invalid Peppol
-document. That is why tolerance is a property of the **rule instance a profile
-holds**, never a crate-wide constant.
+None of it is in the standard: §6.4.2 states `BR-CO-17` as a plain equation.
+XRechnung rewrites Peppol's constant to `if($documentCurrencyCode = 'HUF') then
+0.5 else 0.02` when it merges the rules in; Peppol never widens it. So the same
+forint invoice can be a valid XRechnung and an invalid Peppol document, and
+tolerance belongs to the **rule instance a profile holds**, not the crate.
 
 ```text
 // Exact — one cent out is fatal.
@@ -132,22 +110,20 @@ R120:      BT-131 = 100.03                           → fires
 R120 under the core profile                          → not a rule at all
 ```
 
-`R120` has **no CEN counterpart**: EN 16931 never ties BT-131 to quantity × price,
-so under core a line whose amount does not follow from its price is perfectly
-valid. And `R046` is the trap — it looks like `R040`'s sibling and carries **no
-slack at all**.
+`R120` has **no CEN counterpart**: under core, BT-131 need not equal quantity ×
+price. `R046` looks like `R040`'s sibling but has **no slack**.
 
-### …and a fifth thing that is not what it looks like: `round`
+### How `round` is computed
 
-The artefacts do not say "round to two decimals". They say it in XPath:
+The artefacts round in XPath:
 
 ```text
 round(abs(TaxableAmount) * (Percent div 100) * 10 * 10) div 100
 ```
 
-and pick the zero-rate branch of `BR-CO-17` on `round(Percent) = 0`. Both are
-**XPath's** `fn:round`, which is *"the one closest to +∞"* — and no
-`rust_decimal::RoundingStrategy` reproduces it:
+and pick the zero-rate branch of `BR-CO-17` on `round(Percent) = 0`. **XPath's**
+`fn:round` rounds half towards +∞, which no `rust_decimal::RoundingStrategy`
+reproduces:
 
 | | `round(0.5)` | `round(2.5)` | `round(-0.5)` |
 |---|---|---|---|
@@ -155,21 +131,17 @@ and pick the zero-rate branch of `BR-CO-17` on `round(Percent) = 0`. Both are
 | `Decimal::round` — banker's | `0` | `2` | `0` |
 | half away from zero | `1` | `3` | `-1` |
 
-Banker's and half-away-from-zero each get one of the two midpoint columns
-wrong, so the rules use the definition, `floor(x + 0.5)` — taken as `floor(x)`
-plus one when the fraction is at least a half, since `x + 0.5` would itself
-round a value with 28 places. A VAT rate of exactly **0.5 %** (Spain's *recargo de
-equivalencia* on reduced-rate goods) rounds to `1` for the artefact and to `0`
-for banker's, which would send `BR-CO-17` down its zero-rate branch.
+The rules use the definition, `floor(x + 0.5)`, computed as `floor(x)` plus one
+when the fraction is at least a half (`x + 0.5` would itself round a value with
+28 places). A VAT rate of exactly **0.5 %** (Spain's *recargo de equivalencia*)
+rounds to `1` for the artefact and to `0` for banker's, which would send
+`BR-CO-17` down its zero-rate branch.
 
 ## Severity is the authority's, not ours
 
-A rule's *consequence* is not a property of the rule. It is a property of the
-rule **in a profile**, and the authorities publish it separately from their
-Schematron — which is why reading only the Schematron gets it wrong.
-
-**Two files publish severity, and they cover different rules.** Reading either
-one alone is how a validator comes to reject documents Germany accepts.
+Severity belongs to a rule **in a profile**, and the authorities publish it in
+**two files that cover different rules**. Reading either alone rejects documents
+Germany accepts.
 
 **1. The validator configuration** re-levels *CEN's* rules, once per scenario:
 
@@ -181,7 +153,8 @@ one alone is how a validator comes to reject documents Germany accepts.
 ```
 
 Nine CEN rules are re-levelled across the three XRechnung scenarios, and the
-profiles carry all nine.
+profiles carry all nine. `BR-CL-21` and `BR-CL-23` are among them: their CEN
+tables lag the registries they track (ISO 6523 ICD, UN/ECE Rec 20/21).
 
 **2. The Schematron's own `flag`** carries the severity of *KoSIT's* rules, and
 five of the fifty-five are not fatal:
@@ -197,12 +170,9 @@ five of the fifty-five are not fatal:
 | `BR-DE-27`, `BR-DE-28` | a telephone number with two digits; an address that is not quite one |
 | `BR-DE-17`, `BR-DE-21` | scoping, not malformation: a lawful EN 16931 type code, or a BT-24 naming another CIUS |
 
-A test reads `scenarios.xml` for the first and both Schematrons for the second,
-comparing all 121 severities the three XRechnung profiles run — measured rather
-than transcribed.
-
-**And every finding leads with the one it got**, so the report says which of
-them you have to act on:
+A test reads `scenarios.xml` and both Schematrons, comparing all 121 severities
+the three XRechnung profiles run. A finding is re-levelled, never dropped, and
+leads with its severity:
 
 ```text
 XRechnung 3.0 Extension validation (…) — 296 rule(s) checked, 3 finding(s) (1 fatal, 2 information), INVALID
@@ -211,33 +181,19 @@ XRechnung 3.0 Extension validation (…) — 296 rule(s) checked, 3 finding(s) (
   information  [BR-CL-10] BG-7 — Any identifier identification scheme identifier MUST be …
 ```
 
-One field to fix, not three.
+### Which CEN release each authority built against
 
-### A third source: the CEN release each authority built against
-
-A code list that differs between two CEN releases turns a valid invoice fatal,
-so `tests/artefact_pin.rs` reads the CEN release out of each authority's own
+A code list that differs between two CEN releases can turn a valid invoice
+fatal, so `tests/artefact_pin.rs` reads the CEN release out of each authority's
 artefact and fails when one differs from this crate's, unless that skew is
 declared with every diverging code value asserted. This crate runs CEN
 `1.3.17`, as Peppol BIS Billing 3.1.0 does; KoSIT's `v2026-08-31` configuration
-still names `1.3.16`, and that skew is declared.
+names `1.3.16`, and that skew is declared.
 
-**Getting either file wrong rejects invoices Germany accepts.** `BR-CL-21` and
-`BR-CL-23` are code-list rules whose CEN tables lag the registries they track
-(ISO 6523 ICD, UN/ECE Rec 20/21) and KoSIT reports both at *warning*,
-deliberately; five of KoSIT's own rules are warnings in the Schematron. Reading
-either as fatal fails an invoice the German reference validator passes — the
-worst direction for a validator to be wrong in, because it stops a document
-nobody else would stop.
-
-**A finding is re-levelled, never dropped.** No authority removes a rule, and
-suppression costs the report the one line explaining why an unusual value is
-present and unobjected to.
-
-## Every finding can be explained
+## How do I look up a rule?
 
 Rules are data — id, severity, provenance, the business terms they touch, and the
-standard's own wording — so the registry is listable, filterable and explainable.
+standard's wording — so the registry is listable, filterable and explainable.
 
 ```rust
 use en16931::validation::rules::{explain, explain_restriction};
@@ -248,14 +204,12 @@ assert!(explain("PEPPOL-EN16931-R120").is_some());
 assert!(explain_restriction("br-de-3").is_some());                          // a restriction
 ```
 
-`touching(BtId(117))` answers *which rules constrain BT-117*, which is the
-question you actually have when a field is in doubt.
+`touching(BtId(117))` lists the rules that constrain BT-117.
 
 ### Hints
 
-`BR-CL-25` says only *"MUST belong to the CEF EAS code list"*. That is the
-authority's wording, it is what makes the finding look up in CEN's index, and
-this crate does not touch it. The advice goes in its own field:
+The rule text stays the authority's; advice goes in a separate hint, present
+only where the crate knows more than the rule text:
 
 ```text
 [BR-CL-25] BG-7/BT-49 — Endpoint identifier scheme identifier MUST belong to the
@@ -263,15 +217,9 @@ CEF EAS code list. [hint: 9958 was DE:LID — the Peppol Leitweg-ID scheme, and 
 been withdrawn; use 0204 instead]
 ```
 
-Present on a small minority of findings — only where the crate genuinely knows
-more than the rule text, never as filler.
+## How do I suppress a rule?
 
-## Deviations are allowed — and loud
-
-Real counterparties demand them. A buyer who will not send BT-10 does not care
-that `BR-DE-15` requires it, and refusing outright pushes people to fork the rule
-set or ignore the validator, which is worse. So `Check` offers suppression, and
-makes it impossible to hide.
+`Check` allows suppression and prints it on every report:
 
 ```rust
 use en16931::profiles::XRechnung;
@@ -290,12 +238,11 @@ XRechnung 3.0 validation (EN 16931-1:2017+A1:2019) — 281 rule(s) checked, 29 f
   ⚠ 1 rule(s) suppressed and NOT checked: BR-DE-15
 ```
 
-The suppressed ids are on the report, printed by `Display` and carried in the
-JSON, and `rules_checked` drops by the number of checks actually removed.
+The suppressed ids are printed by `Display` and carried in the JSON;
+`rules_checked` drops by the number of checks actually removed.
 
-### A receiver re-levels
+### How does a receiver re-level a rule?
 
-A receiver that accepts documents breaking one rule lowers that rule —
 KoSIT's `customLevel`, on the receiving side:
 
 ```rust
@@ -307,12 +254,12 @@ let report = Check::new(&profiles::XRECHNUNG)
 assert_eq!(report.relevelled(), [("BR-CL-23".to_owned(), Severity::Warning)]);
 ```
 
-The rule still runs and its finding still appears, at the new level; the report
-records the re-levelling and prints it.
+The rule still runs and its finding appears at the new level; the report records
+the re-levelling.
 
-### A proof has to be earned twice over
+### When does `Check::prove` refuse?
 
-`Check::prove` hands back a [`Validated<P>`](@/docs/profiles.md) only when the
+`Check::prove` returns a [`Validated<P>`](@/docs/profiles.md) only when the
 check runs `P`'s rule set as published and the invoice passes it:
 
 | Refusal | Why |
@@ -322,14 +269,12 @@ check runs `P`'s rule set as published and the invoice passes it:
 | `ProveError::Relevelled` | a proof names a profile's rule set as published, at its published severities |
 | `ProveError::WrongProfile` | `P` names a profile this `Check` does not run |
 
-`Check::of::<P>()` makes the last one unrepresentable: the marker **is** the
-profile. `Check::new` is for the runtime case — a CLI resolving `--require`, a
-service reading BT-24.
+`Check::of::<P>()` makes the last one unrepresentable. `Check::new` is for the
+runtime case — a CLI resolving `--require`, a service reading BT-24.
 
-## Reports you can store, diff and ship
+## Report formats: JSON and SVRL
 
-Two shapes: a versioned JSON one, and — behind `features = ["svrl"]` — **SVRL**,
-which every Schematron tool in this field already speaks.
+A versioned JSON shape, and **SVRL** behind `features = ["svrl"]`.
 
 ```rust
 use en16931::{Report, Invoice, profiles};
@@ -368,78 +313,64 @@ assert!(out.layers.is_empty());   // a bare model: there was no document
 }
 ```
 
-**A received document fills the rest.** `/4` adds what a document passes
-through beside its findings: `layers` (container, syntax, schema, semantic —
-each `valid`, `invalid` or `skipped`, with the reader's and the container's
-entries, each with a kind, a level, a syntax path, the business term, the value
-and the artefact rule it cites), the document's `identity` (seller, BT-1, BT-2),
-the `declaration`, the `recommendation` with its `reasons`, and the report a
-receiver `required` beside the one declared. `en16931_formats::receive(…)
-.to_interchange()` fills them; `en16931 validate --format json` prints them.
-SVRL renders every layer: a fatal or warning entry is an `svrl:failed-assert`
-with an id in this crate's namespace (`en16931:schema:duplicate`), an
-information entry (an element the reader does not map) an
-`svrl:successful-report`.
+For a received document, `en16931_formats::receive(…).to_interchange()` also
+fills:
 
-`ValidationReport` derives `Serialize`, but that shape is the crate's
-*internals*. `Report` is a separate, versioned shape: the internal layout may
-change freely, this one only by bumping `schema`.
+| Field | Content |
+|---|---|
+| `layers` | container, syntax, schema, semantic — each `valid`, `invalid` or `skipped`, with entries carrying a kind, a level, a syntax path, the business term, the value and the cited artefact rule |
+| `identity` | seller, BT-1, BT-2 |
+| `declaration` | what the document's BT-24 declares, as classified |
+| `recommendation`, `reasons` | `accept`, `reject` or `undefined`, and why |
+| `required` | the report under the profile the receiver requires, when that is not the declared one |
 
-### What travels with a report that SVRL has no room for
+`en16931 validate --format json` prints them. SVRL renders every layer: a fatal
+or warning entry is an `svrl:failed-assert` with an id in this crate's namespace
+(`en16931:schema:duplicate`), an information entry (an element the reader does
+not map) an `svrl:successful-report`.
 
-The **provenance** of each rule — CEN's, a profile's, or this crate's — which
-**profile and edition** produced the report, and the **authority releases** those
-rules were verified against.
+`ValidationReport` derives `Serialize`, but that shape is internal. `Report` is
+the stable one: it changes only by bumping `schema`.
 
-That last one is per profile, and the reason is `BR-DE-15`. It is KoSIT's rule,
-it moves on KoSIT's release cadence, and a report stamped only
-`validation-1.3.17` beside it names CEN for something CEN never published. An
-XRechnung report cites four releases because its rules come from four: CEN's
-model, KoSIT's Schematron, KoSIT's *validator configuration* — a separate
-release, and the one that decides the severities — and OpenPeppol's, 31 of whose
-rules XRechnung merges in.
+### What a report carries beyond SVRL
 
-A stored report that cannot say what it was checked against is close to useless
-six months later. One that says the wrong thing is worse.
+Each rule's **provenance** (CEN's, a profile's, or this crate's), the **profile
+and edition**, and the **authority releases** the rules were verified against —
+per profile, because rules come from different authorities. An XRechnung report
+cites four: CEN's model, KoSIT's Schematron, KoSIT's validator configuration
+(which decides the severities), and OpenPeppol's, 31 of whose rules XRechnung
+merges in.
 
-The SVRL feature **adds no dependencies**. SVRL is a report format, not an
-invoice syntax: writing it needs escaping, not a parser. `svrl:text` stays
-byte-identical to the authority's wording, and this crate's advice goes in
-Schematron's supplementary-text element, so a consumer that does not know about
-it ignores it and loses nothing. `location` carries a business-term path rather
-than an XPath, and the output says so in a comment — there is no source document
-to point into.
+The SVRL feature **adds no dependencies**: writing it needs escaping, not a
+parser. `svrl:text` stays byte-identical to the authority's wording, and this
+crate's advice goes in Schematron's supplementary-text element. `location`
+carries a business-term path rather than an XPath, and the output says so in a
+comment.
 
-## Messages are the authority's words
+## Which language are messages in?
 
-Every message is its authority's assert text, verbatim, in the authority's
-language: CEN and Peppol rules in English, KoSIT's `BR-DE-*` in German — what the
-German reference validator prints. A test holds every text to the pinned
-Schematrons. Where an assert interpolates XPath, the message names the business
-term instead. No message is a translation, because a translated text under
-KoSIT's id would be this crate's words. An application that shows findings in
-one language keys its own text on `rule` and `path`, which are stable.
+Every message is its authority's assert text, verbatim: CEN and Peppol rules in
+English, KoSIT's `BR-DE-*` in German, as the German reference validator prints.
+A test holds every text to the pinned Schematrons. Where an assert interpolates
+XPath, the message names the business term instead. To show findings in one
+language, key your own text on `rule` and `path`, which are stable.
 
-## It does not panic
+## Can validation panic?
 
-A clearing platform does not choose its inputs. A property suite generates
-structurally valid, semantically absurd documents — `i64::MAX` amounts that
-overflow when summed, quantities, prices and rates at `Decimal`'s limits, zero
-base quantities that `R120` would divide by, empty codes, thousands of lines —
-and asserts that validation terminates, never panics, is **deterministic and
-stably ordered**, and never cites a rule id that `explain()` cannot resolve.
+No. A property suite generates structurally valid, semantically absurd documents
+— `i64::MAX` amounts that overflow when summed, quantities, prices and rates at
+`Decimal`'s limits, zero base quantities that `R120` would divide by, empty
+codes, thousands of lines — and asserts that validation terminates, never panics,
+is **deterministic and stably ordered**, and never cites a rule id that
+`explain()` cannot resolve.
 
-Nor does a rule pass because its arithmetic failed. Sums are exact. The slack
-rules (`R120`, `R040`) never divide or round: `quantity × price ÷ base` within
-0.02 is decided as two exact comparisons of products, so the boundary holds at
-every scale. A rule that compares to the digit and needs a product a `Decimal`
-cannot hold fails, with a hint saying why.
+No rule passes because its arithmetic failed. Sums are exact. The slack rules
+(`R120`, `R040`) never divide or round: `quantity × price ÷ base` within 0.02 is
+decided as two exact comparisons of products. A rule that compares to the digit
+and needs a product a `Decimal` cannot hold fails, with a hint saying why.
 
-The property suite runs on every commit; coverage-guided fuzzing of the readers
-runs in CI beside it.
-
-Documents, unlike models, can be nested: the readers in `en16931-formats`
-refuse nesting deeper than
+The property suite runs on every commit, beside coverage-guided fuzzing of the
+readers. The readers in `en16931-formats` refuse nesting deeper than
 [`MAX_DEPTH`](https://docs.rs/en16931-formats/latest/en16931_formats/constant.MAX_DEPTH.html)
 before parsing, and any document carrying a DTD — see
 [syntaxes](@/docs/syntaxes.md#the-document-is-hostile-until-it-parses).

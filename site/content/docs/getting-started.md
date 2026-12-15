@@ -1,20 +1,19 @@
 +++
 title = "Getting started"
 weight = 1
-description = "Install the en16931 crates or the CLI, build your first EN 16931 invoice, reconcile the totals and read the validation report."
+description = "Install the en16931 Rust crates or CLI, validate an e-invoice, build an EN 16931 invoice, reconcile its totals and read the validation report."
 +++
 
-Two ways in. If what you have is a **file and a question**, use the command. If
-what you have is **data in a program**, use the library.
+For a **file**, use the command; for **data in a program**, use the library.
 
-## The command
+## Validate a file from the command line
 
 ```sh
 cargo install en16931-cli
 ```
 
-One binary, named `en16931`. It reads UBL, CII and ZUGFeRD PDFs, and picks the
-rule set from the document's own BT-24 customization identifier.
+The binary is `en16931`. It reads UBL, CII and ZUGFeRD PDFs and picks the rule
+set from the document's BT-24 customization identifier.
 
 ```sh
 en16931 validate rechnung.xml                # accept, reject or undefined — and why
@@ -27,10 +26,9 @@ en16931 explain  BR-CO-14                    # what does this rule say, and who 
 ```
 
 Exit `0` accepted, `1` rejected or undefined, `2` a file that could not be
-opened — so a pipeline can tell *this invoice is wrong* from *that path does not
-exist*. The [CLI page](@/docs/cli.md) covers every subcommand.
+opened. The [CLI page](@/docs/cli.md) covers every subcommand.
 
-## The library
+## Add the library
 
 ```toml
 [dependencies]
@@ -38,19 +36,18 @@ en16931 = "0.14"
 rust_decimal = "1"
 ```
 
-Two dependencies — `rust_decimal` and `thiserror`. No XML parser, no I/O, no
-async, no `unsafe`, and it builds for `wasm32`, so an invoice can be validated in
-a browser without leaving the client.
+Two dependencies, `rust_decimal` and `thiserror`. No XML parser, no I/O, no
+async, no `unsafe`; it builds for `wasm32`.
 
-Add the syntax layer only if a document has to cross a wire:
+For reading or writing UBL, CII or ZUGFeRD, add the syntax layer:
 
 ```toml
 en16931-formats = { version = "0.14", features = ["ubl", "cii"] }
 ```
 
-## A first invoice
+## Build a first invoice
 
-Two lines at two VAT rates, built, reconciled and validated. Nothing is elided:
+Two lines at two VAT rates, built, reconciled and validated:
 
 ```rust
 use en16931::invoice::{Party, PaymentInstructions, PostalAddress};
@@ -99,29 +96,25 @@ assert_eq!(invoice.totals.gross_total.to_string(), "3567.50");
 assert!(validate(&invoice).is_valid());
 ```
 
-Three things in there are worth pausing on.
-
 **`Identifier::eas` is checked at the call**, not at validation time. `9958`,
 withdrawn on 2023-07-31, is rejected with its successor named; for a GLN
 (`0088`) the check digit is checked too.
 
 **`build_reconciled` computes BG-22 and BG-23**, the document totals and the VAT
-breakdown. They are a *function* of the lines — `BR-CO-10` … `BR-CO-16`, the
-`-08` and `-09` rows of all nine VAT category families, and `BR-CO-18` are that
-one function checked from the outside. If your engine already produced the
-positions, it should not also have to know that BT-107 is *absent* rather than
-zero when there are no allowances. Use `.build()` instead when the totals came
-from somewhere authoritative and you want them checked rather than replaced.
+breakdown, from the lines — the function that `BR-CO-10` … `BR-CO-16`, the `-08`
+and `-09` rows of all nine VAT category families, and `BR-CO-18` check. It also
+knows details such as BT-107 being *absent*, not zero, without allowances. Use
+`.build()` when the totals are authoritative and should be checked, not
+replaced.
 
 **Mandatory terms are arguments.** BT-24, BT-1, BT-2, BT-3 and BT-5 are
-arguments to `builder`, so code that builds an invoice cannot forget them. In
-`Invoice` itself they are `Option`, so that a received document missing one can
-still be read and reported on (`BR-01` … `BR-05`).
+arguments to `builder`. In `Invoice` they are `Option`, so a received document
+missing one can still be read and reported on (`BR-01` … `BR-05`).
 
 **Or start from a valid invoice.** `en16931::examples::for_profile(&profile)`
 returns a valid invoice for every shipped profile, and `examples::annex_a()` the
 eight worked examples of EN 16931-1 Annex A. Change one field and the report
-names exactly what that change broke:
+names exactly what broke:
 
 ```rust
 use en16931::{examples, profiles};
@@ -132,7 +125,7 @@ let report = profiles::XRECHNUNG.validate(&invoice);
 assert_eq!(report.fatal().map(|f| f.rule.as_str()).collect::<Vec<_>>(), ["BR-DE-15"]);
 ```
 
-## Reading a report
+## Read a validation report
 
 ```rust
 use en16931::{validate, prelude::*};
@@ -148,13 +141,10 @@ assert!(report.has("BR-16"));              // no invoice line
 assert_eq!(report.fatal().next().unwrap().path.to_string(), "BT-1");
 ```
 
-A report carries **every** finding, ordered stably so a CI diff means something.
-`report.into_result()?` is there for the ergonomic path, but the report is the
-product: a rejection from a clearing platform lists every problem at once, and a
-validator that reports one is a validator you run in a loop.
+A report carries **every** finding in a stable order, so CI diffs are
+meaningful. `report.into_result()?` turns it into a `Result`.
 
-Rule ids normalise, because the standard and the artefacts spell them
-differently — EN 16931-1 writes `BR-CO-4`, the CEN artefacts write `BR-CO-04`:
+Rule ids normalise: EN 16931-1 writes `BR-CO-4`, the CEN artefacts `BR-CO-04`:
 
 ```rust
 use en16931::validation::rules;
@@ -163,11 +153,11 @@ assert_eq!(rules::explain("BR-CO-4").map(|r| r.id.as_str()), Some("BR-CO-04"));
 assert_eq!(rules::explain("br-1").map(|r| r.id.as_str()), Some("BR-01"));
 ```
 
-## Then a profile
+## Validate against XRechnung or Peppol
 
 Plain `validate` runs core EN 16931. A German public-sector invoice must also
-satisfy XRechnung. Start it from that profile — `Invoice::builder(&profiles::XRECHNUNG, …)`
-sets BT-24 and the Peppol BT-23 XRechnung requires — and check it with a *proof*:
+satisfy XRechnung. `Invoice::builder(&profiles::XRECHNUNG, …)` sets BT-24 and the
+Peppol BT-23 XRechnung requires; check it with a *proof*:
 
 ```rust
 use en16931::profiles::XRechnung;
@@ -176,15 +166,14 @@ use en16931::validation::profile::Validated;
 let proof: Validated<XRechnung> = Validated::new(invoice)?;   // Err carries the report
 ```
 
-`Validated<XRechnung>` is a type you cannot forge. Hand it to a serialiser and
-that serialiser physically cannot be given an unchecked invoice, or one checked
-against a different profile. See [profiles](@/docs/profiles.md).
+`Validated<XRechnung>` cannot be forged, so a serialiser that takes one cannot
+be given an unchecked invoice or one checked against another profile. See
+[profiles](@/docs/profiles.md).
 
-## Then a document
+## Read and write UBL or CII
 
-When the invoice has to cross a wire, `en16931-formats` has one call per task.
-Receiving is the one a mandate makes everyone do — bytes and a policy in, a
-decision out:
+`en16931-formats` has one call per task. `receive` takes bytes and a policy and
+returns a decision:
 
 ```rust
 use en16931::profiles;

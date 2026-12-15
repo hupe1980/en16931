@@ -59,7 +59,7 @@
       "description": {{ config.description | json_encode | safe }},
       "codeRepository": "{{ config.extra.repo }}",
       "programmingLanguage": "Rust",
-      "license": "https://spdx.org/licenses/MIT.html",
+      "license": ["https://spdx.org/licenses/MIT.html", "https://spdx.org/licenses/Apache-2.0.html"],
       "url": "{{ config.base_url | safe }}",
       "keywords": "EN 16931, e-invoicing, XRechnung, Peppol, ZUGFeRD, Factur-X, UBL, UN/CEFACT CII, Rust"
     },
@@ -79,6 +79,17 @@
       "description": {{ page_desc | json_encode | safe }},
       "url": "{{ current | safe }}",
       "isPartOf": { "@type": "WebSite", "name": "{{ config.title }}", "url": "{{ config.base_url | safe }}" }
+    }
+    {%- endif %}
+    {%- if ctx.extra.faq is defined %},
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {%- for f in ctx.extra.faq %}
+        { "@type": "Question", "name": {{ f.q | json_encode | safe }},
+          "acceptedAnswer": { "@type": "Answer", "text": {{ f.a | replace(from="`", to="") | json_encode | safe }} } }{% if not loop.last %},{% endif %}
+        {%- endfor %}
+      ]
     }
     {%- endif %}
   ]

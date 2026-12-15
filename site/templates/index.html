@@ -33,6 +33,14 @@
   {{ section.content | safe }}
 </section>
 
+<section class="wrap band faq">
+  <h2>Questions</h2>
+  {% for f in section.extra.faq %}
+  <h3>{{ f.q }}</h3>
+  <p>{{ f.a | markdown(inline=true) | safe }}</p>
+  {% endfor %}
+</section>
+
 <section class="wrap band">
   <h2>Documentation</h2>
   <div class="cards">

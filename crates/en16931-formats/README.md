@@ -70,10 +70,9 @@ BASIC WL; **accept** otherwise.
 | schema | duplicates of single-occurrence elements, spellings the schema does not admit | any of them, unless CEN publishes the rule as a warning |
 | semantic | the profile's findings | a finding is fatal |
 
-Every item of the first three is a typed `report::Entry` — kind, syntax path,
-business term, value, cited rule, message and hint. Nothing is dropped
-silently: no public function returns a document without its entries or emits
-one its schema rejects. `Received::to_interchange()` gives the whole result as
+Every item of the first three is a typed `report::Entry`: kind, syntax path,
+business term, value, cited rule, message and hint. No public function returns a
+document without its entries or emits one its schema rejects. `Received::to_interchange()` gives the whole result as
 `en16931-report/4`, ready to store or to render as SVRL.
 
 ## Writing
@@ -87,10 +86,9 @@ let proof: Validated<XRechnung> = Validated::new(invoice)?;
 let out = en16931_formats::write(&proof, Syntax::Ubl);   // BT-24 stamped from the proof
 ```
 
-The element order comes from tables generated from the schemas (CEN's D16B
-subset for CII, OASIS UBL 2.1 for UBL), and every
-element the writers emit is checked against the prohibitions extracted from
-CEN's syntax rules.
+Element order comes from tables generated from the schemas (CEN's D16B subset
+for CII, OASIS UBL 2.1 for UBL); every emitted element is checked against the
+prohibitions extracted from CEN's syntax rules.
 
 ## Reading hostile input
 
@@ -114,8 +112,8 @@ PDF's XMP, and every `Divergence` between them — including a payload that is
 attached but not associated (`/AF`), or not in the embedded-files tree.
 `zugferd::embed` writes a validated EN 16931 or XRechnung invoice into a PDF/A-3
 file you rendered, as one incremental update, and reads the result back before
-returning it; the test suite validates its output with veraPDF. It never
-renders and never converts to PDF/A.
+returning it; tests validate its output with veraPDF. It does not render or
+convert to PDF/A.
 
 ## Examples
 

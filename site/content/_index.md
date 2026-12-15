@@ -1,6 +1,6 @@
 +++
 title = "en16931"
-description = "The EN 16931 European e-invoice as Rust types: 338 business rules, UBL 2.1 and UN/CEFACT CII in both directions, XRechnung, Peppol BIS Billing 3.0 and ZUGFeRD / Factur-X. No XML in the model, no I/O, wasm32."
+description = "EN 16931 e-invoices in Rust: 338 business rules, UBL and CII in both directions, XRechnung, Peppol BIS Billing 3.0 and ZUGFeRD / Factur-X."
 template = "index.html"
 
 [extra]
@@ -10,6 +10,13 @@ stats = [
   { n = "280", k = "rules exercised by a failing fixture" },
   { n = "1 027", k = "CEN unit-test assertions run, none disagreeing" },
   { n = "500", k = "published documents read, written and crossed" },
+]
+faq = [
+  { q = "How do I validate an XRechnung invoice in Rust?", a = "Call `en16931_formats::receive(&bytes, &policy)` with `require: Some(&profiles::XRECHNUNG)`, or run `en16931 validate rechnung.xml -r xrechnung`. The verdict is accept, reject or undefined, as KoSIT's validator answers." },
+  { q = "Does it need Java, Saxon or the KoSIT validator?", a = "No. The rules are Rust code that runs on the semantic model. The code lists are generated from CEN's, KoSIT's and OpenPeppol's artefacts, and the test suite checks the verdicts against them; nothing of theirs runs at validation time." },
+  { q = "Can it read and write ZUGFeRD / Factur-X PDFs?", a = "It extracts the embedded XML from a hybrid PDF under size limits, and embeds a validated invoice into a PDF/A-3 file you rendered. It does not render PDFs." },
+  { q = "Which versions does it check against?", a = "EN 16931-1:2017+A1:2019 with CEN validation artefacts 1.3.17, XRechnung 3.0, and Peppol BIS Billing 3.0 (release 3.1.0)." },
+  { q = "Does it run in the browser?", a = "Yes. The `en16931` crate has two dependencies, no XML and no I/O, and builds for `wasm32`." },
 ]
 +++
 

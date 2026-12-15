@@ -1,47 +1,39 @@
 +++
 title = "The semantic model"
 weight = 2
-description = "EN 16931's business terms and groups as Rust types: fixed-point amounts, calendar dates, per-cent percentages, signed quantities, and eighteen generated code lists."
+description = "EN 16931 business terms as Rust types: two-decimal amounts, calendar dates, per-cent percentages, signed quantities and 18 generated code lists."
 +++
 
 EN 16931-1 defines an invoice as **164 business terms** (BT-1 … BT-165) arranged
-into **business groups** (BG-1 … BG-25). That is the whole standard: the two XML
-syntaxes are bindings of it, and the business rules are constraints on it.
+into **business groups** (BG-1 … BG-25). The two XML syntaxes bind it, and the
+business rules constrain it.
 
-This crate makes the model the primary artefact. `Invoice` is a plain Rust
-struct whose fields are business terms, and everything else — validation,
-reconciliation, both syntaxes, the PDF container — is built on top of it.
+`Invoice` is a plain Rust struct whose fields are business terms; validation,
+reconciliation, both syntaxes and the PDF container are built on it.
 
 ## The design invariants
 
-These four decisions explain most of the API.
-
 **No `f64`.** Amounts are fixed-point; rates and quantities are `Decimal`. A
-binary float cannot represent `0.10`, and an invoice is a legal statement about
-money.
+binary float cannot represent `0.10`.
 
 **Rounding is never implicit.** An amount that does not fit two decimals is an
-error, not a rounding opportunity. Whoever produced the third decimal knows what
-should happen to it; the type does not. Every number is read by one rule,
+error. Every number is read by one rule,
 `numeric::parse_decimal`: the `xs:decimal` spelling (`.5` yes, `1e3` and `1_000`
 no), exact or refused.
 
 **Types enforce representability; rules enforce validity.** An *invalid* invoice
-must still be representable — otherwise a parser cannot load one in order to
-explain what is wrong with it. So the terms the standard makes mandatory —
-BT-1, BT-2, BT-3, BT-5, BT-24 — are `Option` in `Invoice`, and `BR-01` …
-`BR-05` report their absence; `Invoice::builder` takes them as arguments, so
-code that builds an invoice cannot forget them. Types carry what no valid or
-invalid document can violate: a third decimal on an amount, a time of day on a
-date, two payment groups at once.
+must still load so it can be reported on. The mandatory terms BT-1, BT-2, BT-3,
+BT-5 and BT-24 are `Option` in `Invoice`, and `BR-01` … `BR-05` report their
+absence; `Invoice::builder` takes them as arguments. Types exclude only what no
+document can carry: a third decimal on an amount, a time of day on a date, two
+payment groups at once.
 
 **No I/O, no async, no `unsafe`.** `#![forbid(unsafe_code)]`, and `wasm32` is
 tested in CI.
 
 ## The ten semantic data types
 
-§6.5 of the standard defines ten data types, and each is a distinct Rust type
-here rather than a `String` or a `Decimal` with a comment.
+Each §6.5 data type is a distinct Rust type.
 
 | §6.5 | Rust | Why it is its own type |
 |---|---|---|
@@ -56,10 +48,9 @@ here rather than a `String` or a `Decimal` with a comment.
 | Text | `String` | |
 | Binary object | `Attachment` | bytes plus MIME type plus filename |
 
-### `InvoiceAmount` — where 21 rules go to die
+### `InvoiceAmount` — two decimals, 21 rules retired
 
-§6.5.2 does not merely *restrict* amounts to two decimals; it defines the
-semantic type that way:
+§6.5.2 defines the semantic type with two decimals:
 
 > EN 16931_ Amount. Type is floating up to two fraction digits.
 
@@ -79,12 +70,10 @@ assert_eq!(net.checked_add(vat)?.to_string(), "1190.00");
 assert!(InvoiceAmount::parse("0.005").is_err());
 ```
 
-Every operation is `checked_`: an invoice total that overflows is a data error
-worth surfacing, never a number worth guessing.
+Every operation is `checked_`: an overflowing total is an error.
 
-**And where it must *not* be used.** `Unit Price Amount` (§6.5.3) is a
-*different* semantic type — based on Amount, but with no cap. The standard's own
-example is `10000.1234`.
+`Unit Price Amount` (§6.5.3) is a *different* semantic type, based on Amount but
+with no cap; the standard's example is `10000.1234`.
 
 ```rust
 use en16931::{InvoiceAmount, UnitPriceAmount};
@@ -102,7 +91,7 @@ BT-146 is not capped.
 
 ### `Date` — a calendar day, not an instant
 
-§6.5.9 is unusually explicit, and both halves matter:
+§6.5.9:
 
 > Dates shall be in accordance to the "Calendar date complete representation" as
 > specified by ISO 8601. **Calendar dates do not include a specification for the
@@ -119,8 +108,8 @@ assert!(Date::parse("2026-02-30").is_err());           // not a real day
 assert!(Date::parse("2026-06-01T00:00:00").is_err());  // §6.5.9: no time of day
 ```
 
-Three integers, no timezone. There is nothing to offset, and shifting BT-2 by a
-zone changes the VAT period it falls in. The `time` feature converts to and from
+Three integers, no timezone: shifting BT-2 by a zone can change its VAT
+period. The `time` feature converts to and from
 `time::Date`; the default build carries none.
 
 ### `Percentage` — per cent, never a fraction
@@ -137,16 +126,13 @@ assert_eq!(vat.to_string(), "19");
 assert_eq!(vat.as_fraction(), dec!(0.19)); // what you multiply by
 ```
 
-This is the most common transcription bug when bridging a calculation engine: a
-tax engine stores `0.19` because that is what you multiply by, and the standard
-stores what you print. Convert once, at the boundary.
+A tax engine stores `0.19`; the standard stores what you print. Convert once, at
+the boundary.
 
-Trailing zeros need no special handling — `rust_decimal` compares by value, so
-`19` and `19.00` are one VAT breakdown group in `Eq`, `Ord` **and `Hash`**. A
-`Hash` disagreeing with `Eq` here would be a silent, data-dependent grouping bug,
-so a test pins it.
+`19` and `19.00` are one VAT breakdown group: `Eq`, `Ord` **and `Hash`**
+compare by value, and a test pins it.
 
-### `Quantity` — and why it may be negative
+### `Quantity` — may be negative
 
 Annex A.1.6 (*Example 5 — Negative Invoice line*) invoices 25 cases of pens and
 credits 10 returned ones **on the same ordinary invoice**:
@@ -161,16 +147,14 @@ item net price.
 
 ## Code lists — 4 896 values, generated
 
-4 896 values across 18 tables, generated from the CEN artefacts and re-verified
-in CI:
+4 896 values across 18 tables, generated from the CEN artefacts:
 ISO 3166-1 countries, ISO 4217 currencies, UNTDID 1001 document types, UNTDID
 5305 VAT categories, UNTDID 4451 note subjects, UN/ECE Rec 20 and Rec 21 unit
 codes, the EAS scheme list, ISO 6523 ICD, VATEX exemption reasons, and the rest.
-None is written by hand; `cargo xtask check` re-derives all of them and fails if
-a committed table differs.
+`cargo xtask check` re-derives all of them and fails if a committed table
+differs.
 
-`contains` answers yes or no. `guard` answers **what to do**, at the point of
-mapping:
+`contains` answers yes or no; `guard` names the fix, at the point of mapping:
 
 ```rust
 use en16931::codes::guard;
@@ -184,26 +168,25 @@ assert!(guard::unit("kwh").unwrap_err().to_string().contains("did you mean \"KWH
 ```
 
 Twelve EAS schemes have left the CEF list since CEN artefact `validation-1.2.0`,
-nine of them in 2023 alone, and the table names the successor of each. That the
-withdrawn codes really are gone from the current list, and that every named
-successor really is in it, is asserted against the pinned artefacts — so a code
-CEN reinstates fails the build rather than producing a wrong hint.
+nine of them in 2023, and the table names each successor. A test asserts against
+the pinned artefacts that the withdrawn codes are absent and every successor is
+present.
 
-`guard` checks the same generated list the corresponding rule checks; skipping
-it loses nothing but the earlier message.
+`guard` checks the same generated list as the corresponding rule; it only gives
+the message earlier.
 
 ## Formatting never shortens a value
 
 No `Display` truncates. On the numeric types, **precision is a minimum number of
 fraction digits**: `{:.4}` on `1190.00` is `1190.0000`, and `{:.0}` is still
 `1190.00`. Width, fill and alignment work as usual. `en16931::fmt` exposes the
-two helpers, so a downstream `Display` can make the same promise.
+two helpers for a downstream `Display`.
 
 ## Editions are values, not crate versions
 
 Each profile names its `Edition` of EN 16931-1 (`Profile::edition`, printed in
-every report header). A profile is a value of one type, not a version of this
-crate, so checking one invoice against two profiles is two calls in one build.
+every report header). Profiles are values, so checking one invoice against two
+is two calls in one build.
 
 ## See also
 

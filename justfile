@@ -322,6 +322,8 @@ site-serve:
 site-check: tracked
     zola --root site build
     zola --root site check --skip-external-links
+    @for f in site/content/docs/*.md; do s=$(basename "$f" .md); [ "$s" = _index ] && continue; \
+        grep -q "/docs/$s/" site/static/llms.txt || { echo "site/static/llms.txt does not list docs/$s"; exit 1; }; done
 
 # Re-render the Open Graph card from its SVG source.
 #
