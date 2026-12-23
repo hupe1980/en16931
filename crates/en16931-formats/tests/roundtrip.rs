@@ -1372,3 +1372,26 @@ fn the_vat_total_currency_is_compared_trimmed() {
         assert_eq!(back.invoice.totals.vat_total_accounting, None, "{syntax:?}");
     }
 }
+
+/// BT-158's list version (`@listVersionID`) is read and written in both syntaxes.
+#[cfg(all(feature = "ubl", feature = "cii"))]
+#[test]
+fn a_classification_keeps_its_list_version() {
+    use en16931_formats::Syntax;
+    let mut inv = common::maximal();
+    inv.lines[0].item.classification_identifiers = vec![
+        en16931::Identifier::schemed("43211503", "IB").with_scheme_version("88"),
+        en16931::Identifier::schemed("43211504", "IB"),
+    ];
+    for syntax in [Syntax::Ubl, Syntax::Cii] {
+        let out = write(&inv, syntax);
+        assert_eq!(
+            out.xml.matches("listVersionID=\"88\"").count(),
+            1,
+            "{}",
+            out.xml
+        );
+        let back = read(&out.xml, syntax);
+        check(&inv, &out.xml, &out.entries, &back.invoice, &back.entries);
+    }
+}

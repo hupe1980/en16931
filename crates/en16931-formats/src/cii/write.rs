@@ -883,6 +883,9 @@ fn line(x: &mut Xml, l: &InvoiceLine, i: usize, ccy: &str) {
                     if let Some(s) = c.scheme() {
                         attrs.push(("listID", s));
                     }
+                    if let Some(v) = c.scheme_version() {
+                        attrs.push(("listVersionID", v));
+                    }
                     x.leaf("ram:ClassCode", &attrs, c.content());
                 });
             }
