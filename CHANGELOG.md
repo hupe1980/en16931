@@ -14,6 +14,12 @@ Before 1.0, a minor release may break; every break is listed here.
 
 ## [Unreleased]
 
+### Fixed
+
+- The CII writer names a preceding invoice it cannot carry by its own index:
+  the second is `BG-3[1]`, as the reader and every finding count. It was
+  `BG-3[0]`, the one written.
+
 ## [0.14.0] — 2026-12-15
 
 One verdict per creditor identifier in every build, and SEPA findings that say
