@@ -23,7 +23,24 @@ pub mod once;
 pub mod order;
 pub mod prohibitions;
 pub(crate) mod read;
+pub(crate) mod syntax;
 pub(crate) mod write;
+
+/// The structure of a CII document (`crate::schema`).
+pub(crate) const SCHEMA: crate::schema::Schema = crate::schema::Schema {
+    name: "the D16B schema",
+    children: order::children_of,
+    required: order::REQUIRED,
+    never_blank: &[
+        "Amount",
+        "Quantity",
+        "Percent",
+        "Indicator",
+        "Numeric",
+        "Measure",
+    ],
+    foreign: "",
+};
 
 /// The single-occurrence table, compiled once.
 pub(crate) fn once_table() -> &'static crate::xml::Once {
@@ -31,23 +48,60 @@ pub(crate) fn once_table() -> &'static crate::xml::Once {
     TABLE.get_or_init(|| crate::xml::Once::new(once::ONCE))
 }
 
-/// `(context, relative path)` of the elements the Factur-X / ZUGFeRD schema
-/// allows several of where D16B allows one: the header's BG-3, from Factur-X
-/// 1.0.07 / ZUGFeRD 2.3 on.
-const FACTUR_X_MANY: &[(&str, &str)] = &[(
+/// `(parent, child)` of the elements FeRD's schemas allow several of where D16B
+/// allows one, in every profile.
+#[doc(hidden)]
+pub const FACTUR_X_MANY: &[(&str, &str)] = &[(
     "ApplicableHeaderTradeSettlement",
     "InvoiceReferencedDocument",
 )];
 
-/// The single-occurrence table of the payload of a Factur-X / ZUGFeRD hybrid:
-/// D16B's, less the schema rows of [`FACTUR_X_MANY`]. CEN's syntax rules all
-/// stay.
-pub(crate) fn once_table_factur_x() -> &'static crate::xml::Once {
-    static TABLE: std::sync::OnceLock<crate::xml::Once> = std::sync::OnceLock::new();
-    TABLE.get_or_init(|| {
-        crate::xml::Once::new(once::ONCE.iter().filter(|(rule, _, context, relative)| {
-            !(rule.is_empty() && FACTUR_X_MANY.contains(&(*context, *relative)))
-        }))
+/// The further ones of EXTENDED.
+#[doc(hidden)]
+pub const EXTENDED_MANY: &[(&str, &str)] = &[
+    ("SpecifiedLineTradeAgreement", "GrossPriceProductTradePrice"),
+    ("SpecifiedLineTradeAgreement", "NetPriceProductTradePrice"),
+    ("SpecifiedLineTradeSettlement", "InvoiceReferencedDocument"),
+];
+
+/// Several contacts of a party are lawful in EXTENDED: the first is read, the
+/// others are reported. Elsewhere the same rows are fatal.
+const EXTENDED_CONTACTS: &[crate::xml::OnceRow] = &[
+    (
+        "CII-SR-455",
+        "warning",
+        "/rsm:CrossIndustryInvoice/rsm:SupplyChainTradeTransaction/ram:ApplicableHeaderTradeAgreement",
+        "ram:SellerTradeParty/ram:DefinedTradeContact",
+    ),
+    (
+        "CII-SR-456",
+        "warning",
+        "/rsm:CrossIndustryInvoice/rsm:SupplyChainTradeTransaction/ram:ApplicableHeaderTradeAgreement",
+        "ram:BuyerTradeParty/ram:DefinedTradeContact",
+    ),
+];
+
+/// The single-occurrence table under Factur-X / ZUGFeRD's own schema: D16B's
+/// with CEN's syntax rules, less what that schema allows several of.
+pub(crate) fn once_table_factur_x(extended: bool) -> &'static crate::xml::Once {
+    static TABLES: [std::sync::OnceLock<crate::xml::Once>; 2] =
+        [const { std::sync::OnceLock::new() }; 2];
+    TABLES[usize::from(extended)].get_or_init(|| {
+        let (many, contacts): (&[_], &[_]) = if extended {
+            (EXTENDED_MANY, EXTENDED_CONTACTS)
+        } else {
+            (&[], &[])
+        };
+        let kept = once::ONCE.iter().filter(|(rule, _, context, child)| {
+            let pair = (*context, *child);
+            !(rule.is_empty() && (FACTUR_X_MANY.contains(&pair) || many.contains(&pair)))
+                && contacts.iter().all(|c| c.0 != *rule)
+                // CEN counts a price's amounts over all prices of the line.
+                && !(many.iter().any(|(_, c)| child.strip_prefix("ram:").is_some_and(|p| {
+                    p.strip_prefix(c).is_some_and(|rest| rest.starts_with('/'))
+                })))
+        });
+        crate::xml::Once::new(contacts.iter().chain(kept))
     })
 }
 
@@ -56,12 +110,19 @@ pub mod prohibitions_generated;
 
 /// CII single-occurrence rules ([`once`]) that KoSIT's XRechnung configuration
 /// raises from warning to error: a second `ram:SpecifiedTradePaymentTerms`
-/// (`CII-SR-452`), a second description in one (`CII-SR-453`), or a second
-/// `ram:ApplicableTradeTax` on a line (`CII-SR-454`, a `count(…) = 1` rule).
+/// (`CII-SR-452`), a second description in one (`CII-SR-453`), a second
+/// `ram:ApplicableTradeTax` on a line (`CII-SR-454`, a `count(…) = 1` rule), or
+/// a department beside the person of a contact (`CII-SR-465`, `CII-SR-466`).
 ///
 /// Applied only under a profile whose artefacts include
 /// [`en16931::profiles::KOSIT_CONFIG`].
-pub const KOSIT_RAISED: &[&str] = &["CII-SR-452", "CII-SR-453", "CII-SR-454"];
+pub const KOSIT_RAISED: &[&str] = &[
+    "CII-SR-452",
+    "CII-SR-453",
+    "CII-SR-454",
+    "CII-SR-465",
+    "CII-SR-466",
+];
 
 /// BT-8, model (UNTDID 2005, as EN 16931 and UBL spell it) against CII
 /// (UNTDID 2475, CEN's CII code list for `ram:DueDateTypeCode`), by meaning:

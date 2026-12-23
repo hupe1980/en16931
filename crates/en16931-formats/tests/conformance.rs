@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use en16931::validate;
+use en16931::validation::{Binding, Check};
 use en16931_formats::report::Kind;
 
 /// Read a document with the production reader.
@@ -582,34 +583,14 @@ fn the_reader_maps_everything_the_suite_uses() {
         return;
     }
     // A document the reader refuses outright is `cen_conformance_suite`'s to report.
-    /// `(file, path)`: a mapped element the model has no place for in this document.
-    const NO_TERM_IN_THIS_DOCUMENT: &[(&str, &str)] = &[
-        // A second VAT total in the invoice currency; BT-110 is the first.
-        ("BR-CO-15.xml", "CreditNote/TaxTotal/TaxAmount"),
-        ("BR-CO-15.xml", "Invoice/TaxTotal/TaxAmount"),
-    ];
     let mut unmapped: BTreeSet<String> = BTreeSet::new();
-    let mut excused = BTreeSet::new();
     for case in &cases {
         if let Ok(read) = read(&case.xml) {
             for e in read.entries_of(Kind::Unmapped) {
-                if let Some(key) = NO_TERM_IN_THIS_DOCUMENT
-                    .iter()
-                    .find(|(f, p)| *f == case.file && *p == e.path)
-                {
-                    excused.insert(*key);
-                } else {
-                    unmapped.insert(e.path.clone());
-                }
+                unmapped.insert(e.path.clone());
             }
         }
     }
-    // Exact: an unused entry is a stale table.
-    assert_eq!(
-        excused.into_iter().collect::<Vec<_>>(),
-        NO_TERM_IN_THIS_DOCUMENT,
-        "the excused (file, path) pairs and the table differ"
-    );
     /// UBL elements with no EN 16931 business term behind them.
     ///
     /// A `cbc:DocumentTypeCode` other than 130: on BG-24 the binding maps no
@@ -625,7 +606,8 @@ fn the_reader_maps_everything_the_suite_uses() {
         "AdditionalDocumentReference/DocumentTypeCode",
         "InvoiceLine/DocumentReference/DocumentTypeCode",
         "Party/PartyTaxScheme/TaxScheme",
-        "TaxRepresentativeParty/PartyTaxScheme",
+        "Invoice/TaxRepresentativeParty/PartyTaxScheme",
+        "CreditNote/TaxRepresentativeParty/PartyTaxScheme",
     ];
     let unexpected: Vec<_> = unmapped
         .into_iter()
@@ -1017,7 +999,7 @@ fn the_authorities_example_invoices_are_valid() {
             let profile = en16931::profiles::classify(invoice.specification_id.as_deref())
                 .profile()
                 .unwrap_or(&en16931::profiles::EN16931);
-            let report = profile.validate(&invoice);
+            let report = Check::new(profile).binding(Binding::Ubl).run(&invoice);
             checked += 1;
             let excused: &[&str] = KNOWN_FAILING
                 .iter()
@@ -1118,7 +1100,10 @@ fn the_syntax_corpora_have_the_documented_size() {
             ("over all <N>,", readable),
             ("the same <N>,", readable),
             ("The <N> published documents", readable),
-            ("<N> documents round-tripped", readable),
         ],
+    );
+    common::assert_page_states(
+        "../../static/social-card.svg",
+        &[("<N> documents round-tripped", readable)],
     );
 }

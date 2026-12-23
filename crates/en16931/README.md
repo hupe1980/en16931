@@ -16,7 +16,7 @@ no I/O, no `unsafe`; two dependencies; builds for `wasm32`.
 
 ```toml
 [dependencies]
-en16931 = "0.14"
+en16931 = "0.15"
 rust_decimal = "1"
 ```
 
@@ -115,9 +115,9 @@ assert_eq!(report.fatal().map(|f| f.rule.as_str()).collect::<Vec<_>>(), ["BR-DE-
   | Profile | Checks |
   |---|---:|
   | EN 16931 core | 227 |
-  | XRechnung 3.0 | 282 |
-  | XRechnung 3.0 CVD | 290 |
-  | XRechnung 3.0 Extension | 296 |
+  | XRechnung 3.0 | 283 |
+  | XRechnung 3.0 CVD | 291 |
+  | XRechnung 3.0 Extension | 297 |
   | Peppol BIS Billing 3.0 | 294 |
 
   `profiles::classify` reads a document's BT-24, including the ZUGFeRD /
@@ -139,8 +139,8 @@ assert_eq!(report.fatal().map(|f| f.rule.as_str()).collect::<Vec<_>>(), ["BR-DE-
 
 ## Conformance
 
-338 rules registered: 54 retired by the type system (no state can make them
-fire), 4 undecidable at the semantic layer, and every one of the other 280
+368 rules registered: 51 retired by the type system (no state can make them
+fire), 4 undecidable at the semantic layer, and every one of the other 313
 exercised by its own failing fixture. Against the authorities' own suites, at
 pinned releases: 1 027 CEN unit-test assertions run with no disagreement (11
 declared divergences), 381 KoSIT mutations agreed, 59 published example invoices

@@ -14,13 +14,66 @@ Before 1.0, a minor release may break; every break is listed here.
 
 ## [Unreleased]
 
+## [0.15.0] — 2026-12-23
+
+The authorities' own validators decide: the test suite runs KoSIT's validator and
+FeRD's ZUGFeRD 2.6 rules beside this crate and fails on any difference that is not
+listed with its reason.
+
+### Breaking
+
+- `PaymentInstructions` holds BG-17, BG-18 and BG-19 side by side:
+  `credit_transfers`, `card` and `direct_debit` replace `means:
+  Option<PaymentMeans>`, and `PaymentMeans` is gone. The JSON shape of an invoice
+  changes with it.
+- `validate`, `Profile::validate` and `Validated` demand what CEN's UBL **and** CII
+  artefacts accept in `BR-*-01`, `BR-*-08` and `BR-53`; the two disagree. An
+  invoice within one syntax's tolerance only is now rejected. `receive` holds a
+  document to its own syntax; `Check::binding` chooses.
+- `receive` rejects a document its schema does not admit (order, unknown or
+  missing elements, blank values), one that breaks a fatal `UBL-*` or `CII-*` rule
+  of CEN's, and one with a second tax total in a currency.
+- ZUGFeRD EXTENDED runs FeRD's `BR-FXEXT-*` rules in place of the core rules they
+  replace. MINIMUM and BASIC WL run every core rule FeRD keeps for them, where only
+  totals rules ran.
+- In EXTENDED, a line that groups or informs (`BT-X-8`) is read into
+  `Extensions::grouping_lines`, not `Invoice::lines`.
+- `Core::Except`; `Group::GroupingLine`. The ZUGFeRD profiles' display names begin
+  with `ZUGFeRD`.
+- The readers no longer map a buyer's non-VAT tax registration (BT-32) or legal
+  form (BT-33), which are the seller's; the writers report one on a buyer as
+  `Dropped`.
+- `sepa` 0.12 for the `sepa` feature.
+
+### Added
+
+- `tests/kosit_gate.rs` and `tests/ferd_gate.rs`: published documents, thousands
+  of changed copies, and everything this crate writes, judged by both sides.
+- ZUGFeRD 2.6 on receipt: EXTENDED's line groups, tolerances, typed prices,
+  several contacts, third-party payments; `Extensions::line_parents`.
+- `BR-DE-23-b`, `BR-DE-24-b` and `BR-DE-25-b` report the payment groups BT-81 does
+  not name; `UBL-CR-646` reports sub-invoice lines outside the XRechnung Extension.
+- `Binding` and `Check::binding`.
+- `en16931 profiles` counts the checks of the ZUGFeRD profiles and names FeRD's
+  release.
+
+### Changed
+
+- A report's text states how many core rules a profile leaves out; the JSON lists
+  them. `inspect` leaves out breaches of rules the declared profile does not run.
+- A Factur-X / ZUGFeRD XML document is read against FeRD's schema, as the payload
+  of a PDF is.
+- `zugferd::payload` writes a VATEX code in capitals, as FeRD's list has it.
+
 ### Fixed
 
+- `BR-49` no longer asks for BT-81 where only the remittance information (BT-83)
+  is stated.
+- `application/xml` attachments are accepted in EXTENDED.
 - `cargo xtask watch` no longer announces Peppol QA branches already merged
   into the pinned release.
-- The CII writer names a preceding invoice it cannot carry by its own index:
-  the second is `BG-3[1]`, as the reader and every finding count. It was
-  `BG-3[0]`, the one written.
+- The CII writer names a preceding invoice it cannot carry by its own index: the
+  second is `BG-3[1]`.
 
 ## [0.14.0] — 2026-12-15
 
@@ -1469,7 +1522,8 @@ directions, ZUGFeRD / Factur-X extraction, and the command.
 - `en16931-cli`: `validate`, `convert`, `diff`, `extract`, `inspect`, `explain`,
   `rules`, `profiles`, and CI-shaped exit codes.
 
-[Unreleased]: https://github.com/hupe1980/en16931/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/hupe1980/en16931/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/hupe1980/en16931/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/hupe1980/en16931/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/hupe1980/en16931/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/hupe1980/en16931/compare/v0.11.0...v0.12.0

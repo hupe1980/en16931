@@ -105,29 +105,30 @@ fn svrl_renders_every_layer() {
         .children()
         .filter(|n| n.has_tag_name((ns, "failed-assert")))
         .collect();
-    // The layers' entries first, in layer order: the probe has no BG-22, so
-    // the syntax layer says each required total is missing; then the schema
-    // layer's duplicate BT-1.
+    // The layers' entries first, in layer order.
     let layer_ids: Vec<&str> = asserts
         .iter()
         .filter_map(|n| n.attribute("id"))
         .filter(|id| id.starts_with("en16931:"))
         .collect();
-    assert_eq!(
-        layer_ids,
-        [
-            "en16931:syntax:missing",
-            "en16931:syntax:missing",
-            "en16931:syntax:missing",
-            "en16931:syntax:missing",
-            "en16931:schema:duplicate",
-        ],
-        "{svrl}"
-    );
+    let entries: Vec<String> = out
+        .layers
+        .iter()
+        .flat_map(|l| l.entries.iter().map(move |e| (l, e)))
+        .map(|(l, e)| format!("en16931:{}:{}", l.name, e.kind))
+        .collect();
+    assert_eq!(layer_ids, entries, "{svrl}");
+    // The probe has no BG-22, and BT-1 twice.
+    for (id, times) in [
+        ("en16931:syntax:missing", 4),
+        ("en16931:schema:duplicate", 1),
+    ] {
+        assert_eq!(entries.iter().filter(|e| *e == id).count(), times, "{id}");
+    }
     assert!(
         asserts
             .iter()
-            .take(5)
+            .take(entries.len())
             .all(|n| n.attribute("flag") == Some("fatal"))
     );
     // Every finding follows, in the report's order.

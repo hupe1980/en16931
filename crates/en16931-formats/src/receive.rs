@@ -13,11 +13,11 @@
 //! Everything the recommendation is derived from is in the two reports.
 
 use en16931::profiles::{self, Declaration};
-use en16931::validation::Check;
+use en16931::validation::{Binding, Check};
 use en16931::{Invoice, Profile, Severity};
 
 use crate::report::{self, Entry, Identity, Kind, Layer, Report, RuleSet, Semantic, Validity};
-use crate::{Error, Read};
+use crate::{Error, Read, Syntax};
 
 /// What the receiver requires, and how it reads the authorities' severities.
 ///
@@ -199,6 +199,12 @@ pub(crate) fn assess(read: Result<Read, Error>, policy: &Policy) -> Received {
 
     let declared = profiles::classify(invoice.specification_id.as_deref());
     let as_declared = declared.profile().unwrap_or(&profiles::EN16931);
+    let binding = match read.syntax {
+        #[cfg(feature = "ubl")]
+        Syntax::Ubl => Binding::Ubl,
+        #[cfg(feature = "cii")]
+        Syntax::Cii => Binding::Cii,
+    };
     let run = |p: &'static Profile| {
         let mut check = Check::new(p);
         for (rule, level) in &policy.relevel {
@@ -207,7 +213,7 @@ pub(crate) fn assess(read: Result<Read, Error>, policy: &Policy) -> Received {
         for rule in &policy.without {
             check = check.without(rule.clone());
         }
-        check.run(&invoice)
+        check.binding(binding).run(&invoice)
     };
     let layered = |p: &'static Profile| Report {
         identity: identity.clone(),
@@ -277,7 +283,7 @@ pub(crate) fn assess(read: Result<Read, Error>, policy: &Policy) -> Received {
         Recommendation::Reject
     } else if !as_declared.is_en16931_invoice() {
         reasons.push(format!(
-            "{} is not an EN 16931 invoice: only the totals rules its terms carry ran",
+            "{} is not an EN 16931 invoice: only the core rules on the terms it has ran",
             as_declared.id
         ));
         Recommendation::Undefined
@@ -297,10 +303,16 @@ pub(crate) fn assess(read: Result<Read, Error>, policy: &Policy) -> Received {
 }
 
 /// The container, syntax and schema layers of a read document, at the levels
-/// CEN publishes.
+/// CEN publishes, as the profile it declares reads them.
 pub(crate) fn document_layers(read: &Read) -> (Layer, Layer, Layer) {
     let (container, syntax, schema) = document_entries(read);
-    (Layer::of(container), Layer::of(syntax), Layer::of(schema))
+    let declared = profiles::classify(read.invoice.specification_id.as_deref());
+    let profile = declared.profile().unwrap_or(&profiles::EN16931);
+    (
+        Layer::of(container),
+        Layer::of(for_profile(profile, &syntax)),
+        Layer::of(for_profile(profile, &schema)),
+    )
 }
 
 /// The entries of the container, syntax and schema layers of a read document.
@@ -315,14 +327,54 @@ fn document_entries(read: &Read) -> (Vec<Entry>, Vec<Entry>, Vec<Entry>) {
 
 /// The entries `profile` reports: Peppol's cardinality entries only under a
 /// profile that runs Peppol's artefact (they are read for a receiver requiring
-/// one, whatever the document declares).
+/// one, whatever the document declares), CEN's CII data-type rules not under
+/// Factur-X / ZUGFeRD's own profiles, whose rule sets leave them out, and the
+/// ones only KoSIT's configuration reaches only under a profile built on it.
 fn for_profile(profile: &Profile, entries: &[Entry]) -> Vec<Entry> {
     let peppol = crate::runs_peppol(profile);
+    let factur_x = profile.specification_id.contains("urn:factur-x.eu:");
+    let kosit = profile.artefacts.contains(&profiles::KOSIT_CONFIG);
     entries
         .iter()
-        .filter(|e| peppol || !e.rule.as_deref().is_some_and(crate::is_peppol_cardinality))
+        .filter(|e| kosit || !kosit_only(e))
+        .filter(|e| {
+            !e.rule.as_deref().is_some_and(|rule| match rule {
+                // KoSIT's UBL form of the rule lets the `cbc:ID` UBL requires
+                // beside BT-14 be empty; Peppol's does not.
+                "PEPPOL-EN16931-R008" if e.path.ends_with("/OrderReference/ID") => !peppol,
+                "PEPPOL-EN16931-R008" | "PEPPOL-EN16931-R044" | "PEPPOL-EN16931-R101" => {
+                    !profile.runs(rule)
+                }
+                "BR-TMP-3" => !kosit,
+                // FeRD's rules on elements the model does not have.
+                _ if rule.starts_with("BR-FXEXT-") => profile.id != profiles::ZUGFERD_EXTENDED.id,
+                // MINIMUM and BASIC WL run the core rules on their terms only.
+                _ if rule.starts_with("BR-") => !profile.runs(rule),
+                _ => {
+                    (!peppol && crate::is_peppol_cardinality(rule)) || (factur_x && cen_only(rule))
+                }
+            })
+        })
         .cloned()
         .collect()
+}
+
+/// Whether `rule` is one Factur-X / ZUGFeRD's own rule sets leave out.
+#[cfg_attr(not(feature = "cii"), allow(unused_variables))]
+fn cen_only(rule: &str) -> bool {
+    #[cfg(feature = "cii")]
+    return crate::cii::syntax::is_cen_only(rule);
+    #[cfg(not(feature = "cii"))]
+    false
+}
+
+/// Whether `e` is a breach only KoSIT's configuration reaches.
+#[cfg_attr(not(feature = "cii"), allow(unused_variables))]
+fn kosit_only(e: &Entry) -> bool {
+    #[cfg(feature = "cii")]
+    return crate::cii::syntax::is_kosit_only(e);
+    #[cfg(not(feature = "cii"))]
+    false
 }
 
 /// The schema layer as `profile` reads it.

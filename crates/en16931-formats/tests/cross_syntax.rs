@@ -166,22 +166,22 @@ fn cii_documents_survive_a_trip_through_ubl() {
 /// reader moves it into BG-19 and the writer back.
 #[test]
 fn bt_90_survives_the_crossing_in_both_directions() {
-    use en16931::invoice::{DirectDebit, PaymentInstructions, PaymentMeans};
+    use en16931::invoice::{DirectDebit, PaymentInstructions};
 
     let mut inv = common::maximal();
     inv.payment = Some(PaymentInstructions {
         means_code: Some(en16931::invoice::Code::new("59")),
-        means: Some(PaymentMeans::DirectDebit(DirectDebit {
+        direct_debit: Some(DirectDebit {
             mandate_reference: Some("MANDATE-1".to_owned()),
             creditor_identifier: Some("DE98ZZZ09999999999".to_owned()),
             debited_account: Some("DE89370400440532013000".to_owned()),
-        })),
+        }),
         ..Default::default()
     });
 
-    let creditor = |i: &en16931::Invoice| match i.payment.as_ref().and_then(|p| p.means.as_ref()) {
-        Some(PaymentMeans::DirectDebit(d)) => d.creditor_identifier.clone(),
-        _ => None,
+    let creditor = |i: &en16931::Invoice| {
+        let p = i.payment.as_ref()?;
+        p.direct_debit.as_ref()?.creditor_identifier.clone()
     };
 
     for (name, syntax) in [("ubl", Syntax::Ubl), ("cii", Syntax::Cii)] {
@@ -215,137 +215,83 @@ fn bt_90_survives_the_crossing_in_both_directions() {
 /// which the writer used to emit only for payment terms or a due date.
 #[test]
 fn bt_89_survives_cii_without_payment_terms_or_due_date() {
-    use en16931::invoice::{DirectDebit, PaymentInstructions, PaymentMeans};
+    use en16931::invoice::{DirectDebit, PaymentInstructions};
 
     let mut inv = common::maximal();
     inv.payment_terms = None;
     inv.due_date = None;
     inv.payment = Some(PaymentInstructions {
         means_code: Some(en16931::invoice::Code::new("59")),
-        means: Some(PaymentMeans::DirectDebit(DirectDebit {
+        direct_debit: Some(DirectDebit {
             mandate_reference: Some("MANDATE-1".to_owned()),
             creditor_identifier: Some("DE98ZZZ09999999999".to_owned()),
             debited_account: Some("DE89370400440532013000".to_owned()),
-        })),
+        }),
         ..Default::default()
     });
 
     let xml = write(&inv, Syntax::Cii).xml;
     let back = read(&xml, Syntax::Cii).expect("readable");
-    let mandate = match back.payment.as_ref().and_then(|p| p.means.as_ref()) {
-        Some(PaymentMeans::DirectDebit(d)) => d.mandate_reference.clone(),
-        _ => None,
-    };
-    assert_eq!(mandate.as_deref(), Some("MANDATE-1"), "{xml}");
+    let payment = back.payment.expect("BG-16");
+    assert_eq!(payment.mandate_reference(), Some("MANDATE-1"), "{xml}");
 }
 
-/// CII keeps the first kind of payment means it reads and reports every later
-/// one, as UBL does: BG-16 holds one of BG-17, BG-18 and BG-19.
+/// BG-17 (twice), BG-18 and BG-19 side by side survive both syntaxes, and the
+/// text of BT-82 is written once in UBL (`UBL-SR-46`).
 #[test]
-fn cii_reports_a_second_kind_of_payment_means_instead_of_replacing_the_first() {
-    use en16931::invoice::{DirectDebit, PaymentInstructions, PaymentMeans};
+fn every_payment_group_survives_beside_the_others() {
+    use en16931::invoice::{CreditTransfer, DirectDebit, PaymentCard};
+
+    let mut inv = common::maximal();
+    let p = inv.payment.as_mut().expect("BG-16");
+    p.means_text = Some("either way".to_owned());
+    p.credit_transfers.push(CreditTransfer {
+        account_identifier: Some("NL03INGB0004489902".to_owned()),
+        ..CreditTransfer::default()
+    });
+    p.card = Some(PaymentCard {
+        primary_account_number: Some("4111".to_owned()),
+        holder_name: Some("A. Holder".to_owned()),
+    });
+    p.direct_debit = Some(DirectDebit {
+        mandate_reference: Some("MANDATE-1".to_owned()),
+        creditor_identifier: Some("DE98ZZZ09999999999".to_owned()),
+        debited_account: Some("DE89370400440532013000".to_owned()),
+    });
+    for syntax in [Syntax::Ubl, Syntax::Cii] {
+        let out = write(&inv, syntax);
+        let got = en16931_formats::read(out.xml.as_bytes()).expect("readable");
+        assert_eq!(got.invoice.payment, inv.payment, "{syntax:?}\n{}", out.xml);
+        assert!(got.entries.is_empty(), "{syntax:?}: {:?}", got.entries);
+        let report = en16931::profiles::XRECHNUNG.validate(&got.invoice);
+        assert!(report.has("BR-DE-23-b"), "{report}");
+    }
+}
+
+/// BT-83 alone: CII carries it, UBL has no place for it and says so.
+#[test]
+fn a_payment_reference_alone_is_dropped_from_ubl_and_reported() {
+    use en16931::invoice::PaymentInstructions;
     use en16931_formats::report::Kind;
 
-    const CARD: &str = "<ram:ApplicableTradeSettlementFinancialCard><ram:ID>4711</ram:ID>\
-                        </ram:ApplicableTradeSettlementFinancialCard>";
-    let not_held = |xml: &str| {
-        let got = en16931_formats::read(xml.as_bytes()).expect("readable");
-        let paths: Vec<String> = got
-            .entries_of(Kind::Unmapped)
-            .filter(|e| e.message.ends_with("BG-16 holds one kind"))
-            .map(|e| e.path.clone())
-            .collect();
-        (got.invoice.payment.and_then(|p| p.means), paths)
-    };
-
-    // A card before the debited account, then the mandate and the creditor
-    // identifier from their own aggregates.
     let mut inv = common::maximal();
     inv.payment = Some(PaymentInstructions {
-        means_code: Some(en16931::invoice::Code::new("59")),
-        means: Some(PaymentMeans::DirectDebit(DirectDebit {
-            mandate_reference: Some("MANDATE-1".to_owned()),
-            creditor_identifier: Some("DE98ZZZ09999999999".to_owned()),
-            debited_account: Some("DE89370400440532013000".to_owned()),
-        })),
-        ..Default::default()
+        remittance_information: Some("RF18539007547034".to_owned()),
+        ..PaymentInstructions::default()
     });
-    let debit = write(&inv, Syntax::Cii).xml;
-    let card_and_debit = debit.replacen(
-        "<ram:PayerPartyDebtorFinancialAccount>",
-        &format!("{CARD}<ram:PayerPartyDebtorFinancialAccount>"),
-        1,
-    );
-    assert_ne!(card_and_debit, debit, "card inserted");
-    let (means, paths) = not_held(&card_and_debit);
-    assert!(matches!(means, Some(PaymentMeans::Card(_))), "{means:?}");
-    assert_eq!(
-        paths,
-        [
-            "SpecifiedTradeSettlementPaymentMeans/PayerPartyDebtorFinancialAccount",
-            "SpecifiedTradePaymentTerms/DirectDebitMandateID",
-            "ApplicableHeaderTradeSettlement/CreditorReferenceID",
-        ]
-    );
+    let cii = write(&inv, Syntax::Cii);
+    let back = read(&cii.xml, Syntax::Cii).expect("readable");
+    assert_eq!(back.payment, inv.payment);
 
-    // A credit transfer, then a card in a further payment means element.
-    let transfer = write(&common::maximal(), Syntax::Cii).xml;
-    let close = "</ram:SpecifiedTradeSettlementPaymentMeans>";
-    let transfer_and_card = transfer.replacen(
-        close,
-        &format!(
-            "{close}<ram:SpecifiedTradeSettlementPaymentMeans><ram:TypeCode>58</ram:TypeCode>\
-             {CARD}{close}"
-        ),
-        1,
-    );
-    assert_ne!(transfer_and_card, transfer, "second element inserted");
-    let (means, paths) = not_held(&transfer_and_card);
-    assert!(
-        matches!(means, Some(PaymentMeans::CreditTransfer(_))),
-        "{means:?}"
-    );
-    assert_eq!(
-        paths,
-        ["SpecifiedTradeSettlementPaymentMeans/ApplicableTradeSettlementFinancialCard"]
-    );
-
-    // A credit transfer, then a card in the same element, out of schema order.
-    let account_then_card = transfer.replacen(
-        "</ram:PayeePartyCreditorFinancialAccount>",
-        &format!("</ram:PayeePartyCreditorFinancialAccount>{CARD}"),
-        1,
-    );
-    assert_ne!(account_then_card, transfer, "card inserted");
-    let (means, paths) = not_held(&account_then_card);
-    assert!(
-        matches!(means, Some(PaymentMeans::CreditTransfer(_))),
-        "{means:?}"
-    );
-    assert_eq!(
-        paths,
-        ["SpecifiedTradeSettlementPaymentMeans/ApplicableTradeSettlementFinancialCard"]
-    );
-
-    // A card, then an account and its bank: the bank goes with the account.
-    assert!(
-        transfer.contains("<ram:BICID>"),
-        "the fixture carries BT-86"
-    );
-    let card_then_account = transfer.replacen(
-        "<ram:PayeePartyCreditorFinancialAccount>",
-        &format!("{CARD}<ram:PayeePartyCreditorFinancialAccount>"),
-        1,
-    );
-    let (means, paths) = not_held(&card_then_account);
-    assert!(matches!(means, Some(PaymentMeans::Card(_))), "{means:?}");
-    assert_eq!(
-        paths,
-        [
-            "SpecifiedTradeSettlementPaymentMeans/PayeePartyCreditorFinancialAccount",
-            "SpecifiedTradeSettlementPaymentMeans/PayeeSpecifiedCreditorFinancialInstitution",
-        ]
-    );
+    let ubl = write(&inv, Syntax::Ubl);
+    assert!(!ubl.xml.contains("cac:PaymentMeans"), "{}", ubl.xml);
+    let dropped: Vec<_> = ubl
+        .entries
+        .iter()
+        .filter(|e| e.kind == Kind::Dropped)
+        .collect();
+    assert_eq!(dropped.len(), 1, "{dropped:?}");
+    assert_eq!(dropped[0].term.as_deref(), Some("BT-83"));
 }
 
 /// `xml` with the text of the first `<tag>` after each of `anchors` in turn
@@ -576,6 +522,7 @@ fn cii_reads_every_credit_note_code_as_a_credit_note() {
 #[test]
 fn bt_111_survives_when_the_two_currencies_are_the_same() {
     use en16931::invoice::Code;
+    use en16931::validation::{Binding, Check};
 
     let mut inv = common::maximal();
     inv.vat_accounting_currency = Some(Code::new("EUR")); // == BT-5
@@ -588,7 +535,14 @@ fn bt_111_survives_when_the_two_currencies_are_the_same() {
             back.totals.vat_total_accounting, inv.totals.vat_total_accounting,
             "{name} lost BT-111:\n{xml}"
         );
-        assert!(!en16931::validate(&back).has("BR-53"), "{name}");
+        // CEN's CII assertion wants the total in another currency than BT-5.
+        let ran = |b| {
+            Check::new(&en16931::profiles::EN16931)
+                .binding(b)
+                .run(&back)
+        };
+        assert!(!ran(Binding::Ubl).has("BR-53"), "{name}");
+        assert!(ran(Binding::Cii).has("BR-53"), "{name}");
     }
 }
 

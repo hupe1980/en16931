@@ -1,7 +1,7 @@
 +++
 title = "Profiles"
 weight = 4
-description = "XRechnung 3.0, Peppol BIS Billing 3.0 and XRechnung Extension as EN 16931 profiles: check counts, CIUS versus Extension, and the typed Validated<P> proof."
+description = "XRechnung 3.0, Peppol BIS Billing 3.0 and ZUGFeRD as EN 16931 profiles: check counts, CIUS versus Extension, and the typed Validated<P> proof."
 +++
 
 A sent invoice is almost always a **CIUS** (Core Invoice Usage Specification),
@@ -10,9 +10,9 @@ named by the document's BT-24 customization identifier. Five profiles ship:
 | Profile | Checks | Conformant CIUS? | BT-24 |
 |---|---:|---|---|
 | EN 16931 core | 227 | n/a | `urn:cen.eu:en16931:2017` |
-| XRechnung 3.0 | 282 | no | `…#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0` |
-| XRechnung 3.0 CVD | 290 | no | `…#compliant#…:xrechnung:cvd_0.9` |
-| XRechnung 3.0 Extension | 296 | no | `…#conformant#…:extension:xrechnung_3.0` |
+| XRechnung 3.0 | 283 | no | `…#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0` |
+| XRechnung 3.0 CVD | 291 | no | `…#compliant#…:xrechnung:cvd_0.9` |
+| XRechnung 3.0 Extension | 297 | no | `…#conformant#…:extension:xrechnung_3.0` |
 | Peppol BIS Billing 3.0 | 294 | **yes** | `…#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0` |
 
 *Checks* counts what a profile declares. A report counts what ran for the
@@ -38,12 +38,15 @@ ZUGFeRD / Factur-X identifiers. These are not among the five (nothing is written
 or proved for them) but parse by slug (`zugferd-minimum`, `zugferd-basic-wl`,
 `zugferd-basic`, `zugferd-extended`):
 
-| ZUGFeRD / Factur-X | Runs | An EN 16931 invoice? |
-|---|---|---|
-| MINIMUM | `BR-CO-15` only | no — no lines; *undefined* on receipt |
-| BASIC WL | `BR-CO-11` … `BR-CO-16` | no — no lines; *undefined* on receipt |
-| BASIC (`#compliant#`) | every core rule | yes |
-| EXTENDED (`#conformant#`) | every core rule | yes |
+| ZUGFeRD / Factur-X | Checks | Runs | An EN 16931 invoice? |
+|---|---:|---|---|
+| MINIMUM | 22 | the core rules FeRD keeps for its terms | no — no lines; *undefined* on receipt |
+| BASIC WL | 147 | likewise | no — no lines; *undefined* on receipt |
+| BASIC (`#compliant#`) | 227 | every core rule | yes |
+| EXTENDED (`#conformant#`) | 204 | the core rules FeRD keeps, and its own `BR-FXEXT-*` | yes |
+
+[ZUGFeRD](@/docs/zugferd.md#which-zugferd-profiles-are-en-16931-invoices) has the
+details.
 
 Any other BT-24 (a foreign CIUS, an earlier XRechnung) names no profile, and a
 receiver following KoSIT rejects the document.
@@ -187,26 +190,26 @@ is not in UNTDID 7143. A conforming CVD invoice therefore violates core
 `BR-CL-13`. This crate follows the behaviour, not the label: reporting
 `BR-CL-13` as fatal would reject documents KoSIT accepts.
 
-## Payment means, and rules that enums retire
+## Payment instructions (BG-16)
 
-`BR-DE-23-b`, `-24-b` and `-25-b` each forbid the two payment groups BT-81 did
-not name. `PaymentMeans` is an **enum** over BG-17 / BG-18 / BG-19, so that
-combination cannot be written down and all three have nothing left to check:
+The standard allows accounts (BG-17), a card (BG-18) and a direct debit (BG-19)
+side by side, and the model holds them so:
 
 ```rust
-pub enum PaymentMeans {
-    CreditTransfer(Vec<CreditTransfer>),  // BG-17
-    Card(PaymentCard),                    // BG-18
-    DirectDebit(DirectDebit),             // BG-19
+pub struct PaymentInstructions {
+    pub means_code: Option<Code>,                 // BT-81
+    pub means_text: Option<String>,               // BT-82
+    pub remittance_information: Option<String>,   // BT-83
+    pub credit_transfers: Vec<CreditTransfer>,    // BG-17
+    pub card: Option<PaymentCard>,                // BG-18
+    pub direct_debit: Option<DirectDebit>,        // BG-19
 }
 ```
 
-The `-a` halves stay: they tie the *variant* to BT-81's **value**, which no type
-can see.
-
-Reading a document with the forbidden combination (KoSIT ships such mutation
-instances), the readers keep the **first** group and record the later one as
-unmapped; the `-a` rule then fires on the mismatch, as in KoSIT's validator.
+XRechnung allows only the group BT-81 names: `BR-DE-23-a`, `-24-a` and `-25-a`
+require it, and `-23-b`, `-24-b` and `-25-b` forbid the other two. The readers
+read every group a document carries, so both halves report as KoSIT's validator
+does.
 
 `BR-DE-19` and `-20` want a *correct IBAN*: ISO 7064 mod-97-10, with no network,
 so it runs on `wasm32`; the optional `sepa` feature adds the ISO 13616

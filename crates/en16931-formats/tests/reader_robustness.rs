@@ -35,18 +35,29 @@ fn syntaxes() -> Vec<en16931_formats::Syntax> {
 }
 
 /// A complete document from each syntax this build carries, as the seed.
+/// In CII also one of ZUGFeRD EXTENDED, with lines that group and inform.
 fn seeds() -> Vec<(en16931_formats::Syntax, String)> {
-    syntaxes()
+    #[cfg_attr(not(feature = "cii"), expect(unused_mut))]
+    let mut seeds: Vec<_> = syntaxes()
         .into_iter()
         .map(|s| {
             let written = en16931_formats::write_unchecked(&common::maximal(), s)
                 .expect("the maximal fixture carries everything the schemas require");
             (s, written.xml)
         })
-        .collect()
+        .collect();
+    #[cfg(feature = "cii")]
+    seeds.push((
+        en16931_formats::Syntax::Cii,
+        common::with_grouping_lines(
+            common::maximal(),
+            en16931::profiles::ZUGFERD_EXTENDED_ID,
+            [("G", "I", "GROUP"), ("I", "G", "INFORMATION")],
+        ),
+    ));
+    seeds
 }
 
-/// The largest mutated document worth pressing on with.
 /// The largest mutated document worth pressing on with: a time budget for the
 /// read-validate-write-read cycle, not a library limit.
 const MAX_MUTATED_BYTES: usize = 256 * 1024;
@@ -284,7 +295,7 @@ proptest! {
 
     /// One edit to a real document never takes the process down.
     #[test]
-    fn one_mutation_is_survivable(m in mutation(), which in 0usize..2) {
+    fn one_mutation_is_survivable(m in mutation(), which in 0usize..3) {
         let seeds = seeds();
         let (_, seed) = &seeds[which % seeds.len()];
         let mangled = apply(seed, &m);
@@ -294,7 +305,7 @@ proptest! {
     /// Nor do three stacked edits, which reach half-read states.
     #[test]
     fn three_mutations_are_survivable(
-        a in mutation(), b in mutation(), c in mutation(), which in 0usize..2
+        a in mutation(), b in mutation(), c in mutation(), which in 0usize..3
     ) {
         let seeds = seeds();
         let (_, seed) = &seeds[which % seeds.len()];
@@ -438,4 +449,35 @@ fn a_doctype_is_always_refused() {
             "{syntax}: a document carrying a DTD must be refused, got {read:?}"
         );
     }
+}
+
+/// Ten thousand grouping lines whose parents form one cycle are read, validated
+/// and rendered within the watchdog's bounds.
+#[cfg(feature = "cii")]
+#[test]
+fn a_cycle_of_grouping_lines_is_bounded() {
+    common::watchdog::isolated("a_cycle_of_grouping_lines_is_bounded", || {
+        const LINES: usize = 10_000;
+        let ids: Vec<String> = (0..LINES).map(|i| format!("G{i}")).collect();
+        let mut inv = common::maximal();
+        let line = &mut inv.lines[0];
+        line.allowances.clear();
+        line.charges.clear();
+        line.item = en16931::invoice::Item {
+            name: line.item.name.clone(),
+            ..Default::default()
+        };
+        let xml = common::with_grouping_lines(
+            inv,
+            en16931::profiles::ZUGFERD_EXTENDED_ID,
+            (0..LINES).map(|i| {
+                let parent = ids[(i + 1) % LINES].as_str();
+                (ids[i].as_str(), parent, "GROUP")
+            }),
+        );
+        let received = en16931_formats::receive(xml.as_bytes(), &Default::default());
+        let _ = received.to_string();
+        let invoice = received.invoice.expect("readable");
+        assert_eq!(invoice.extensions.grouping_lines.len(), LINES);
+    });
 }

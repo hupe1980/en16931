@@ -16,6 +16,7 @@ mod arith;
 #[cfg(test)]
 mod arith_oracle;
 pub mod category;
+pub mod facturx;
 pub mod peppol;
 pub mod structural;
 pub mod xrechnung;
@@ -142,6 +143,11 @@ rule!(BR_21, "BR-21", Fatal, Both, terms: [bt::LINE_ID],
             f.at(Path::at_term(Group::Line, i, bt::LINE_ID));
         }
     }
+    for (i, line) in inv.extensions.grouping_lines.iter().enumerate() {
+        if line.id.trim().is_empty() {
+            f.at(Path::at_term(Group::GroupingLine, i, bt::LINE_ID));
+        }
+    }
 });
 
 rule!(BR_23, "BR-23", Fatal, Both, terms: [bt::LINE_UNIT_CODE],
@@ -160,6 +166,11 @@ rule!(BR_25, "BR-25", Fatal, Both, terms: [bt::ITEM_NAME],
     for (i, line) in inv.lines.iter().enumerate() {
         if line.item.name.as_deref().is_none_or(str::is_empty) {
             f.at(Path::at_term(Group::Line, i, bt::ITEM_NAME));
+        }
+    }
+    for (i, line) in inv.extensions.grouping_lines.iter().enumerate() {
+        if line.item.name.as_deref().is_none_or(str::is_empty) {
+            f.at(Path::at_term(Group::GroupingLine, i, bt::ITEM_NAME));
         }
     }
 });
@@ -430,12 +441,24 @@ rule!(BR_CL_04, "BR-CL-04", Fatal, ArtefactOnly, terms: [bt::CURRENCY],
     }
 });
 
-rule!(BR_CL_17, "BR-CL-17", Fatal, ArtefactOnly, terms: [bt::VAT_CATEGORY],
+rule!(BR_CL_17, "BR-CL-17", Fatal, ArtefactOnly,
+terms: [bt::VAT_CATEGORY, bt::ALLOWANCE_VAT_CATEGORY, bt::CHARGE_VAT_CATEGORY],
 "Invoice tax categories MUST be coded using UNCL5305 code list",
 |inv, f| {
+    let outside = |c: &crate::invoice::Code| !c.is_blank() && !c.is_in(lists::VAT_CATEGORY_CODES);
     for (i, e) in inv.vat_breakdown.iter().enumerate() {
-        if !e.category.is_blank() && !e.category.is_in(lists::VAT_CATEGORY_CODES) {
+        if outside(&e.category) {
             f.at(Path::at_term(Group::VatBreakdown, i, bt::VAT_CATEGORY));
+        }
+    }
+    for (i, a) in inv.allowances.iter().enumerate() {
+        if outside(&a.vat.category) {
+            f.at(Path::at_term(Group::DocumentAllowance, i, bt::ALLOWANCE_VAT_CATEGORY));
+        }
+    }
+    for (i, c) in inv.charges.iter().enumerate() {
+        if outside(&c.vat.category) {
+            f.at(Path::at_term(Group::DocumentCharge, i, bt::CHARGE_VAT_CATEGORY));
         }
     }
 });
@@ -608,6 +631,7 @@ pub fn all() -> impl Iterator<Item = &'static Rule> {
     CORE.iter().copied().chain(
         crate::profiles::ALL
             .iter()
+            .chain(crate::profiles::ZUGFERD)
             .flat_map(|p| p.extra_rules.iter().copied()),
     )
 }

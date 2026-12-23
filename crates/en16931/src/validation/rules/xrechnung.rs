@@ -5,15 +5,13 @@
 //! rules whose condition depends on another term's value, which no
 //! [`crate::validation::profile::Restriction`] variant can express.
 //!
-//! `BR-DE-23-b`, `-24-b` and `-25-b` (only one payment-means group) are
-//! unrepresentable because [`crate::invoice::PaymentMeans`] is an enum, so they
-//! are registered with a constant-pass evaluation. The `-a` halves tie the
-//! variant to BT-81's value and are checked.
+//! `BR-DE-23` to `-25` tie BT-81 to its payment group: the `-a` halves require
+//! the group the code names, the `-b` halves forbid the other two.
 
 use super::{Findings, Rule, RuleId, Severity, Source};
 use crate::VatCategory;
 use crate::bt::{BtId, Group, Path};
-use crate::invoice::{Invoice, PaymentMeans, terms as bt};
+use crate::invoice::{DirectDebit, Invoice, PaymentInstructions, terms as bt};
 
 macro_rules! rule {
     (
@@ -70,21 +68,28 @@ terms: [bt::SELLER_VAT_ID, bt::SELLER_TAX_ID],
     }
 });
 
-// ── BR-DE-23/24/25-a — the variant must match BT-81 ───────────────────────────
+// ── BR-DE-23/24/25 — the payment group BT-81 names, and no other ─────────────
 
-/// The `-a` half of a payment-means rule: BT-81 names a family, so the matching
-/// group must be the one present.
+fn has_transfer(p: &PaymentInstructions) -> bool {
+    !p.credit_transfers.is_empty()
+}
+
+/// Whether BT-81 is one of `codes` and `holds` does not hold.
+fn means_violated(
+    inv: &Invoice,
+    codes: &[&str],
+    holds: impl Fn(&PaymentInstructions) -> bool,
+) -> bool {
+    means_code(inv).is_some_and(|c| codes.contains(&c))
+        && inv.payment.as_ref().is_some_and(|p| !holds(p))
+}
+
+/// One half of a payment-means rule: under `$codes`, `$holds` must hold.
 macro_rules! means_rule {
-    ($konst:ident, $id:literal, $codes:ident, $variant:pat, $text:literal) => {
+    ($konst:ident, $id:literal, $codes:ident, $text:literal, $holds:expr) => {
         rule!($konst, $id, Fatal, terms: [bt::PAYMENT_MEANS_CODE], $text, |inv, f| {
-            if means_code(inv).is_some_and(|c| $codes.contains(&c)) {
-                let ok = matches!(
-                    inv.payment.as_ref().and_then(|p| p.means.as_ref()),
-                    Some($variant)
-                );
-                if !ok {
-                    f.at(Path::group_term(Group::Payment, bt::PAYMENT_MEANS_CODE));
-                }
+            if means_violated(inv, $codes, $holds) {
+                f.at(Path::group_term(Group::Payment, bt::PAYMENT_MEANS_CODE));
             }
         });
     };
@@ -94,64 +99,55 @@ means_rule!(
     BR_DE_23_A,
     "BR-DE-23-a",
     CREDIT_TRANSFER,
-    PaymentMeans::CreditTransfer(_),
     "Wenn BT-81 \"Payment means type code\" einen Schlüssel für Überweisungen enthält (30, 58), \
-     muss BG-17 \"CREDIT TRANSFER\" übermittelt werden."
+     muss BG-17 \"CREDIT TRANSFER\" übermittelt werden.",
+    has_transfer
+);
+means_rule!(
+    BR_DE_23_B,
+    "BR-DE-23-b",
+    CREDIT_TRANSFER,
+    "Wenn BT-81 \"Payment means type code\" einen Schlüssel für Überweisungen enthält (30, \
+     58), dürfen BG-18 und BG-19 nicht übermittelt werden.",
+    |p| p.card.is_none() && p.direct_debit.is_none()
 );
 means_rule!(
     BR_DE_24_A,
     "BR-DE-24-a",
     CARD,
-    PaymentMeans::Card(_),
     "Wenn BT-81 \"Payment means type code\" einen Schlüssel für Kartenzahlungen enthält \
-     (48, 54, 55), muss genau BG-18 \"PAYMENT CARD INFORMATION\" übermittelt werden."
+     (48, 54, 55), muss genau BG-18 \"PAYMENT CARD INFORMATION\" übermittelt werden.",
+    |p| p.card.is_some()
+);
+means_rule!(
+    BR_DE_24_B,
+    "BR-DE-24-b",
+    CARD,
+    "Wenn BT-81 \"Payment means type code\" einen Schlüssel für Kartenzahlungen enthält (48, \
+     54, 55), dürfen BG-17 und BG-19 nicht übermittelt werden.",
+    |p| !has_transfer(p) && p.direct_debit.is_none()
 );
 means_rule!(
     BR_DE_25_A,
     "BR-DE-25-a",
     DIRECT_DEBIT,
-    PaymentMeans::DirectDebit(_),
     "Wenn BT-81 \"Payment means type code\" einen Schlüssel für Lastschriften enthält (59), muss \
-     genau BG-19 \"DIRECT DEBIT\" übermittelt werden."
+     genau BG-19 \"DIRECT DEBIT\" übermittelt werden.",
+    |p| p.direct_debit.is_some()
 );
-
-/// The `-b` half of a payment-means rule: the other two groups must be absent.
-///
-/// Unrepresentable — [`PaymentMeans`] is an enum. Registered so `explain` works.
-macro_rules! means_rule_b {
-    ($konst:ident, $id:literal, $text:literal) => {
-        #[doc = $text]
-        #[doc = ""]
-        #[doc = "Satisfied by `PaymentMeans` being an enum: the forbidden combination cannot be written down."]
-        pub static $konst: Rule = Rule {
-            id: RuleId::new($id),
-            severity: Severity::Fatal,
-            text: $text,
-            terms: &[],
-            source: Source::ArtefactOnly,
-            eval: |_, _| {},
-        };
-    };
-}
-
-means_rule_b!(
-    BR_DE_23_B,
-    "BR-DE-23-b",
-    "Wenn BT-81 \"Payment means type code\" einen Schlüssel für Überweisungen enthält (30, \
-     58), dürfen BG-18 und BG-19 nicht übermittelt werden."
-);
-means_rule_b!(
-    BR_DE_24_B,
-    "BR-DE-24-b",
-    "Wenn BT-81 \"Payment means type code\" einen Schlüssel für Kartenzahlungen enthält (48, \
-     54, 55), dürfen BG-17 und BG-19 nicht übermittelt werden."
-);
-means_rule_b!(
+means_rule!(
     BR_DE_25_B,
     "BR-DE-25-b",
+    DIRECT_DEBIT,
     "Wenn BT-81 \"Payment means type code\" einen Schlüssel für Lastschriften enthält (59), \
-     dürfen BG-17 und BG-18 nicht übermittelt werden."
+     dürfen BG-17 und BG-18 nicht übermittelt werden.",
+    |p| !has_transfer(p) && p.card.is_none()
 );
+
+/// BG-19, when present.
+fn direct_debit(inv: &Invoice) -> Option<&DirectDebit> {
+    inv.payment.as_ref()?.direct_debit.as_ref()
+}
 
 // ── BR-DE-30 / BR-DE-31 — direct debit detail ─────────────────────────────────
 
@@ -159,8 +155,7 @@ rule!(BR_DE_30, "BR-DE-30", Fatal, terms: [BtId(90)],
 "Wenn \"DIRECT DEBIT\" BG-19 vorhanden ist, dann muss \"Bank assigned creditor \
  identifier\" BT-90 übermittelt werden.",
 |inv, f| {
-    if let Some(PaymentMeans::DirectDebit(d)) =
-        inv.payment.as_ref().and_then(|p| p.means.as_ref())
+    if let Some(d) = direct_debit(inv)
         && d.creditor_identifier.as_deref().is_none_or(str::is_empty)
     {
         f.at(Path::group_term(Group::Payment, BtId(90)));
@@ -362,8 +357,7 @@ pub static EN_SEPA_01: Rule = Rule {
     terms: &[BtId(90)],
     source: Source::Crate,
     eval: |inv, f| {
-        if let Some(PaymentMeans::DirectDebit(d)) =
-            inv.payment.as_ref().and_then(|p| p.means.as_ref())
+        if let Some(d) = direct_debit(inv)
             && let Some(id) = d.creditor_identifier.as_deref().filter(|id| !id.is_empty())
             && let Some(defect) = creditor_identifier_defect(id)
         {
@@ -379,11 +373,22 @@ rule!(BR_DE_31, "BR-DE-31", Fatal, terms: [BtId(91)],
 "Wenn \"DIRECT DEBIT\" BG-19 vorhanden ist, dann muss \"Debited account identifier\" \
  BT-91 übermittelt werden.",
 |inv, f| {
-    if let Some(PaymentMeans::DirectDebit(d)) =
-        inv.payment.as_ref().and_then(|p| p.means.as_ref())
+    if let Some(d) = direct_debit(inv)
         && d.debited_account.as_deref().is_none_or(str::is_empty)
     {
         f.at(Path::group_term(Group::Payment, BtId(91)));
+    }
+});
+
+// A UBL syntax rule CEN publishes as a warning. KoSIT's configuration raises it
+// to error for the CIUS, and the Extension, which defines the group, waives it.
+rule!(UBL_CR_646, "UBL-CR-646", Fatal, terms: [bt::LINE_ID],
+"A UBL invoice should not include the InvoiceLine SubInvoiceLine",
+|inv, f| {
+    for (i, subs) in &inv.extensions.sub_invoice_lines {
+        if !subs.is_empty() {
+            f.at(Path::at(Group::Line, *i));
+        }
     }
 });
 
@@ -530,8 +535,7 @@ rule!(BR_DE_20, "BR-DE-20", Warning, terms: [BtId(91)],
  wird.",
 |inv, f| {
     if means_code(inv) == Some("59")
-        && let Some(PaymentMeans::DirectDebit(d)) =
-            inv.payment.as_ref().and_then(|p| p.means.as_ref())
+        && let Some(d) = direct_debit(inv)
         && let Some(acc) = d.debited_account.as_deref()
         && let Some(defect) = iban_defect(acc)
     {
@@ -609,6 +613,7 @@ pub static ALL: &[&Rule] = &[
     &BR_DE_28,
     &BR_DE_30,
     &BR_DE_31,
+    &UBL_CR_646,
     &EN_SEPA_01,
 ];
 
@@ -682,13 +687,13 @@ mod tests {
     /// An empty BT-90 is `BR-DE-30`'s concern, not a malformed identifier.
     #[test]
     fn an_empty_creditor_identifier_is_not_reported_as_malformed() {
-        use crate::invoice::{DirectDebit, PaymentInstructions, PaymentMeans};
+        use crate::invoice::{DirectDebit, PaymentInstructions};
         let inv = Invoice {
             payment: Some(PaymentInstructions {
-                means: Some(PaymentMeans::DirectDebit(DirectDebit {
+                direct_debit: Some(DirectDebit {
                     creditor_identifier: Some(String::new()),
                     ..Default::default()
-                })),
+                }),
                 ..Default::default()
             }),
             ..Default::default()
@@ -761,16 +766,6 @@ mod tests {
             "ab@seller.de.",  // trailing dot
         ] {
             assert!(!plausible_email(bad), "{bad:?} should be rejected");
-        }
-    }
-
-    #[test]
-    fn the_b_halves_are_unrepresentable_rather_than_unchecked() {
-        for r in [&BR_DE_23_B, &BR_DE_24_B, &BR_DE_25_B] {
-            let mut out = Vec::new();
-            let mut sink = crate::validation::Findings::for_test(&mut out, r);
-            (r.eval)(&Invoice::default(), &mut sink);
-            assert!(out.is_empty());
         }
     }
 
@@ -1527,10 +1522,10 @@ mod sepa_tests {
         use crate::invoice::{DirectDebit, PaymentInstructions};
         let inv = Invoice {
             payment: Some(PaymentInstructions {
-                means: Some(PaymentMeans::DirectDebit(DirectDebit {
+                direct_debit: Some(DirectDebit {
                     creditor_identifier: Some(id.to_owned()),
                     ..Default::default()
-                })),
+                }),
                 ..Default::default()
             }),
             ..Default::default()

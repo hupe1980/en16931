@@ -118,10 +118,10 @@ fn xrechnung_valid() -> Invoice {
     inv.payment = Some(PaymentInstructions {
         means_code: Some(Code::new("58")), // SEPA credit transfer
         // BG-17 (BR-DE-23-a); a mod-97-valid IBAN for BR-DE-19.
-        means: Some(PaymentMeans::CreditTransfer(vec![CreditTransfer {
+        credit_transfers: vec![CreditTransfer {
             account_identifier: Some("DE89370400440532013000".to_owned()),
             ..Default::default()
-        }])),
+        }],
         ..Default::default()
     }); // BR-DE-1
     inv
@@ -473,25 +473,113 @@ fn profiles_carry_conditional_rules_that_restrictions_cannot_express() {
     assert!(!profiles::XRECHNUNG.extra_rules.is_empty());
 }
 
-/// `PaymentMeans` is an enum, so the combinations `BR-DE-23-b`, `-24-b` and
-/// `-25-b` forbid cannot be built; the `-a` rules still tie the variant to BT-81.
+/// The model holds BG-17, BG-18 and BG-19 side by side, as the standard does;
+/// XRechnung requires the group BT-81 names (`-a`) and forbids the others (`-b`).
 #[test]
-fn the_payment_groups_are_mutually_exclusive_by_construction() {
-    let mut inv = xrechnung_valid();
-
-    // BT-81 = 58 with BG-17 present: correct.
-    assert!(!profiles::XRECHNUNG.validate(&inv).has("BR-DE-23-a"));
-
-    // Card code with a credit-transfer group: `-a` fires.
-    inv.payment.as_mut().unwrap().means_code = Some(Code::new("48"));
-    let report = profiles::XRECHNUNG.validate(&inv);
-    assert!(report.has("BR-DE-24-a"), "{report}");
-
-    inv.payment.as_mut().unwrap().means = Some(PaymentMeans::Card(PaymentCard {
+fn xrechnung_allows_only_the_payment_group_the_code_names() {
+    let transfer = || CreditTransfer {
+        account_identifier: Some("DE89370400440532013000".to_owned()),
+        ..Default::default()
+    };
+    let card = || PaymentCard {
         primary_account_number: Some("############1234".to_owned()),
         holder_name: Some("A. Muster".to_owned()),
-    }));
-    assert!(!profiles::XRECHNUNG.validate(&inv).has("BR-DE-24-a"));
+    };
+    let debit = || DirectDebit {
+        mandate_reference: Some("MANDATE-1".to_owned()),
+        creditor_identifier: Some("DE98ZZZ09999999999".to_owned()),
+        debited_account: Some("DE89370400440532013000".to_owned()),
+    };
+    let fired = |code: &str, groups: [bool; 3]| {
+        let mut inv = xrechnung_valid();
+        inv.payment = Some(PaymentInstructions {
+            means_code: Some(Code::new(code)),
+            credit_transfers: groups[0].then(transfer).into_iter().collect(),
+            card: groups[1].then(card),
+            direct_debit: groups[2].then(debit),
+            ..Default::default()
+        });
+        assert!(
+            !profiles::EN16931.validate(&inv).has("BR-49"),
+            "the core has no such rule"
+        );
+        let report = profiles::XRECHNUNG.validate(&inv);
+        report
+            .findings()
+            .iter()
+            .filter(|f| f.rule.as_str().starts_with("BR-DE-2"))
+            .map(|f| f.rule.to_string())
+            .collect::<Vec<_>>()
+    };
+    for (n, code) in [
+        ("23", "30"),
+        ("23", "58"),
+        ("24", "48"),
+        ("24", "54"),
+        ("24", "55"),
+        ("25", "59"),
+    ] {
+        let own = usize::from(n.as_bytes()[1] - b'3');
+        for groups in 0..8u8 {
+            let g = [groups & 1 != 0, groups & 2 != 0, groups & 4 != 0];
+            let mut want = Vec::new();
+            if !g[own] {
+                want.push(format!("BR-DE-{n}-a"));
+            }
+            if (0..3).any(|i| i != own && g[i]) {
+                want.push(format!("BR-DE-{n}-b"));
+            }
+            assert_eq!(fired(code, g), want, "BT-81 {code} with {g:?}");
+        }
+    }
+    // Any other code names no group.
+    assert!(fired("1", [true, true, true]).is_empty());
+}
+
+/// BT-83 alone is no payment instruction to code (`BR-49`).
+#[test]
+fn a_payment_reference_alone_needs_no_payment_means_code() {
+    let mut inv = xrechnung_valid();
+    let p = inv.payment.as_mut().unwrap();
+    p.means_code = None;
+    assert!(profiles::EN16931.validate(&inv).has("BR-49"));
+    inv.payment = Some(PaymentInstructions {
+        remittance_information: Some("RF18539007547034".to_owned()),
+        ..Default::default()
+    });
+    assert!(!profiles::EN16931.validate(&inv).has("BR-49"));
+    inv.payment = Some(PaymentInstructions::default());
+    assert!(profiles::EN16931.validate(&inv).has("BR-49"));
+}
+
+/// `BR-17`: the payee is named, and is not the seller.
+#[test]
+fn a_payee_that_is_the_seller_is_reported() {
+    use en16931::Identifier;
+    let mut inv = xrechnung_valid();
+    let payee = |name: Option<String>, id: Option<Identifier>| {
+        Some(en16931::invoice::Payee {
+            name,
+            identifier: id,
+            legal_registration: None,
+        })
+    };
+    let other = || Some("Factor AG".to_owned());
+    inv.seller.identifiers = vec![Identifier::new("S-1")];
+    let mut has = |p| {
+        inv.payee = p;
+        profiles::EN16931.validate(&inv).has("BR-17")
+    };
+    assert!(has(payee(None, None)));
+    assert!(!has(payee(other(), None)));
+    assert!(!has(payee(other(), Some(Identifier::new("F-1")))));
+    assert!(has(payee(other(), Some(Identifier::new("S-1")))));
+    assert!(!has(payee(
+        other(),
+        Some(Identifier::schemed("S-1", "0088"))
+    )));
+    let seller = xrechnung_valid().seller.name;
+    assert!(has(payee(seller, None)));
 }
 
 /// Direct debit requires its own terms, and the IBAN checksum is verified.
@@ -500,7 +588,7 @@ fn direct_debit_requires_its_own_terms_and_a_real_iban() {
     let mut inv = xrechnung_valid();
     inv.payment = Some(PaymentInstructions {
         means_code: Some(Code::new("59")), // SEPA direct debit
-        means: Some(PaymentMeans::DirectDebit(DirectDebit::default())),
+        direct_debit: Some(DirectDebit::default()),
         ..Default::default()
     });
 
@@ -519,11 +607,11 @@ fn direct_debit_requires_its_own_terms_and_a_real_iban() {
     );
 
     // Fill them, but with a mistyped IBAN.
-    inv.payment.as_mut().unwrap().means = Some(PaymentMeans::DirectDebit(DirectDebit {
+    inv.payment.as_mut().unwrap().direct_debit = Some(DirectDebit {
         mandate_reference: Some("MANDATE-1".to_owned()),
         creditor_identifier: Some("DE98ZZZ09999999999".to_owned()),
         debited_account: Some("DE89370400440532013001".to_owned()), // last digit wrong
-    }));
+    });
     let report = profiles::XRECHNUNG.validate(&inv);
     assert!(!report.has("BR-DE-30"));
     assert!(!report.has("BR-DE-31"));
@@ -532,11 +620,11 @@ fn direct_debit_requires_its_own_terms_and_a_real_iban() {
     assert!(report.is_valid(), "{report}");
 
     // Correct the checksum and the warning goes.
-    inv.payment.as_mut().unwrap().means = Some(PaymentMeans::DirectDebit(DirectDebit {
+    inv.payment.as_mut().unwrap().direct_debit = Some(DirectDebit {
         mandate_reference: Some("MANDATE-1".to_owned()),
         creditor_identifier: Some("DE98ZZZ09999999999".to_owned()),
         debited_account: Some("DE89370400440532013000".to_owned()),
-    }));
+    });
     assert!(!profiles::XRECHNUNG.validate(&inv).has("BR-DE-20"));
 }
 
@@ -942,9 +1030,9 @@ fn stranded_sub_invoice_lines_are_a_finding() {
 fn the_documented_profile_check_counts_are_measured() {
     let documented = [
         (&profiles::EN16931, 227),
-        (&profiles::XRECHNUNG, 282),
-        (&profiles::XRECHNUNG_CVD, 290),
-        (&profiles::XRECHNUNG_EXTENSION, 296),
+        (&profiles::XRECHNUNG, 283),
+        (&profiles::XRECHNUNG_CVD, 291),
+        (&profiles::XRECHNUNG_EXTENSION, 297),
         (&profiles::PEPPOL_BIS_3, 294),
     ];
     let mut wrong = Vec::new();

@@ -32,7 +32,7 @@ opened. The [CLI page](@/docs/cli.md) covers every subcommand.
 
 ```toml
 [dependencies]
-en16931 = "0.14"
+en16931 = "0.15"
 rust_decimal = "1"
 ```
 
@@ -42,7 +42,7 @@ async, no `unsafe`; it builds for `wasm32`.
 For reading or writing UBL, CII or ZUGFeRD, add the syntax layer:
 
 ```toml
-en16931-formats = { version = "0.14", features = ["ubl", "cii"] }
+en16931-formats = { version = "0.15", features = ["ubl", "cii"] }
 ```
 
 ## Build a first invoice
@@ -194,7 +194,7 @@ See [syntaxes](@/docs/syntaxes.md) for reading, writing and converting, and
 ## See also
 
 - **[The semantic model](@/docs/model.md)** — business terms, the ten data types, and why amounts are not `f64`.
-- **[Validation](@/docs/validation.md)** — the 338 rules, severity, tolerance regimes, and reports you can store and diff.
+- **[Validation](@/docs/validation.md)** — the 368 rules, severity, tolerance regimes, and reports you can store and diff.
 - **[Profiles](@/docs/profiles.md)** — XRechnung, Peppol BIS Billing 3.0, CIUS versus Extension.
 - **[Syntaxes](@/docs/syntaxes.md)** — UBL 2.1 and UN/CEFACT CII, both directions.
 - **[Conformance](@/docs/conformance.md)** — what is measured, and against whose artefacts.

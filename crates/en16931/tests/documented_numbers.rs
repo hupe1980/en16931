@@ -21,6 +21,7 @@ fn every_number_the_documentation_quotes_is_the_one_the_code_produces() {
         .chain(
             en16931::profiles::ALL
                 .iter()
+                .chain(en16931::profiles::ZUGFERD)
                 .flat_map(|p| p.extra_rules.iter().map(|r| r.id.as_str())),
         )
         .collect();
@@ -219,6 +220,9 @@ fn the_family_table_partitions_the_registry() {
         ("BR-CO-", "| `BR-CO-*` | <N> |"),
         ("BR-CL-", "| `BR-CL-*` | <N> |"),
         ("BR-TMP-", "| `BR-TMP-*` | <N> |"),
+        ("BR-FXEXT-", "| `BR-FXEXT-*` | <N> |"),
+        ("FX-SCH-", "| `FX-SCH-*` | <N> |"),
+        ("UBL-CR-", "| `UBL-CR-*` | <N> |"),
         ("EN-", "| `EN-*` | <N> |"),
     ];
     /// Everything left over: `BR-01`…`BR-65` and the nine VAT category families.
@@ -230,6 +234,7 @@ fn the_family_table_partitions_the_registry() {
         .chain(
             en16931::profiles::ALL
                 .iter()
+                .chain(en16931::profiles::ZUGFERD)
                 .flat_map(|p| p.extra_rules.iter().map(|r| r.id.as_str())),
         )
         .collect();

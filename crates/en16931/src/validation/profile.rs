@@ -225,7 +225,11 @@ pub mod terms {
         read: |inv| {
             vec![(
                 Path::group(Group::Payment),
-                inv.payment.as_ref().map(|_| "present".to_owned()),
+                // BT-83 alone is no instruction: CII writes it elsewhere.
+                inv.payment
+                    .as_ref()
+                    .filter(|p| !p.is_reference_only())
+                    .map(|_| "present".to_owned()),
             )]
         },
     };
@@ -369,21 +373,30 @@ pub struct ArtefactRef {
     pub authority: &'static str,
     /// The repository the artefact lives in, without the host.
     pub repo: &'static str,
-    /// The release tag fetched, verbatim.
+    /// The release tag fetched, or the commit where there is none, verbatim.
     pub git_ref: &'static str,
 }
 
 impl fmt::Display for ArtefactRef {
-    /// Authority and tag, without the repository.
+    /// Authority and tag, without the repository; a commit by its first twelve
+    /// digits.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} {}", self.authority, self.git_ref)
+        let commit =
+            self.git_ref.len() == 40 && self.git_ref.bytes().all(|b| b.is_ascii_hexdigit());
+        let short = if commit {
+            &self.git_ref[..12]
+        } else {
+            self.git_ref
+        };
+        write!(f, "{} {short}", self.authority)
     }
 }
 
 /// Which of the core rules a [`Profile`] runs.
 ///
-/// Every EN 16931 profile runs all of them. ZUGFeRD MINIMUM and BASIC WL are
-/// not EN 16931 invoices (no lines), so they name the rules that apply and
+/// Every EN 16931 profile runs all of them, and ZUGFeRD EXTENDED all but those
+/// FeRD drops or replaces. ZUGFeRD MINIMUM and BASIC WL are not EN 16931
+/// invoices (no lines), so they name the rules that apply.
 /// [`Profile::left_out`] names the rest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Core {
@@ -391,6 +404,9 @@ pub enum Core {
     All,
     /// Only these core rules, by id.
     Only(&'static [&'static str]),
+    /// Every core rule but these: an extension's authority drops them, or puts
+    /// a rule of its own in their place ([`Profile::extra_rules`]).
+    Except(&'static [&'static str]),
 }
 
 impl Core {
@@ -402,6 +418,7 @@ impl Core {
         match self {
             Self::All => true,
             Self::Only(ids) => ids.contains(&id),
+            Self::Except(ids) => !ids.contains(&id),
         }
     }
 }
@@ -434,7 +451,7 @@ pub struct Profile {
     pub restrictions: &'static [Restriction],
     /// Conditional rules beyond the core set.
     pub extra_rules: &'static [&'static Rule],
-    /// Which core rules run: [`Core::All`] for every EN 16931 profile.
+    /// Which core rules run.
     pub core: Core,
     /// Extension groups this profile can represent. `EN-EXT-01` warns about
     /// extension data outside this list.
@@ -455,14 +472,25 @@ impl Profile {
     /// `rules_checked()` is [`check_ids`](Self::check_ids)`().count()`.
     #[must_use]
     pub fn validate(&self, invoice: &Invoice) -> ValidationReport {
+        self.validate_as(invoice, super::Binding::Both)
+    }
+
+    /// [`validate`](Self::validate) under one syntax's assertions.
+    pub(crate) fn validate_as(
+        &self,
+        invoice: &Invoice,
+        binding: super::Binding,
+    ) -> ValidationReport {
         let core = self.core;
+        let all = matches!(core, Core::All);
         let mut report = validate_with_all(
             invoice,
             super::rules::CORE
                 .iter()
                 .copied()
-                .filter(move |r| core.runs(r.id.as_str())),
+                .filter(move |r| all || core.runs(r.id.as_str())),
             self.extra_rules,
+            binding,
         );
 
         // `EN-EXT-01` depends on the target: withdraw its finding (not the
@@ -475,6 +503,12 @@ impl Profile {
             .all(|g| self.extensions.contains(g))
         {
             report.findings.retain(|f| f.rule != "EN-EXT-01");
+        }
+        if self
+            .extensions
+            .contains(&crate::extensions::SUB_INVOICE_LINES)
+        {
+            report.findings.retain(|f| f.rule != "UBL-CR-646");
         }
 
         let mut findings = Vec::new();
@@ -564,11 +598,12 @@ impl Profile {
     /// False exactly for a [`Core::Only`] selection (ZUGFeRD MINIMUM, BASIC WL).
     #[must_use]
     pub fn is_en16931_invoice(&self) -> bool {
-        matches!(self.core, Core::All)
+        !matches!(self.core, Core::Only(_))
     }
 
     /// The core rules this profile does not run, in registry order. Empty for
-    /// every EN 16931 profile.
+    /// every EN 16931 profile but ZUGFeRD EXTENDED, whose authority replaces
+    /// some.
     #[must_use]
     pub fn left_out(&self) -> Vec<&'static str> {
         super::rules::CORE

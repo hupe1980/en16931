@@ -13,7 +13,7 @@ use en16931::billing_adapter::{SeamError, from_billing};
 use en16931::bt::{BtId, Group, Path};
 use en16931::invoice::{
     Code, Contact, CreditTransfer, Delivery, DocumentAllowanceCharge, Party, PaymentInstructions,
-    PaymentMeans, PostalAddress, VatBreakdown,
+    PostalAddress, VatBreakdown,
 };
 use en16931::{
     AdvancePayment, Date, DocumentKind, EarlyPaymentDiscount, Identifier, Invoice, InvoiceAmount,
@@ -104,10 +104,10 @@ fn header() -> Invoice {
     });
     inv.payment = Some(PaymentInstructions {
         means_code: Some(Code::new("58")),
-        means: Some(PaymentMeans::CreditTransfer(vec![CreditTransfer {
+        credit_transfers: vec![CreditTransfer {
             account_identifier: Some("DE89370400440532013000".to_owned()),
             ..Default::default()
-        }])),
+        }],
         ..Default::default()
     });
     inv

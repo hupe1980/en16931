@@ -290,7 +290,7 @@ fn zugferd_basic_and_extended_are_received() {
         );
         let rule_set = got.report_declared.rule_set.as_ref().expect("ran");
         assert_eq!(rule_set.profile, p.id);
-        assert!(rule_set.left_out.is_empty());
+        assert_eq!(rule_set.left_out, p.left_out());
     }
 }
 
@@ -321,8 +321,8 @@ fn minimum_and_basic_wl_are_undefined() {
     }
 }
 
-/// The ZUGFeRD corpus's MINIMUM and BASIC WL samples have no fatal finding and
-/// are Undefined.
+/// The ZUGFeRD corpus's MINIMUM and BASIC WL samples are Undefined, but for one
+/// with a fatal finding.
 #[cfg(feature = "zugferd")]
 #[test]
 fn the_corpus_minimum_and_basic_wl_samples_are_undefined() {
@@ -350,6 +350,13 @@ fn the_corpus_minimum_and_basic_wl_samples_are_undefined() {
             .iter()
             .flat_map(|s| s.fatal().map(|f| f.rule.clone()))
             .collect();
+        // An intra-community supply without a delivery date or country (`BR-IC-11`,
+        // `BR-IC-12`): FeRD's rules for BASIC WL refuse it too.
+        if path.ends_with("correct/FNFE-factur-x-examples/Facture_UE_BASICWL.pdf") {
+            assert_eq!(fatal, ["BR-IC-11", "BR-IC-12"]);
+            assert_eq!(r.recommendation, Recommendation::Reject);
+            continue;
+        }
         assert!(fatal.is_empty(), "{}: {fatal:?}", path.display());
         assert_eq!(
             r.recommendation,
@@ -360,10 +367,10 @@ fn the_corpus_minimum_and_basic_wl_samples_are_undefined() {
         );
         seen.push(path);
     }
-    // 11 under `correct/`, 3 credit notes under `fail/` (type code, not totals).
+    // 10 under `correct/`, 3 credit notes under `fail/` (type code, not totals).
     assert_eq!(
         seen.len(),
-        14,
+        13,
         "the corpus's MINIMUM / BASIC WL samples: {seen:#?}"
     );
 }
@@ -408,7 +415,7 @@ fn the_zugferd_corpus_is_received() {
             );
         }
     }
-    assert_eq!((accept, reject, undefined), (81, 56, 14));
+    assert_eq!((accept, reject, undefined), (81, 57, 13));
     common::assert_page_states(
         "zugferd.md",
         &[
@@ -1016,4 +1023,94 @@ fn a_quantity_at_the_decimal_limit_is_rejected_not_a_panic() {
         "{:?}",
         got.reasons
     );
+}
+
+/// Under EXTENDED a line labelled `GROUP` or `INFORMATION` is a grouping line,
+/// with what it states; under any other profile it is an invoice line, and the
+/// totals that leave it out are wrong.
+#[test]
+fn a_grouping_line_is_one_only_under_extended() {
+    let labelled = [("G", "", "GROUP"), ("I", "G", "INFORMATION")];
+    let lines = xrechnung().lines.len();
+
+    let xml = common::with_grouping_lines(xrechnung(), profiles::ZUGFERD_EXTENDED_ID, labelled);
+    let read = en16931_formats::read(xml.as_bytes()).expect("readable");
+    assert_eq!(read.invoice.lines.len(), lines);
+    let kept: Vec<_> = read
+        .invoice
+        .extensions
+        .grouping_lines
+        .iter()
+        .map(|g| (g.id.as_str(), g.parent.as_deref(), g.subtype.as_str()))
+        .collect();
+    assert_eq!(
+        kept,
+        [("G", None, "GROUP"), ("I", Some("G"), "INFORMATION")]
+    );
+    let first = &read.invoice.lines[0];
+    for g in &read.invoice.extensions.grouping_lines {
+        assert_eq!(g.net_amount, Some(first.net_amount));
+        assert_eq!(g.before, 0);
+    }
+
+    for bt24 in [profiles::EN16931.specification_id, XOEV] {
+        let xml = common::with_grouping_lines(xrechnung(), bt24, labelled);
+        let read = en16931_formats::read(xml.as_bytes()).expect("readable");
+        assert!(read.invoice.extensions.grouping_lines.is_empty(), "{bt24}");
+        assert_eq!(read.invoice.lines.len(), lines + 2, "{bt24}");
+        let report = en16931::validate(&read.invoice);
+        assert!(report.has("BR-CO-10"), "{bt24}: {report}");
+    }
+}
+
+/// Two VAT totals in the invoice currency reject the document in both syntaxes
+/// under every profile, naming the rule and the ignored amount; one in each of
+/// the invoice and the accounting currency is what the standard allows.
+#[test]
+fn a_second_vat_total_in_one_currency_rejects() {
+    for bt24 in [
+        profiles::EN16931.specification_id,
+        XOEV,
+        profiles::PEPPOL_BIS_3.specification_id,
+    ] {
+        let inv = declaring(bt24);
+        assert!(inv.totals.vat_total_accounting.is_some(), "BT-111 is there");
+        let currency = inv.currency.as_ref().expect("BT-5").as_str();
+        for (syntax, before, further) in [
+            (
+                Syntax::Ubl,
+                "<cac:LegalMonetaryTotal>",
+                format!(
+                    "<cac:TaxTotal><cbc:TaxAmount currencyID=\"{currency}\">99.99\
+                     </cbc:TaxAmount></cac:TaxTotal>"
+                ),
+            ),
+            (
+                Syntax::Cii,
+                "<ram:GrandTotalAmount>",
+                format!("<ram:TaxTotalAmount currencyID=\"{currency}\">99.99</ram:TaxTotalAmount>"),
+            ),
+        ] {
+            let once = String::from_utf8(xml(&inv, syntax)).expect("UTF-8");
+            let repeats = |xml: &str| -> Vec<_> {
+                en16931_formats::read(xml.as_bytes())
+                    .expect("readable")
+                    .entries
+                    .into_iter()
+                    .filter(|e| e.value.as_deref() == Some("99.99") || e.kind == Kind::Duplicate)
+                    .collect()
+            };
+            assert_eq!(repeats(&once), [], "{bt24} {syntax}");
+            let twice = once.replacen(before, &format!("{further}{before}"), 1);
+            assert_ne!(once, twice, "{syntax} has {before}");
+            let found = repeats(&twice);
+            assert_eq!(found.len(), 1, "{bt24} {syntax}: {found:#?}");
+            assert_eq!(found[0].value.as_deref(), Some("99.99"));
+            assert_eq!(found[0].rule.as_deref(), Some("BR-CO-15"));
+            let received = receive(twice.as_bytes(), &Policy::default());
+            let layer = &received.report_declared.schema;
+            assert_eq!(layer.validity, Validity::Invalid, "{bt24} {syntax}");
+            assert_eq!(received.recommendation, Recommendation::Reject);
+        }
+    }
 }

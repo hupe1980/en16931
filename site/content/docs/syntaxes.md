@@ -12,7 +12,7 @@ CEN/TS 16931-2 names two mandatory syntaxes, and a receiver must accept both:
   both, with the kind in BT-3.
 
 `en16931-formats` binds the semantic model to both, in both directions, and
-re-implements none of the 338 business rules: `en16931` decides whether an
+re-implements none of the 368 business rules: `en16931` decides whether an
 invoice is *correct*, this crate what it looks like *on the wire*.
 
 ## Which Cargo features to enable
@@ -54,7 +54,7 @@ knows it, the value, the artefact rule it cites and, where known, a hint:
 | `Missing` | a term the model requires that the document does not carry — no `ram:CalculatedAmount` in a VAT breakdown; the field holds a placeholder |
 | `Duplicate` | a second occurrence of an element the schema (or a CEN syntax rule) allows once; the first is read |
 | `Repeated` | the same, where CEN publishes the rule as a warning |
-| `Schema` | a spelling the schema does not admit, read anyway; writing, a required element the model lacks |
+| `Schema` | an element out of place, unknown to the schema or absent from it, or a breach of one of CEN's fatal syntax rules, read anyway; writing, a required element the model lacks |
 | `Unreadable` | the bytes are not an invoice at all — not well-formed, an encoding refused, nested too deep, a PDF refused |
 | `Container` | a hybrid PDF's metadata disagrees with its payload without changing what it declares |
 | `Ambiguous` | the PDF's XMP profile and the payload's BT-24 disagree |
@@ -68,6 +68,12 @@ knows it, the value, the artefact rule it cites and, where known, a hint:
 placeholder and a `Missing` entry (`BG-23[0]/BT-117`), so `receive` rejects it;
 a number that does not parse is `Malformed`, never zero. What is required
 follows the declared profile: ZUGFeRD MINIMUM lawfully has no BT-106.
+
+**The schema is checked, not only read past.** The order, the unknown and the
+missing elements come from the generated tables, and every fatal `UBL-*` and
+`CII-*` rule CEN publishes is checked, except those no document can break. A
+Factur-X / ZUGFeRD payload is held to FeRD's schema instead: it may repeat a
+preceding invoice, and in EXTENDED a price with a type or a contact.
 
 **Peppol BIS adds 120 "exactly one" rules** for UBL (`PEPPOL-EN16931-R141` …
 `R276`, generated from Peppol's Schematron). They run when a document declares

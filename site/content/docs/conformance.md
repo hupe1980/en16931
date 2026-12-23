@@ -1,13 +1,59 @@
 +++
 title = "Conformance and performance"
 weight = 9
-description = "EN 16931 conformance, measured: CEN's and Peppol's unit tests, KoSIT's mutation suite, 59 published invoices, 500 documents round-tripped, benchmarks."
+description = "EN 16931 conformance, measured: KoSIT's validator, FeRD's ZUGFeRD 2.6 rules, CEN's and Peppol's unit tests, KoSIT's mutation suite, 59 published invoices."
 +++
 
 The hand-written rules are checked against the authorities' own test suites, at
 pinned releases, on every change. Every suite summary below is the suite's
 output, and every count in the prose is asserted by the suite that measures it;
 benchmark timings are measured, not asserted.
+
+## KoSIT's validator
+
+`tests/kosit_gate.rs` runs KoSIT's validator 1.6.3 with its XRechnung
+configuration `v2026-08-31` in a container without network, and compares its
+verdict with `receive`'s:
+
+| Documents | Agreement |
+|---|---|
+| every XRechnung document of the corpus | 195 accepted and 213 rejected by both; 4 differ |
+| 1 183 changed copies of a complete UBL invoice, one per element or attribute | none differs |
+| 1 172 changed copies of the same invoice in CII | 5 kinds of change are rejected here only |
+| 340 documents written from 167 proofs | KoSIT accepts all |
+
+Copies on which KoSIT's validator stops with a processing error are not counted.
+A breach of each of CEN's fatal syntax rules is compared the same way.
+
+The 4 documents are KoSIT's own CII test instances whose BT-112 leaves the VAT
+out. `BR-CO-15` rejects them here; CEN's CII assertion passes when
+BT-112 = BT-109. The 5 kinds are an attachment without `@mimeCode` or without
+`@filename` (CEN's rules are newer than the artefact KoSIT ships), a date in an
+unknown format, a preceding invoice's date that is no calendar date, and missing
+payment terms, which `BR-CO-25` asks for and CEN's CII binding tests only on
+terms that exist.
+
+An unlisted difference fails the build, and so does a listed one that is gone.
+
+## FeRD's rules for ZUGFeRD 2.6
+
+`tests/ferd_gate.rs` does the same with FeRD's Schematron for ZUGFeRD 2.6 /
+Factur-X, on every profile from MINIMUM to EXTENDED:
+
+| Documents | Agreement |
+|---|---|
+| 122 official samples of ZUGFeRD 2.5.2 and 2.6 as XML, and 122 as PDF | accepted, but for 4 that declare XRechnung and break its rules |
+| 2 921 copies with one amount, category or line type changed | 2 kinds of change differ; 10 copies sit on the limit |
+| 116 PDFs of the ZUGFeRD 2 community corpus | agree, but for 4 rules |
+| 370 payloads written by `zugferd::payload` | valid against FeRD's schema; one uses VAT category `B`, which FeRD's list lacks |
+
+FeRD's assertions sum in binary floating point, so a total exactly as far off as
+the tolerance allows is refused there and accepted here: the 10 copies.
+
+Three of FeRD's fatal EXTENDED rules are not checked: `BR-FXEXT-12`, which
+`BR-FXEXT-08` implies; `BR-FXEXT-27`, a code list on an item attribute no term
+maps; and `BR-FXEXT-CII-DT-097a`, whose pattern contradicts its text. FeRD's
+`FX-SCH-*` rules on elements EN 16931 has no term for are not checked either.
 
 ## CEN's unit tests
 
@@ -64,8 +110,8 @@ fails the build as a new one would. Two causes:
   `<cac:BillingReference/>`, `<cac:InvoicePeriod/>`. The model has no third
   state: an address with no fields is an absent address.
 - UBL permits two `cac:TaxTotal` elements in the same currency with different
-  amounts. BT-110 is one field, so `BR-CO-15` is satisfied by whichever value
-  was read. Peppol's `R053`, a syntax rule about element counts, catches this.
+  amounts. BT-110 is one field: the rules see the first, and the reader reports
+  the second as a duplicate, which makes the document invalid.
 
 ## Peppol's unit tests
 
@@ -192,12 +238,12 @@ case must keep the value, invent none, or be reported:
 
 ```text
 reader sweep
-  UBL invoice:            680
-  CII invoice:            650
-  UBL credit note:        675
-  CII credit note:        641
-  cases:                 2646  (value, currency and absence of every element)
-  excused:                 18  (each with its reason)
+  UBL invoice:            693
+  CII invoice:            664
+  UBL credit note:        688
+  CII credit note:        655
+  cases:                 2700  (value, currency and absence of every element)
+  excused:                  3  (each with its reason)
   silent:                   0
 ```
 
@@ -228,7 +274,9 @@ A change that loses a file, or makes a refused one extract, fails naming it.
 | `itplr-kosit/xrechnung-schematron` | tag `v2.6.0`, commit `217c6cbf8ac9a99d780cefb4f044b2c2778d4744`. Its changelog says *"compatible with XRechnung 3.0"* |
 | `itplr-kosit/validator-configuration-xrechnung` | tag `v2026-08-31`, commit `b436fc4bf05ad501ab5cbb4a53fdffee3d4e18be` |
 | `OpenPEPPOL/peppol-bis-invoice-3` | BIS Billing tag `3.1.0`, commit `35f81dfd97a01043af84e4c546686fd6ff824877` (published 2026-11-23, mandatory from 2027-02-22) |
-| `ZUGFeRD/corpus` | commit `02d4b5684738cb2d9faac2cec6599dc0e86c16d5` (Apache-2.0) |
+| `itplr-kosit/validator` | release `v1.6.3`, by the SHA-256 of its jar |
+| `ZUGFeRD/mustangproject` | commit `15b7a0b2cdd2d494dbb32f723d553a01d236a513` (Apache-2.0), for FeRD's ZUGFeRD 2.6 Schematron, schemas and samples |
+| `ZUGFeRD/corpus` | commit `031269e9c4f15dc1ce79da7e4b3f7dd5d294f059` (Apache-2.0) |
 | OASIS UBL 2.1 (`docs.oasis-open.org`) | archive SHA-256 `60b80d76394a8a2add90723ecb8e0e2e9d826775de9749df37a72d60703f86ed` — the schemas the UBL schema gate validates against |
 
 Pins are releases — the tag where there is one, the commit otherwise — never a
@@ -257,30 +305,29 @@ produces. See [contributing](@/docs/contributing.md#the-documentation-is-tested)
 ## Validation benchmarks
 
 ```text
-validate/core/5                      1.50 µs      ← the 5-line invoice
-validate/core/1000                 137.4  µs      ← linear in line count
-profile/EN 16931/5                   1.57 µs
-profile/XRechnung 3.0/5              6.30 µs
-profile/XRechnung 3.0 Extension/5    5.05 µs
+validate/core/5                      1.53 µs      ← the 5-line invoice
+validate/core/1000                 129.6  µs      ← linear in line count
+profile/EN 16931/5                   1.55 µs
+profile/XRechnung 3.0/5              3.82 µs
+profile/XRechnung 3.0 Extension/5    4.23 µs
 ```
 
 `cargo bench`, on the maintainer's machine — the order of magnitude matters, not
 the digits.
 
-The Extension is faster than the CIUS it extends because its documents trip
-fewer rules, and findings cost more than predicates. `en16931` builds for
-`wasm32-unknown-unknown`, so validation can run in the browser.
+`en16931` builds for `wasm32-unknown-unknown`, so validation can run in the
+browser.
 
 ## Read, write and convert benchmarks
 
 ```text
-read/ubl/5              21.4 µs        write/ubl/5             67.5 µs
-read/cii/5              26.5 µs        write/cii/5             65.6 µs
-read/ubl/100           222 µs
-read/cii/100           307 µs
-read/ubl/1000            2.33 ms       write/ubl/1000          21.2 ms
-read/cii/1000            2.92 ms       write/cii/1000          10.0 ms
-convert/ubl-to-cii     158 µs          convert/cii-to-ubl     213 µs
+read/ubl/5              92.5 µs        write/ubl/5             72.7 µs
+read/cii/5              99.7 µs        write/cii/5             57.3 µs
+read/ubl/100           940 µs
+read/cii/100             1.23 ms
+read/ubl/1000            9.78 ms       write/ubl/1000           8.38 ms
+read/cii/1000           12.1 ms        write/cii/1000           6.18 ms
+convert/ubl-to-cii     155 µs          convert/cii-to-ubl     184 µs
 ```
 
 `cargo bench -p en16931-formats --all-features`, on the maintainer's machine —

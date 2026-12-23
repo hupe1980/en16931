@@ -6,7 +6,7 @@ use core::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Profile {
-    /// Booking aid: totals only, no lines. Not an EN 16931 invoice.
+    /// Booking aid: four totals, no lines. Not an EN 16931 invoice.
     Minimum,
     /// "Basic without lines". Not an EN 16931 invoice.
     BasicWl,

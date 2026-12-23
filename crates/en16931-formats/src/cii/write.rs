@@ -252,11 +252,15 @@ pub(crate) fn write_as(inv: &Invoice, flavour: Flavour) -> Written {
             Entry::new(
                 Kind::Dropped,
                 "ram:ApplicableHeaderTradeSettlement",
-                "the CII binding does not write this XRechnung Extension group yet",
+                "the CII binding does not write third-party payments",
             )
             .term("BG-DEX-09")
             .hint("UBL carries it; write UBL"),
         );
+    }
+
+    if let Some(e) = crate::xml::hierarchy_entry(inv, "ram:IncludedSupplyChainTradeLineItem") {
+        x.note(e);
     }
 
     // ---- 3. the transaction ---------------------------------------------
@@ -284,6 +288,15 @@ fn agreement(x: &mut Xml, inv: &Invoice) {
         }
         party(x, "ram:SellerTradeParty", &inv.seller, true);
         party(x, "ram:BuyerTradeParty", &inv.buyer, false);
+        for (term, value) in [
+            ("BT-32", &inv.buyer.tax_registration),
+            ("BT-33", &inv.buyer.additional_legal_information),
+        ] {
+            if let Some(e) = crate::xml::not_the_buyers("ram:BuyerTradeParty", term, value.as_ref())
+            {
+                x.note(e);
+            }
+        }
         if let Some(t) = &inv.tax_representative {
             x.group("ram:SellerTaxRepresentativeTradeParty", |x| {
                 if let Some(n) = &t.name {
@@ -426,7 +439,7 @@ fn party(x: &mut Xml, wrapper: &str, p: &Party, seller: bool) {
                 x.leaf("ram:ID", &[("schemeID", "VA")], v);
             });
         }
-        if let Some(t) = &p.tax_registration {
+        if let Some(t) = p.tax_registration.as_ref().filter(|_| seller) {
             // `FC`, not `VA`: BT-32 is a non-VAT registration.
             x.group("ram:SpecifiedTaxRegistration", |x| {
                 x.leaf("ram:ID", &[("schemeID", "FC")], t);
@@ -538,7 +551,7 @@ fn settlement(x: &mut Xml, inv: &Invoice, ccy: &str, flavour: Flavour) {
     });
     x.group_required("ram:ApplicableHeaderTradeSettlement", |x| {
         if let Some(p) = &inv.payment
-            && let Some(PaymentMeans::DirectDebit(d)) = &p.means
+            && let Some(d) = &p.direct_debit
             && let Some(c) = &d.creditor_identifier
         {
             x.leaf("ram:CreditorReferenceID", &[], c);
@@ -574,7 +587,15 @@ fn settlement(x: &mut Xml, inv: &Invoice, ccy: &str, flavour: Flavour) {
         if let Some(p) = &inv.payment {
             payment_means(x, p);
         }
-        for (i, b) in inv.vat_breakdown.iter().enumerate() {
+        let (left_out, breakdown): (Vec<_>, Vec<_>) = inv
+            .vat_breakdown
+            .iter()
+            .enumerate()
+            .partition(|(_, b)| crate::xml::leaves_out(inv, b, crate::xml::UNUSED_IN_CII));
+        for (i, _) in left_out {
+            x.note(crate::xml::left_out_entry("ram:ApplicableTradeTax", i));
+        }
+        for (i, (_, b)) in breakdown.into_iter().enumerate() {
             x.group("ram:ApplicableTradeTax", |x| {
                 x.leaf("ram:CalculatedAmount", &[], &amt(b.tax_amount));
                 x.leaf("ram:TypeCode", &[], "VAT");
@@ -584,7 +605,14 @@ fn settlement(x: &mut Xml, inv: &Invoice, ccy: &str, flavour: Flavour) {
                 x.leaf("ram:BasisAmount", &[], &amt(b.taxable_amount));
                 x.leaf("ram:CategoryCode", &[], b.category.as_str());
                 if let Some(c) = &b.exemption_reason_code {
-                    x.leaf("ram:ExemptionReasonCode", &[], c.as_str());
+                    // CEN compares the code without regard to case; FeRD's list
+                    // has it in capitals.
+                    match flavour {
+                        Flavour::D16b => x.leaf("ram:ExemptionReasonCode", &[], c.as_str()),
+                        Flavour::FacturX => {
+                            x.leaf("ram:ExemptionReasonCode", &[], &c.as_str().to_uppercase());
+                        }
+                    }
                 }
                 // BT-7 and BT-8 sit on the tax breakdown. BT-8 may repeat if
                 // identical (`CII-SR-462`); BT-7 only once in the document
@@ -636,10 +664,7 @@ fn settlement(x: &mut Xml, inv: &Invoice, ccy: &str, flavour: Flavour) {
             });
         }
         // BT-89 lives in the payment terms too, so it alone is reason to write them.
-        let mandate = inv.payment.as_ref().and_then(|p| match &p.means {
-            Some(PaymentMeans::DirectDebit(dd)) => dd.mandate_reference.as_ref(),
-            _ => None,
-        });
+        let mandate = inv.payment.as_ref().and_then(|p| p.mandate_reference());
         if inv.payment_terms.is_some() || inv.due_date.is_some() || mandate.is_some() {
             x.group("ram:SpecifiedTradePaymentTerms", |x| {
                 if let Some(t) = &inv.payment_terms {
@@ -745,43 +770,17 @@ fn period(x: &mut Xml, wrapper: &str, p: &Period, what: &str) {
 
 fn payment_means(x: &mut Xml, p: &PaymentInstructions) {
     // BG-17 is 0..n but `ram:PayeePartyCreditorFinancialAccount` is 0..1 in
-    // `ram:SpecifiedTradeSettlementPaymentMeans`, so each account gets its own
-    // payment-means element.
-    let head = |x: &mut Xml| {
-        if let Some(c) = &p.means_code {
-            x.leaf("ram:TypeCode", &[], c.as_str());
-        }
-        if let Some(t) = &p.means_text {
-            x.leaf("ram:Information", &[], t);
-        }
-    };
-    if let Some(PaymentMeans::CreditTransfer(ts)) = &p.means
-        && !ts.is_empty()
-    {
-        for t in ts {
-            x.group("ram:SpecifiedTradeSettlementPaymentMeans", |x| {
-                head(x);
-                if let Some(a) = &t.account_identifier {
-                    x.group("ram:PayeePartyCreditorFinancialAccount", |x| {
-                        x.leaf("ram:IBANID", &[], a);
-                        if let Some(n) = &t.account_name {
-                            x.leaf("ram:AccountName", &[], n);
-                        }
-                    });
-                }
-                if let Some(p) = &t.provider_identifier {
-                    x.group("ram:PayeeSpecifiedCreditorFinancialInstitution", |x| {
-                        x.leaf("ram:BICID", &[], p);
-                    });
-                }
-            });
-        }
-        return;
-    }
-    x.group("ram:SpecifiedTradeSettlementPaymentMeans", |x| {
-        head(x);
-        match &p.means {
-            Some(PaymentMeans::Card(c)) => {
+    // `ram:SpecifiedTradeSettlementPaymentMeans`: each further account gets its
+    // own, repeating BT-81 and BT-82.
+    for i in 0..p.credit_transfers.len().max(1) {
+        x.group("ram:SpecifiedTradeSettlementPaymentMeans", |x| {
+            if let Some(c) = &p.means_code {
+                x.leaf("ram:TypeCode", &[], c.as_str());
+            }
+            if let Some(t) = &p.means_text {
+                x.leaf("ram:Information", &[], t);
+            }
+            if let Some(c) = p.card.as_ref().filter(|_| i == 0) {
                 x.group("ram:ApplicableTradeSettlementFinancialCard", |x| {
                     if let Some(n) = &c.primary_account_number {
                         x.leaf("ram:ID", &[], n);
@@ -791,17 +790,34 @@ fn payment_means(x: &mut Xml, p: &PaymentInstructions) {
                     }
                 });
             }
-            Some(PaymentMeans::DirectDebit(d)) => {
-                if let Some(a) = &d.debited_account {
-                    x.group("ram:PayerPartyDebtorFinancialAccount", |x| {
-                        x.leaf("ram:IBANID", &[], a);
-                    });
-                }
+            if i == 0
+                && let Some(a) = p
+                    .direct_debit
+                    .as_ref()
+                    .and_then(|d| d.debited_account.as_ref())
+            {
+                x.group("ram:PayerPartyDebtorFinancialAccount", |x| {
+                    x.leaf("ram:IBANID", &[], a);
+                });
             }
-            // An empty credit-transfer list: one bare payment-means element.
-            Some(PaymentMeans::CreditTransfer(_)) | None => {}
-        }
-    });
+            let Some(t) = p.credit_transfers.get(i) else {
+                return;
+            };
+            if let Some(a) = &t.account_identifier {
+                x.group("ram:PayeePartyCreditorFinancialAccount", |x| {
+                    x.leaf("ram:IBANID", &[], a);
+                    if let Some(n) = &t.account_name {
+                        x.leaf("ram:AccountName", &[], n);
+                    }
+                });
+            }
+            if let Some(p) = &t.provider_identifier {
+                x.group("ram:PayeeSpecifiedCreditorFinancialInstitution", |x| {
+                    x.leaf("ram:BICID", &[], p);
+                });
+            }
+        });
+    }
 }
 
 // ---------------------------------------------------------------------------

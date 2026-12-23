@@ -1,7 +1,7 @@
 +++
 title = "ZUGFeRD and Factur-X"
 weight = 6
-description = "Extract CII from ZUGFeRD and Factur-X PDFs in Rust, embed a validated invoice into PDF/A-3, check XMP against the payload, and classify MINIMUM and BASIC WL."
+description = "Extract and validate the XML of ZUGFeRD 2.6 and Factur-X PDFs in Rust, MINIMUM to EXTENDED, and embed a validated invoice into PDF/A-3."
 +++
 
 ZUGFeRD (Germany) and Factur-X (France) are one format under two names: a
@@ -99,8 +99,8 @@ can check a file before it leaves with `en16931 inspect invoice.pdf`.
 
 The payload is read against the schema of the profile it declares. Where the
 Factur-X / ZUGFeRD schema allows more than D16B — several preceding invoices
-(BG-3), since Factur-X 1.0.07 / ZUGFeRD 2.3 — a hybrid in a Factur-X profile is
-read whole. XRechnung, and a payload whose profile is not known, are held to
+(BG-3), since Factur-X 1.0.07 / ZUGFeRD 2.3 — a document in a Factur-X profile
+is read whole. XRechnung, and a payload whose profile is not known, are held to
 D16B: a second BG-3 is a duplicate there.
 
 ## Which ZUGFeRD profiles are EN 16931 invoices?
@@ -110,7 +110,7 @@ are accounting aids, not invoices.
 
 ```rust
 match got.profile.is_en16931_invoice() {
-    IsInvoice::Yes     => { /* the 338 rules apply */ }
+    IsInvoice::Yes     => { /* every core rule applies, or FeRD's own */ }
     IsInvoice::No(why) => println!("not an invoice: {why}"),  // names BR-16
     IsInvoice::Unknown => { /* unrecognised — do not guess */ }
 }
@@ -123,20 +123,43 @@ An unrecognised profile is `Unknown`, never the core model by default.
 
 | Profile | Rules that run | Recommendation when none is fatal |
 |---|---|---|
-| MINIMUM | `BR-CO-15` — the one core rule its terms carry | *undefined* |
-| BASIC WL | `BR-CO-11` … `BR-CO-16` | *undefined* |
+| MINIMUM | the 22 core rules FeRD keeps for its terms | *undefined* |
+| BASIC WL | the 147 core rules FeRD keeps | *undefined* |
 | BASIC (`#compliant#`) | every core rule | *accept* |
 | EN 16931 | every core rule | *accept* |
-| EXTENDED (`#conformant#`) | every core rule; its logistics service charge counts as a document charge | *accept* |
+| EXTENDED (`#conformant#`) | the core rules FeRD keeps, and its `BR-FXEXT-*` | *accept* |
 | XRECHNUNG | XRechnung 3.0 | *accept* |
 
 BASIC and EXTENDED are lawful EN 16931 e-invoices in Germany, recognised in
 every spelling their specifications published (Factur-X 1.0, ZUGFeRD 2.0 and
-2.1+). FeRD's own BASIC restrictions and EXTENDED rules are not shipped — the
-report's rule set says "EN 16931 core rules". Over the 151 PDFs of the ZUGFeRD
-community corpus, `receive` recommends 81 accept, 56 reject and 14 undefined;
-the rejections are ZUGFeRD 1 documents (not EN 16931), withdrawn XRechnung
-identifiers, and genuine findings.
+2.1+). As in FeRD's rules, a missing due date and payment terms (`BR-CO-25`) is a
+warning in all of them.
+
+Over the 151 PDFs of the ZUGFeRD community corpus, `receive`
+recommends 81 accept, 57 reject and 13 undefined; the rejections are ZUGFeRD 1 documents (not
+EN 16931), withdrawn XRechnung identifiers, and genuine findings.
+
+## EXTENDED: line groups and tolerances
+
+EXTENDED adds what EN 16931 has no term for. `receive` reads and checks what
+decides the totals:
+
+- **Lines that group or inform** (`BT-X-8` is `GROUP` or `INFORMATION`) are no
+  invoice lines. They are read into `Extensions::grouping_lines`, and the parent
+  of an ordinary line (`BT-X-304`) into `Extensions::line_parents`, so
+  `invoice.lines` holds exactly the lines the totals sum.
+- **FeRD's tolerance**: a cent for each item summed, in `BR-FXEXT-CO-10` …
+  `CO-15` and the `-08` rules, where the core is exact.
+- **Third-party payments** and **logistics service charges** count in the totals
+  as FeRD counts them.
+
+What else EXTENDED adds is reported as unmapped, never dropped in silence. In
+any other profile, a line that says `GROUP` is an ordinary line. EXTENDED is read,
+not written.
+
+The verdicts are [measured against FeRD's
+Schematron](@/docs/conformance.md#ferd-s-rules-for-zugferd-2-6), which lists the
+rules this crate leaves out.
 
 ## Creating a ZUGFeRD PDF with `embed`
 
@@ -204,8 +227,9 @@ profile that carries lines.
 
 ## Provenance
 
-The ZUGFeRD and Factur-X specifications are not in the reference corpus: the
-profile names, attachment filenames and XMP structure are checked against the
+FeRD's Schematron, schemas and samples come from the Mustang project's release
+and are pinned. The ZUGFeRD and Factur-X specifications themselves are not in the
+reference corpus: the profile names, attachment filenames and XMP structure are checked against the
 Factur-X reference implementation
 ([`facturx.py`](https://github.com/akretion/factur-x/blob/master/src/facturx/facturx.py)
 and its [XMP extension schema](https://github.com/akretion/factur-x/blob/master/src/facturx/xmp/Factur-X_extension_schema.xmp)),

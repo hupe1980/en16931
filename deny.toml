@@ -11,12 +11,8 @@ ignore  = [
     # `astral-tokio-tar` is unmaintained. Only `testcontainers` (a dev-dependency
     # of en16931-formats, for the veraPDF check in tests/zugferd_embed.rs) pulls
     # it in; nothing that ships depends on it, and 0.28.0 is the latest
-    # testcontainers. Mirrored in .cargo/audit.toml. Drop both once a release
-    # moves off it.
+    # testcontainers. Mirrored in .cargo/audit.toml.
     { id = "RUSTSEC-2026-0440", reason = "unmaintained, dev-only via testcontainers 0.28" },
-    # `chrono` likewise, through testcontainers' `serde_with`; the libraries no
-    # longer depend on it (0.11.0 removed the `chrono` feature).
-    { id = "RUSTSEC-2026-0543", reason = "unmaintained, dev-only via testcontainers 0.28" },
 ]
 
 # ── Licence policy ───────────────────────────────────────────────────────────

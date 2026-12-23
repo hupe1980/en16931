@@ -473,17 +473,71 @@ impl core::error::Error for ValidationReport {}
 pub struct Findings<'a> {
     out: &'a mut Vec<Finding>,
     rule: &'static Rule,
+    binding: Binding,
+}
+
+/// Which syntax's assertions a run holds the VAT breakdown to.
+///
+/// CEN writes `BR-*-01` and `BR-*-08` once per syntax, and the two disagree. For
+/// the taxed categories (S, L, M) the UBL artefact allows BT-116 to be up to
+/// 1.00 off and the CII one compares to the cent; for the untaxed ones it is the
+/// other way round. Which of them rejects a breakdown (BG-23) nothing uses is
+/// swapped in the same way.
+///
+/// A model has no syntax, so the default is what **both** accept: an invoice
+/// that passes can be written in either. A document already in one syntax is
+/// held to that one, as KoSIT's validator does.
+///
+/// ```
+/// use en16931::{Invoice, profiles};
+/// use en16931::validation::{Binding, Check};
+///
+/// let report = Check::new(&profiles::XRECHNUNG)
+///     .binding(Binding::Ubl)
+///     .run(&Invoice::default());
+/// assert!(!report.is_valid());
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Binding {
+    /// What the UBL and the CII artefact both accept.
+    #[default]
+    Both,
+    /// The UBL artefact's assertions.
+    Ubl,
+    /// The CII artefact's assertions.
+    Cii,
+}
+
+impl Binding {
+    /// Whether the UBL artefact's strictness applies.
+    pub(crate) const fn ubl(self) -> bool {
+        matches!(self, Self::Both | Self::Ubl)
+    }
+
+    /// Whether the CII artefact's strictness applies.
+    pub(crate) const fn cii(self) -> bool {
+        matches!(self, Self::Both | Self::Cii)
+    }
 }
 
 impl<'a> Findings<'a> {
     /// Build a sink directly, for testing a rule in isolation.
     #[cfg(test)]
     pub(crate) fn for_test(out: &'a mut Vec<Finding>, rule: &'static Rule) -> Self {
-        Self { out, rule }
+        Self {
+            out,
+            rule,
+            binding: Binding::Both,
+        }
     }
 }
 
 impl Findings<'_> {
+    /// The syntax this run holds the breakdown to.
+    pub(crate) const fn binding(&self) -> Binding {
+        self.binding
+    }
+
     /// Report a failure at `path`.
     pub fn at(&mut self, path: Path) {
         self.push(path, None, None);
@@ -564,6 +618,7 @@ pub fn validate_with(invoice: &Invoice, rules: &[&'static Rule]) -> ValidationRe
         let mut sink = Findings {
             out: &mut findings,
             rule,
+            binding: Binding::Both,
         };
         (rule.eval)(invoice, &mut sink);
     }
@@ -586,6 +641,7 @@ pub(crate) fn validate_with_all<I>(
     invoice: &Invoice,
     core: I,
     extra: &[&'static Rule],
+    binding: Binding,
 ) -> ValidationReport
 where
     I: Iterator<Item = &'static Rule>,
@@ -597,6 +653,7 @@ where
         let mut sink = Findings {
             out: &mut findings,
             rule,
+            binding,
         };
         (rule.eval)(invoice, &mut sink);
     }
@@ -651,6 +708,7 @@ pub struct Check {
     profile: &'static profile::Profile,
     suppressed: Vec<String>,
     relevelled: Vec<(String, Severity)>,
+    binding: Binding,
 }
 
 impl Check {
@@ -662,7 +720,16 @@ impl Check {
             profile,
             suppressed: Vec::new(),
             relevelled: Vec::new(),
+            binding: Binding::Both,
         }
+    }
+
+    /// Hold the VAT breakdown and BT-6 to one syntax's assertions ([`Binding`]). Not a
+    /// deviation; [`prove`](Self::prove) ignores it and holds it to both.
+    #[must_use]
+    pub const fn binding(mut self, binding: Binding) -> Self {
+        self.binding = binding;
+        self
     }
 
     /// Start a run against the profile `P` names, so [`prove`](Self::prove)
@@ -742,7 +809,7 @@ impl Check {
     /// Validate, skipping the suppressed rules and recording that it did.
     #[must_use]
     pub fn run(&self, invoice: &Invoice) -> ValidationReport {
-        let mut report = self.profile.validate(invoice);
+        let mut report = self.profile.validate_as(invoice, self.binding);
         if !self.suppressed.is_empty() {
             report
                 .findings

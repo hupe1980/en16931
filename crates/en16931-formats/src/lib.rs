@@ -1,7 +1,7 @@
 //! UBL 2.1, UN/CEFACT CII D16B and ZUGFeRD / Factur-X for the EN 16931 e-invoice.
 //!
 //! [`en16931`] decides whether an invoice is correct; this crate reads and
-//! writes it on the wire and re-implements none of the 338 business rules.
+//! writes it on the wire and re-implements none of the 368 business rules.
 //!
 //! | Feature | Default | Graph | What |
 //! |---|---|---|---|
@@ -68,6 +68,8 @@ mod receive;
 pub mod report;
 #[cfg(any(feature = "ubl", feature = "cii"))]
 mod required;
+#[cfg(any(feature = "ubl", feature = "cii"))]
+mod schema;
 #[cfg(feature = "ubl")]
 #[cfg_attr(docsrs, doc(cfg(feature = "ubl")))]
 pub mod ubl;
@@ -143,8 +145,9 @@ impl Read {
 
     /// What reading found, as a layered [`report::Report`] with **no rules
     /// run**: the container, syntax and schema layers, the document's
-    /// identity, and a semantic layer skipped. [`receive`] is the call that
-    /// validates.
+    /// identity, and a semantic layer skipped. An entry citing a rule the
+    /// declared profile does not run is left out; [`entries`](Self::entries)
+    /// has every one. [`receive`] is the call that validates.
     #[cfg(any(feature = "ubl", feature = "cii"))]
     #[must_use]
     pub fn report(&self) -> report::Report {
@@ -425,6 +428,12 @@ pub(crate) fn runs_peppol(profile: &en16931::Profile) -> bool {
     core::ptr::eq(profile, peppol)
 }
 
+/// Whether BT-24 names one of Factur-X / ZUGFeRD's own profiles.
+#[cfg(feature = "cii")]
+fn declares_factur_x(specification_id: Option<&str>) -> bool {
+    specification_id.is_some_and(|id| id.contains("factur-x.eu:"))
+}
+
 /// Read an XML document: decode, parse, find and cut duplicates, read.
 #[cfg(any(feature = "ubl", feature = "cii"))]
 #[cfg_attr(not(feature = "ubl"), allow(unused_variables))]
@@ -483,6 +492,21 @@ fn read_xml(
             });
         }
     };
+    #[cfg(feature = "cii")]
+    let (factur_x, extended) = {
+        let declared = if syntax == Syntax::Cii {
+            xml::kid(root, "ExchangedDocumentContext")
+                .and_then(|c| xml::kid(c, "GuidelineSpecifiedDocumentContextParameter"))
+                .and_then(|g| xml::child_text(g, "ID"))
+        } else {
+            None
+        };
+        let profile = en16931::profiles::classify(declared.as_deref()).profile();
+        (
+            syntax == Syntax::Cii && (hybrid_payload || declares_factur_x(declared.as_deref())),
+            profile.is_some_and(|p| p.id == en16931::profiles::ZUGFERD_EXTENDED.id),
+        )
+    };
     let (once, schema) = match syntax {
         #[cfg(feature = "ubl")]
         Syntax::Ubl => {
@@ -503,7 +527,7 @@ fn read_xml(
             (table, "the UBL 2.1 schema")
         }
         #[cfg(feature = "cii")]
-        Syntax::Cii if hybrid_payload => (cii::once_table_factur_x(), "the Factur-X schema"),
+        Syntax::Cii if factur_x => (cii::once_table_factur_x(extended), "the Factur-X schema"),
         #[cfg(feature = "cii")]
         Syntax::Cii => (cii::once_table(), "the D16B schema"),
     };
@@ -522,22 +546,38 @@ fn read_xml(
         reparsed = xml::parse(&cleaned)?;
         reparsed.root_element()
     };
-    let invoice = match syntax {
+    let (invoice, syntax_rules) = match syntax {
         #[cfg(feature = "ubl")]
         Syntax::Ubl => {
             let mut r = ubl::read::Reader::default();
             let invoice = r.read(root);
             entries.extend(r.finish());
-            invoice
+            (invoice, ubl::syntax::check(doc.root_element()))
         }
         #[cfg(feature = "cii")]
         Syntax::Cii => {
             let mut r = cii::read::Reader::default();
             let invoice = r.read(root);
             entries.extend(r.finish());
-            invoice
+            (invoice, cii::syntax::check(doc.root_element(), extended))
         }
     };
+    let mut breaches = syntax_rules;
+    #[cfg(feature = "cii")]
+    if factur_x {
+        // Peppol's rules on elements are not Factur-X / ZUGFeRD's.
+        breaches.retain(|e| !e.rule.as_deref().is_some_and(|r| r.starts_with("PEPPOL-")));
+    }
+    match syntax {
+        #[cfg(feature = "ubl")]
+        Syntax::Ubl => ubl::SCHEMA.check(doc.root_element(), &mut breaches),
+        // Factur-X / ZUGFeRD has a schema of its own for its payloads.
+        #[cfg(feature = "cii")]
+        Syntax::Cii if factur_x => {}
+        #[cfg(feature = "cii")]
+        Syntax::Cii => cii::SCHEMA.check(doc.root_element(), &mut breaches),
+    }
+    xml::extend_unsaid(&mut entries, breaches);
     Ok(Read {
         invoice,
         syntax,

@@ -387,7 +387,7 @@ fn an_undefined_document_exits_one() {
         .assert()
         .code(1)
         .stdout(contains("recommendation: undefined"))
-        .stdout(contains("totals only"));
+        .stdout(contains("is not an EN 16931 invoice"));
 }
 
 /// SVRL carries every layer: a duplicated invoice number is a failed assert in
@@ -597,12 +597,10 @@ fn strict_turns_advisories_into_failures() {
         .invoice;
     inv.payment = Some(en16931::invoice::PaymentInstructions {
         means_code: Some(en16931::invoice::Code::new("48")),
-        means: Some(en16931::invoice::PaymentMeans::Card(
-            en16931::invoice::PaymentCard {
-                primary_account_number: Some("4111111111111111".to_owned()),
-                holder_name: Some("A Muster".to_owned()),
-            },
-        )),
+        card: Some(en16931::invoice::PaymentCard {
+            primary_account_number: Some("4111111111111111".to_owned()),
+            holder_name: Some("A Muster".to_owned()),
+        }),
         ..Default::default()
     });
     let path = write_temp(

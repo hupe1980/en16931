@@ -513,15 +513,18 @@ pub fn profiles(o: &mut String) {
     for p in en16931::profiles::ZUGFERD {
         let _ = writeln!(
             o,
-            "  {:<zslug$}  {:<zid$}  {}",
-            p.slug, p.id, p.specification_id
+            "  {:<zslug$}  {:<zid$}  {:>6}  {}",
+            p.slug,
+            p.id,
+            p.check_ids().count(),
+            p.specification_id
         );
     }
     let _ = writeln!(o, "\nedition: {}", en16931::DEFAULT_EDITION);
 
     // The artefact releases these profiles were verified against, deduplicated.
     let mut seen: Vec<&en16931::validation::profile::ArtefactRef> = Vec::new();
-    for p in en16931::profiles::ALL {
+    for p in (en16931::profiles::ALL.iter()).chain(en16931::profiles::ZUGFERD) {
         for a in p.artefacts {
             if !seen
                 .iter()

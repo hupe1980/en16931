@@ -70,6 +70,9 @@ fn local(name: &str) -> &str {
 struct Model {
     element_types: BTreeMap<String, BTreeSet<String>>,
     types: BTreeMap<String, Vec<(String, bool)>>,
+    /// Type → the children it cannot do without; the alternatives of a required
+    /// `xsd:choice` are one entry, joined by `|`.
+    required: BTreeMap<String, Vec<String>>,
 }
 
 impl Model {
@@ -107,6 +110,8 @@ impl Model {
 
     fn complex_type(&mut self, ty: &str, node: roxmltree::Node<'_, '_>) {
         let mut children: Vec<(String, bool)> = Vec::new();
+        let mut required: Vec<String> = Vec::new();
+        let mut choice = None;
         for d in node
             .descendants()
             .filter(|d| d.tag_name().namespace() == Some(XS) && d.tag_name().name() == "element")
@@ -122,6 +127,26 @@ impl Model {
                     .entry(name.to_owned())
                     .or_default()
                     .insert(local(t).to_owned());
+            }
+            let optional = |x: roxmltree::Node<'_, '_>| x.attribute("minOccurs") == Some("0");
+            let within = || {
+                d.ancestors()
+                    .skip(1)
+                    .take_while(|a| a.id() != node.id())
+                    .filter(roxmltree::Node::is_element)
+            };
+            if !optional(d) && !within().any(optional) {
+                match within().find(|a| a.tag_name().name() == "choice") {
+                    Some(c) if choice == Some(c.id()) => {
+                        let alternatives = required.last_mut().expect("the choice's first");
+                        alternatives.push('|');
+                        alternatives.push_str(child);
+                    }
+                    other => {
+                        choice = other.map(|c| c.id());
+                        required.push(child.to_owned());
+                    }
+                }
             }
             // Once only if the element and every particle between it and the
             // type say once.
@@ -140,6 +165,7 @@ impl Model {
             }
         }
         self.types.insert(ty.to_owned(), children);
+        self.required.insert(ty.to_owned(), required);
     }
 
     /// Whether `child` is allowed once under `parent`: every type `parent` is
@@ -196,6 +222,27 @@ pub fn sequences(syntax: Syntax, spec: &Path) -> Result<BTreeMap<String, Vec<Str
             ));
         }
         out.insert(element.clone(), first);
+    }
+    Ok(out)
+}
+
+/// Element name → the children its type requires, where every type it is
+/// declared with agrees.
+///
+/// # Errors
+///
+/// A schema is unreadable.
+pub fn required(syntax: Syntax, spec: &Path) -> Result<BTreeMap<String, Vec<String>>, String> {
+    let model = Model::read(&schemas(syntax, spec)?)?;
+    let mut out = BTreeMap::new();
+    for (element, types) in &model.element_types {
+        let mut all = types.iter().filter_map(|t| model.required.get(t));
+        if let Some(first) = all.next()
+            && !first.is_empty()
+            && all.all(|r| r == first)
+        {
+            out.insert(element.clone(), first.clone());
+        }
     }
     Ok(out)
 }
@@ -641,7 +688,7 @@ fn render(
              //! * {rule_rows} rows come from CEN's `count(…) <= 1` syntax rules, with the\n\
              //!   level CEN publishes for each — and, where KoSIT replaces a CEN rule whose\n\
              //!   context is wrong, from KoSIT's replacement.\n\
-             //! * [`UNCHECKED`] lists the {n} such rules this table cannot express, and why.\n\
+             //! * [`UNCHECKED`] lists the {n} such rules the readers check in code, and why.\n\
              //!\n\
              //! A context beginning `/` anchors at the document element; `//` or a bare\n\
              //! name matches at any depth; a context's last step may carry a predicate.\n\
@@ -657,7 +704,8 @@ fn render(
          pub static ONCE: &[(&str, &str, &str, &str)] = &[\n\
          {body}];\n\
          \n\
-         /// `count(…) <= 1` syntax rules this table cannot express, with the reason.\n\
+         /// `count(…) <= 1` syntax rules this table cannot express, with the reason; the\n\
+         /// readers check them in code.\n\
          pub static UNCHECKED: &[(&str, &str)] = &[\n\
          {unchecked_body}];\n"
     );

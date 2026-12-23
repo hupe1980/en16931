@@ -54,6 +54,7 @@ fn fetched_pairs(fetch: &str) -> Vec<(String, String)> {
         "KOSIT_SCHEMATRON_REF",
         "KOSIT_CONFIG_REF",
         "ZUGFERD_CORPUS_REF",
+        "MUSTANG_REF",
     ];
     let mut out = Vec::new();
     for block in repos.split("Repo {").skip(1) {
@@ -201,7 +202,10 @@ fn every_declared_artefact_ref_is_one_xtask_fetches() {
         "fetch.rs parsed to too few sources: {fetched:?}"
     );
 
-    for profile in en16931::profiles::ALL {
+    for profile in en16931::profiles::ALL
+        .iter()
+        .chain(en16931::profiles::ZUGFERD)
+    {
         for artefact in profile.artefacts {
             assert!(
                 fetched
@@ -258,6 +262,8 @@ fn the_published_pin_tables_name_every_pin() {
             "KOSIT_CONFIG_REF",
             "KOSIT_CONFIG_COMMIT",
             "ZUGFERD_CORPUS_REF",
+            "MUSTANG_REF",
+            "KOSIT_VALIDATOR_REF",
             "UBL_SHA256",
         ] {
             let value =

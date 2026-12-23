@@ -337,15 +337,16 @@ site-card:
 
 # ── Dependencies ──────────────────────────────────────────────────────────────
 
-# Security advisories. Nothing is set aside: there is no `.cargo/audit.toml`,
-# so every advisory and every yanked crate in `Cargo.lock` fails this.
-[doc("Security advisories over Cargo.lock; nothing is ignored.")]
+# Security advisories: every advisory and every yanked crate in `Cargo.lock`
+# fails this, except those `.cargo/audit.toml` sets aside with a reason.
+[doc("Security advisories over Cargo.lock.")]
 audit:
     cargo audit --deny warnings
 
 # Licence and dependency policy, over the union of every crate's graph.
 deny:
     cargo deny --all-features check
+    cargo deny --manifest-path fuzz/Cargo.toml --locked check advisories
 
 # ── Fuzzing (cargo-fuzz, nightly; `fuzz/` is its own unpublished workspace) ───
 #

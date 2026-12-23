@@ -180,12 +180,10 @@ macro_rules! syntaxes {
             /// each); `tests/fidelity.rs` pins the wire shape.
             #[test]
             fn several_credit_transfer_accounts_survive_the_round_trip() {
-                use en16931::invoice::{CreditTransfer, PaymentMeans};
+                use en16931::invoice::CreditTransfer;
                 let mut inv = common::maximal();
                 let p = inv.payment.as_mut().expect("fixture has payment");
-                let Some(PaymentMeans::CreditTransfer(ts)) = &mut p.means else {
-                    panic!("fixture pays by credit transfer");
-                };
+                let ts = &mut p.credit_transfers;
                 ts.push(CreditTransfer {
                     account_identifier: Some("NL03INGB0004489902".into()),
                     account_name: None,
@@ -609,12 +607,10 @@ fn a_document_nested_past_the_limit_is_an_error_in_both_readers() {
 /// Two BG-17 accounts, as a fixture both wire-shape tests share.
 #[cfg(any(feature = "ubl", feature = "cii"))]
 fn two_account_invoice() -> en16931::Invoice {
-    use en16931::invoice::{CreditTransfer, PaymentMeans};
+    use en16931::invoice::CreditTransfer;
     let mut inv = common::maximal();
     let p = inv.payment.as_mut().expect("fixture has payment");
-    let Some(PaymentMeans::CreditTransfer(ts)) = &mut p.means else {
-        panic!("fixture pays by credit transfer");
-    };
+    let ts = &mut p.credit_transfers;
     ts.push(CreditTransfer {
         account_identifier: Some("NL03INGB0004489902".into()),
         account_name: None,
@@ -1145,7 +1141,7 @@ fn a_credited_quantity_in_a_sub_invoice_line_is_reported() {
     let schema: Vec<_> = back
         .entries
         .iter()
-        .filter(|e| e.kind == Kind::Schema)
+        .filter(|e| e.kind == Kind::Schema && e.path.contains("CreditNoteLine"))
         .map(|e| (e.path.as_str(), e.term.as_deref()))
         .collect();
     assert_eq!(

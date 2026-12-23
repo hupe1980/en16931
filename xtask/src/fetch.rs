@@ -54,7 +54,20 @@ pub const KOSIT_CONFIG_REF: &str = "v2026-08-31";
 const KOSIT_CONFIG_COMMIT: &str = "b436fc4bf05ad501ab5cbb4a53fdffee3d4e18be";
 
 /// The ZUGFeRD community corpus (Apache-2.0), pinned by commit: it has no tags.
-pub const ZUGFERD_CORPUS_REF: &str = "02d4b5684738cb2d9faac2cec6599dc0e86c16d5";
+pub const ZUGFERD_CORPUS_REF: &str = "031269e9c4f15dc1ce79da7e4b3f7dd5d294f059";
+
+/// Mustang (Apache-2.0), which redistributes FeRD's ZUGFeRD schemas, rules and
+/// samples; FeRD's own download is behind a form.
+pub const MUSTANG_REF: &str = "15b7a0b2cdd2d494dbb32f723d553a01d236a513";
+
+/// KoSIT's validator, run by the verdict gate (`tests/kosit_gate.rs`).
+pub const KOSIT_VALIDATOR_REF: &str = "v1.6.3";
+/// SHA-256 of its standalone jar.
+pub const KOSIT_VALIDATOR_SHA256: &str =
+    "799e64befca97d4080e03608c80b85dd5a5ecc5f4ae4f35d1116ec2855b9a7c9";
+/// SHA-256 of the built [`KOSIT_CONFIG_REF`] archive: compiled rules and schemas.
+pub const KOSIT_CONFIG_SHA256: &str =
+    "2530cd107c414511c5d0462ec10f886910395abfca820db82e83d70bf01221a8";
 
 /// veraPDF's REST image, the PDF/A-3b gate: the tag and digest the gate test and
 /// CI's pull name (asserted by a test).
@@ -153,6 +166,8 @@ pub struct Repo {
     pub releases: &'static [&'static str],
     /// Where an untagged release appears.
     pub channel: Channel,
+    /// The directories checked out; empty for all of them.
+    pub only: &'static [&'static str],
     /// Why this is fetched, printed during the fetch.
     pub purpose: &'static str,
 }
@@ -167,6 +182,7 @@ pub static REPOS: &[Repo] = &[
         },
         releases: &["validation-"],
         channel: Channel::Branches,
+        only: &[],
         purpose: "CEN/TC 434 — the abstract model, code lists and per-rule test corpus, \
                   the preprocessed Schematron behind the prohibition tables, and 500 \
                   published UBL and CII instances behind the element-order tables.",
@@ -182,6 +198,7 @@ pub static REPOS: &[Repo] = &[
         channel: Channel::PeppolQa {
             release_notes: "https://docs.peppol.eu/poacc/billing/3.0/release-notes/",
         },
+        only: &[],
         purpose: "Peppol BIS Billing 3.1.0 — PEPPOL-EN16931-*, PEPPOL-COMMON-*, the \
                   national rule sets, and the widest real-world sample of UBL in the \
                   corpus suite.",
@@ -195,6 +212,7 @@ pub static REPOS: &[Repo] = &[
         },
         releases: &["v"],
         channel: Channel::None,
+        only: &[],
         purpose: "KoSIT — the XRechnung Schematron, BR-DE-*.",
     },
     Repo {
@@ -206,6 +224,7 @@ pub static REPOS: &[Repo] = &[
         },
         releases: &["v"],
         channel: Channel::None,
+        only: &[],
         purpose: "KoSIT — validator scenarios and the mutation test instances.",
     },
     Repo {
@@ -219,25 +238,62 @@ pub static REPOS: &[Repo] = &[
         },
         releases: &[],
         channel: Channel::Head("master"),
+        only: &[],
         purpose: "The ZUGFeRD community corpus (Apache-2.0) — real ZUGFeRD / Factur-X \
                   PDFs from real producers, pinned for the extraction sweep the \
                   assurance work will assert.",
+    },
+    Repo {
+        name: "mustang",
+        url: "https://github.com/ZUGFeRD/mustangproject.git",
+        reference: Ref::Commit {
+            sha: MUSTANG_REF,
+            release: Some("core-2.27.0"),
+            reason: "core-2.27.0 has the ZUGFeRD 2.6 rules but not the 2.6 samples",
+            until: "until a release tag holds ZF260_Beispiele",
+        },
+        releases: &["core-"],
+        channel: Channel::None,
+        only: &[
+            "validator/src/main/resources/schema/ZF_260",
+            "validator/src/main/resources/schematron/ZF_260",
+            "validator/src/main/resources/xslt/ZF_260",
+            "library/src/test/resources/ZF252_Beispiele",
+            "library/src/test/resources/ZF260_Beispiele",
+        ],
+        purpose: "FeRD — the ZUGFeRD 2.6 / Factur-X schemas, BR-FXEXT-* rules and official \
+                  samples, as Mustang redistributes them.",
     },
 ];
 
 /// Repositories not fetched, but watched by `cargo xtask watch`, at the release
 /// the workspace targets.
-pub static WATCHED: &[Repo] = &[Repo {
-    name: "France_RFE",
-    url: "https://github.com/fnfempe/France_RFE.git",
-    reference: Ref::Tag {
-        name: "v1.4.0.04",
-        commit: "97ba0f3d4ef2abed5780e9490d5c3a2be832ab1d",
+pub static WATCHED: &[Repo] = &[
+    Repo {
+        name: "France_RFE",
+        url: "https://github.com/fnfempe/France_RFE.git",
+        reference: Ref::Tag {
+            name: "v1.4.0.04",
+            commit: "97ba0f3d4ef2abed5780e9490d5c3a2be832ab1d",
+        },
+        releases: &["v", "FNFE_RFE_INVOICE_"],
+        channel: Channel::None,
+        only: &[],
+        purpose: "FNFE-MPE — the French rules (XP Z12-012) the French profile targets.",
     },
-    releases: &["v", "FNFE_RFE_INVOICE_"],
-    channel: Channel::None,
-    purpose: "FNFE-MPE — the French rules (XP Z12-012) the French profile targets.",
-}];
+    Repo {
+        name: "kosit-validator",
+        url: "https://github.com/itplr-kosit/validator.git",
+        reference: Ref::Tag {
+            name: KOSIT_VALIDATOR_REF,
+            commit: "37cddce28e15ac3a0319db006ab21d3f1064ca8c",
+        },
+        releases: &["v"],
+        channel: Channel::None,
+        only: &[],
+        purpose: "KoSIT — the validator the verdict gate runs, fetched as its released jar.",
+    },
+];
 
 /// A Docker Hub image the suites or CI run, watched by `cargo xtask watch`.
 pub struct Image {
@@ -276,22 +332,42 @@ pub struct Archive {
     pub sha256: &'static str,
     /// Why the pin is a digest rather than a git ref.
     reason: &'static str,
-    /// The archive members kept, as an `unzip` pattern.
-    keep: &'static str,
+    /// The members unpacked, as an `unzip` pattern; `None` keeps the file itself,
+    /// under its own name.
+    keep: Option<&'static str>,
     /// Why this is here.
     pub purpose: &'static str,
 }
 
-pub static ARCHIVES: &[Archive] = &[Archive {
-    name: "oasis-ubl-2.1",
-    url: "https://docs.oasis-open.org/ubl/os-UBL-2.1/UBL-2.1.zip",
-    sha256: UBL_SHA256,
-    reason: "OASIS publishes UBL 2.1 as a downloadable OASIS Standard, not from a \
-             tagged repository",
-    keep: "xsd/*",
-    purpose: "OASIS UBL 2.1 — the Invoice and CreditNote schemas every UBL document \
-              the suites write is validated against.",
-}];
+pub static ARCHIVES: &[Archive] = &[
+    Archive {
+        name: "oasis-ubl-2.1",
+        url: "https://docs.oasis-open.org/ubl/os-UBL-2.1/UBL-2.1.zip",
+        sha256: UBL_SHA256,
+        reason: "OASIS publishes UBL 2.1 as a downloadable OASIS Standard, not from a \
+                 tagged repository",
+        keep: Some("xsd/*"),
+        purpose: "OASIS UBL 2.1 — the Invoice and CreditNote schemas every UBL document \
+                  the suites write is validated against.",
+    },
+    Archive {
+        name: "kosit-validator",
+        url: "https://github.com/itplr-kosit/validator/releases/download/v1.6.3/validator-1.6.3-standalone.jar",
+        sha256: KOSIT_VALIDATOR_SHA256,
+        reason: "a built artefact, attached to the release",
+        keep: None,
+        purpose: "KoSIT — the validator whose recommendation the verdict gate compares, and \
+                  the Saxon-HE that runs FeRD's compiled rules.",
+    },
+    Archive {
+        name: "kosit-configuration",
+        url: "https://github.com/itplr-kosit/validator-configuration-xrechnung/releases/download/v2026-08-31/xrechnung-3.0.2-validator-configuration-2026-08-31.zip",
+        sha256: KOSIT_CONFIG_SHA256,
+        reason: "the compiled rules are attached to the release, not in the repository",
+        keep: Some("*"),
+        purpose: "KoSIT — the built XRechnung configuration the validator runs.",
+    },
+];
 
 /// Is this command available? `unzip` has no `--version`; `-v` is its own.
 fn available(tool: &str) -> bool {
@@ -355,11 +431,16 @@ fn fetch_repo(spec: &Path, repo: &Repo) -> Result<(), String> {
         git(&dir, &["remote", "add", "origin", repo.url])?;
     }
     let wanted = repo.reference.wanted();
-    git(
-        &dir,
-        &["fetch", "--depth", "1", "--quiet", "origin", &wanted],
-    )
-    .map_err(|e| format!("{} @ {}: {e}", repo.name, repo.reference.describe()))?;
+    let mut fetch = vec!["fetch", "--depth", "1", "--quiet"];
+    if !repo.only.is_empty() {
+        // Without the blobs: checkout downloads those of `only` alone.
+        fetch.push("--filter=blob:none");
+        let mut set = vec!["sparse-checkout", "set"];
+        set.extend(repo.only);
+        git(&dir, &set)?;
+    }
+    fetch.extend(["origin", &wanted]);
+    git(&dir, &fetch).map_err(|e| format!("{} @ {}: {e}", repo.name, repo.reference.describe()))?;
     git(&dir, &["checkout", "--quiet", "--force", "FETCH_HEAD"])?;
     let head = git(&dir, &["rev-parse", "HEAD"])?;
     verify_head(repo, &head)?;
@@ -393,6 +474,18 @@ pub fn sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// The download must be the pinned bytes; checked before anything is unpacked.
+fn verify_archive(archive: &Archive, bytes: &[u8]) -> Result<(), String> {
+    let got = sha256(bytes);
+    if got == archive.sha256 {
+        return Ok(());
+    }
+    Err(format!(
+        "{}: the archive's SHA-256 is {got}, but the pin is {}",
+        archive.name, archive.sha256
+    ))
+}
+
 fn fetch_archive(spec: &Path, archive: &Archive) -> Result<(), String> {
     let dir = spec.join(archive.name);
     println!(
@@ -409,7 +502,8 @@ fn fetch_archive(spec: &Path, archive: &Archive) -> Result<(), String> {
     }
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let zip = dir.join("archive.zip");
+    let file = archive.url.rsplit('/').next().unwrap_or(archive.name);
+    let zip = dir.join(file);
     run(Command::new("curl")
         .args([
             "--fail",
@@ -422,22 +516,18 @@ fn fetch_archive(spec: &Path, archive: &Archive) -> Result<(), String> {
         .arg(archive.url))
     .map_err(|e| format!("{}: {e}", archive.url))?;
     let bytes = std::fs::read(&zip).map_err(|e| format!("{}: {e}", zip.display()))?;
-    let got = sha256(&bytes);
-    if got != archive.sha256 {
-        return Err(format!(
-            "{}: the archive's SHA-256 is {got}, but the pin is {}",
-            archive.name, archive.sha256
-        ));
+    verify_archive(archive, &bytes)?;
+    if let Some(keep) = archive.keep {
+        run(Command::new("unzip")
+            .args(["-q", "-o"])
+            .arg(&zip)
+            .arg(keep)
+            .arg("-d")
+            .arg(&dir))?;
+        std::fs::remove_file(&zip).map_err(|e| format!("{}: {e}", zip.display()))?;
+        println!("    unpacked {keep}");
     }
-    run(Command::new("unzip")
-        .args(["-q", "-o"])
-        .arg(&zip)
-        .arg(archive.keep)
-        .arg("-d")
-        .arg(&dir))?;
-    std::fs::remove_file(&zip).map_err(|e| format!("{}: {e}", zip.display()))?;
     std::fs::write(&stamp, archive.sha256).map_err(|e| format!("{}: {e}", stamp.display()))?;
-    println!("    unpacked {}", archive.keep);
     Ok(())
 }
 
@@ -466,7 +556,7 @@ pub fn run_fetch() -> Result<(), String> {
     for tool in ["curl", "unzip"] {
         if !available(tool) {
             return Err(format!(
-                "`{tool}` is not on PATH, and is needed to fetch the OASIS UBL 2.1 schemas"
+                "`{tool}` is not on PATH, and is needed to fetch the release archives"
             ));
         }
     }
@@ -498,6 +588,9 @@ keeps this crate's `MIT OR Apache-2.0` licensing clean.
 | `xrechnung-schematron/` | KoSIT XRechnung Schematron `{KOSIT_SCHEMATRON_REF}` — `BR-DE-*` | see repo |
 | `validator-configuration-xrechnung/` | KoSIT validator scenarios and mutation instances, `{KOSIT_CONFIG_REF}` | see repo |
 | `zugferd-corpus/` | The ZUGFeRD community corpus, commit `{ZUGFERD_CORPUS_REF}` | Apache-2.0 |
+| `mustang/` | FeRD's ZUGFeRD 2.6 schemas, rules and samples from Mustang, commit `{MUSTANG_REF}` | Apache-2.0 |
+| `kosit-validator/` | KoSIT's validator `{KOSIT_VALIDATOR_REF}`, jar SHA-256 `{KOSIT_VALIDATOR_SHA256}` | Apache-2.0 |
+| `kosit-configuration/` | Its built XRechnung configuration `{KOSIT_CONFIG_REF}`, SHA-256 `{KOSIT_CONFIG_SHA256}` | Apache-2.0 |
 | `oasis-ubl-2.1/` | OASIS UBL 2.1 schemas (`xsd/`), archive SHA-256 `{UBL_SHA256}` | OASIS |
 
 Only what the generator and the suites read is fetched. The specification PDFs
@@ -567,7 +660,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(tags, 5, "CEN, Peppol, KoSIT ×2 and France are tag pins");
+        assert_eq!(tags, 6, "CEN, Peppol, KoSIT ×3 and France are tag pins");
     }
 
     /// A checkout at another commit than the tag pin names fails the
@@ -589,6 +682,26 @@ mod tests {
         assert!(super::verify_head(corpus, moved).is_err());
     }
 
+    /// Bytes other than the pinned ones fail the fetch, naming both digests.
+    #[test]
+    fn an_archive_with_other_bytes_fails_the_fetch() {
+        for archive in super::ARCHIVES {
+            let err = super::verify_archive(archive, b"abc").expect_err("not the archive");
+            assert!(
+                err.contains(archive.name)
+                    && err.contains(archive.sha256)
+                    && err.contains(&super::sha256(b"abc")),
+                "{err}"
+            );
+        }
+        let pinned = super::Archive {
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            ..super::ARCHIVES[0]
+        };
+        assert_eq!(super::verify_archive(&pinned, b"abc"), Ok(()));
+        assert!(super::verify_archive(&pinned, b"abcd").is_err());
+    }
+
     /// A digest pin is a full lowercase SHA-256 with a reason.
     #[test]
     fn every_archive_pin_is_a_full_digest_with_a_reason() {
@@ -606,6 +719,9 @@ mod tests {
             assert!(!archive.reason.trim().is_empty(), "{}", archive.name);
             assert!(archive.url.starts_with("https://"), "{}", archive.name);
         }
+        // The archives are those of the releases the tag pins name.
+        assert!(super::ARCHIVES[1].url.contains(super::KOSIT_VALIDATOR_REF));
+        assert!(super::ARCHIVES[2].url.contains(super::KOSIT_CONFIG_REF));
         assert_eq!(
             super::sha256(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"

@@ -175,6 +175,9 @@ pub fn maximal() -> Invoice {
     // BT-46, the buyer's identifier, is 0..1 (BT-29, the seller's, repeats):
     // `UBL-SR-16` rejects a second one, so a maximal *lawful* buyer has one.
     inv.buyer.identifiers.truncate(1);
+    // BT-32 and BT-33 are the seller's.
+    inv.buyer.tax_registration = None;
+    inv.buyer.additional_legal_information = None;
     inv.payee = Some(Payee {
         name: Some("Payee GmbH".into()),
         identifier: Some(Identifier::schemed("PAY-1", "0088")),
@@ -199,20 +202,35 @@ pub fn maximal() -> Invoice {
         means_code: Some(Code::new("58")),
         means_text: Some("SEPA credit transfer".into()),
         remittance_information: Some("RE-2026-0001".into()),
-        means: Some(PaymentMeans::CreditTransfer(vec![CreditTransfer {
+        credit_transfers: vec![CreditTransfer {
             account_identifier: Some("DE02120300000000202051".into()),
             account_name: Some("Seller GmbH".into()),
             provider_identifier: Some("BYLADEM1001".into()),
-        }])),
+        }],
+        ..PaymentInstructions::default()
     });
-    inv.allowances = vec![DocumentAllowanceCharge {
-        amount: a("20.00"),
-        base_amount: Some(a("200.00")),
-        percentage: Some(pct(10)),
-        vat: line_vat(),
-        reason: Some("discount".into()),
-        reason_code: Some(Code::new("95")),
-    }];
+    inv.allowances = vec![
+        DocumentAllowanceCharge {
+            amount: a("20.00"),
+            base_amount: Some(a("200.00")),
+            percentage: Some(pct(10)),
+            vat: line_vat(),
+            reason: Some("discount".into()),
+            reason_code: Some(Code::new("95")),
+        },
+        // What the exempt breakdown below is for.
+        DocumentAllowanceCharge {
+            amount: a("0.00"),
+            base_amount: None,
+            percentage: None,
+            vat: LineVat {
+                category: Code::new("E"),
+                rate: Some(pct(0)),
+            },
+            reason: Some("nothing".into()),
+            reason_code: None,
+        },
+    ];
     inv.charges = vec![DocumentAllowanceCharge {
         amount: a("15.00"),
         base_amount: Some(a("300.00")),
@@ -350,7 +368,7 @@ pub fn assert_cii_bt8_spelled_for_cii(origin: &str, xml: &str) {
     }
 }
 
-fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
+pub fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -521,4 +539,33 @@ pub fn assert_page_pastes(name: &str, block: &str) {
         page.contains(&format!("```text\n{block}\n```")),
         "{name} does not paste this output verbatim:\n{block}"
     );
+}
+
+/// `inv` in CII declaring `bt24`, its first line preceded by copies labelled
+/// `(BT-126, parent, BT-X-8)`.
+#[cfg(feature = "cii")]
+pub fn with_grouping_lines<'a>(
+    mut inv: Invoice,
+    bt24: &str,
+    lines: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+) -> String {
+    const LINE: &str = "<ram:IncludedSupplyChainTradeLineItem>";
+    const END: &str = "</ram:IncludedSupplyChainTradeLineItem>";
+    inv.specification_id = Some(bt24.to_owned());
+    let xml = en16931_formats::write_unchecked(&inv, en16931_formats::Syntax::Cii)
+        .expect("writable")
+        .xml;
+    let start = xml.find(LINE).expect("a line");
+    let end = start + xml[start..].find(END).expect("its end") + END.len();
+    let line = &xml[start..end];
+    let (head, rest) = line.split_once("<ram:LineID>").expect("BT-126");
+    let (_, rest) = rest.split_once("</ram:LineID>").expect("BT-126's end");
+    let mut out = xml[..start].to_owned();
+    for (id, parent, subtype) in lines {
+        out += &format!(
+            "{head}<ram:LineID>{id}</ram:LineID><ram:ParentLineID>{parent}</ram:ParentLineID>\
+             <ram:LineStatusReasonCode>{subtype}</ram:LineStatusReasonCode>{rest}"
+        );
+    }
+    out + &xml[start..]
 }

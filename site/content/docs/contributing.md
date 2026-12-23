@@ -1,7 +1,7 @@
 +++
 title = "Contributing"
 weight = 10
-description = "Contributing to en16931: fetch the CEN, KoSIT and Peppol artefacts, run the CI gate locally with just, regenerate tables, add a rule, and release."
+description = "Contributing to en16931: fetch the CEN, KoSIT, FeRD and Peppol artefacts, run the CI gate locally with just, regenerate tables, add a rule, and release."
 +++
 
 Three crates, one workspace, one version. [`just`](https://just.systems) is the
@@ -20,7 +20,8 @@ just ci              # everything CI runs, locally
 The reference corpus is **not committed**: the CEN artefacts are EUPL-1.2, a
 reciprocal licence, and every crate here is `MIT OR Apache-2.0`.
 
-The suites that need it skip without it. CI sets `EN16931_REQUIRE_SPEC=1`, which turns a skip into a **failure**;
+The suites that need it skip without it. CI sets `EN16931_REQUIRE_SPEC=1`, which
+turns a skip into a **failure**;
 `just test-artefacts` does the same locally.
 
 Every source is pinned in `xtask/src/fetch.rs`. `cargo xtask watch` reports, as
@@ -29,12 +30,14 @@ watch* workflow keeps one issue open per moved source.
 
 ## Test-time tools
 
-Two suites drive an external validator, not a crate dependency. Each skips with a printed line when its tool is missing, and fails under
+Some suites drive an external validator, not a crate dependency. Each skips with
+a printed line when its tool is missing, and fails under
 `EN16931_REQUIRE_SPEC=1`, as in CI.
 
 | Tool | Suite | What it checks |
 |---|---|---|
-| `xmllint` (libxml2) | `schema_gate` | every CII and UBL document the suites write against its schema |
+| `xmllint` (libxml2) | `schema_gate`, `ferd_gate` | every CII and UBL document the suites write against its schema |
+| Docker | `kosit_gate`, `ferd_gate` | the verdict of KoSIT's validator and of FeRD's rules, in the pinned `eclipse-temurin` image, without network |
 | Docker, with a running daemon | `zugferd_embed` | every PDF `zugferd::embed` writes, with veraPDF (PDF/A-3b) — the pinned `verapdf/rest` image, started once per run through `testcontainers` and pulled on first use (linux/amd64; emulated on Apple silicon) |
 
 ## Just recipes
@@ -53,7 +56,7 @@ Two suites drive an external validator, not a crate dependency. Each skips with 
 | `just site` | build this site with [Zola](https://www.getzola.org) |
 | `just features` | Clippy over every feature combination a consumer can select |
 | `just tracked` | fail if a source file is gitignored, or missing from git |
-| `just audit` | security advisories over `Cargo.lock`; nothing is ignored |
+| `just audit` | security advisories over `Cargo.lock` |
 | `just ci` | all of the above that CI runs |
 | `just fuzz <target> [seconds]` | one cargo-fuzz target (`read`, `extract`, `roundtrip`, `embed`); needs nightly and `cargo-fuzz` |
 | `just mutants-diff` | mutate the lines your change touches; fails on a survivor the baseline does not record |
@@ -83,9 +86,11 @@ Documentation describes the current state only; history belongs in the
 
 ## Security advisories
 
-`just audit` runs `cargo audit --deny warnings` over `Cargo.lock`, as CI does.
-There is no `.cargo/audit.toml`: an advisory or a yanked crate fails it, and the
-fix is a dependency update, not an ignore entry.
+`just audit` runs `cargo audit --deny warnings` over `Cargo.lock`, and `just deny`
+also checks the fuzz workspace's lock file, as CI does.
+An advisory or a yanked crate fails it, and the fix is a dependency update. The one
+exception, an unmaintained crate behind a test-only dependency, is listed with
+its reason in `deny.toml` and `.cargo/audit.toml`.
 
 ## Regenerating code
 
