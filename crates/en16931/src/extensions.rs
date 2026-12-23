@@ -51,8 +51,7 @@ impl AdvancePayment {
 /// Data with no core business term, carried alongside the invoice.
 ///
 /// A format writes what its profile can represent; `EN-EXT-01` warns about the
-/// rest. Only the XRechnung Extension profile declares any (`BG-DEX-01`,
-/// `BG-DEX-09`).
+/// rest. The XRechnung Extension and ZUGFeRD EXTENDED profiles declare some.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
@@ -65,10 +64,19 @@ pub struct Extensions {
     /// parent line in [`crate::Invoice::lines`].
     #[cfg_attr(feature = "serde", serde(default))]
     pub sub_invoice_lines: Vec<(usize, Vec<SubInvoiceLine>)>,
-    /// XRechnung Extension `BG-DEX-09`. `BR-DEX-09` replaces `BR-CO-16`,
-    /// adding these amounts into BT-115.
+    /// XRechnung Extension `BG-DEX-09`, and the amounts collected for a third
+    /// party in ZUGFeRD EXTENDED (`BT-179`). `BR-DEX-09` and `BR-FXEXT-CO-16`
+    /// replace `BR-CO-16`, adding these amounts into BT-115.
     #[cfg_attr(feature = "serde", serde(default))]
     pub third_party_payments: Vec<ThirdPartyPayment>,
+    /// ZUGFeRD / Factur-X EXTENDED's lines that group or inform (`BT-X-8` other
+    /// than `DETAIL`). They are no invoice lines: no sum counts them.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub grouping_lines: Vec<GroupingLine>,
+    /// `BT-X-304` of an invoice line: the identifier (BT-126) of the line it
+    /// belongs to, by the zero-based index in [`crate::Invoice::lines`].
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub line_parents: Vec<(usize, String)>,
 }
 
 impl Extensions {
@@ -85,6 +93,9 @@ impl Extensions {
         }
         if !self.third_party_payments.is_empty() {
             v.push(THIRD_PARTY_PAYMENTS);
+        }
+        if !self.grouping_lines.is_empty() || !self.line_parents.is_empty() {
+            v.push(GROUPING_LINES);
         }
         v
     }
@@ -112,6 +123,8 @@ impl Extensions {
         self.advance_payments.is_empty()
             && self.sub_invoice_lines.is_empty()
             && self.third_party_payments.is_empty()
+            && self.grouping_lines.is_empty()
+            && self.line_parents.is_empty()
     }
 }
 
@@ -123,6 +136,48 @@ pub const SUB_INVOICE_LINES: &str = "BG-DEX-01";
 
 /// The XRechnung Extension's `BG-DEX-09`, as a profile capability name.
 pub const THIRD_PARTY_PAYMENTS: &str = "BG-DEX-09";
+
+/// ZUGFeRD EXTENDED's grouping of lines (`BT-X-8`, `BT-X-304`), as a profile
+/// capability name.
+pub const GROUPING_LINES: &str = "BT-X-8";
+
+/// A line of a ZUGFeRD / Factur-X EXTENDED document that is no invoice line:
+/// a subtotal over other lines, or information.
+///
+/// Every term but the subtype is as the document states it; FeRD's rules hold
+/// the amounts of a `GROUP` to its children (`BR-FXEXT-08`).
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GroupingLine {
+    /// `BT-X-8` — `GROUP` or `INFORMATION`.
+    pub subtype: Code,
+    /// BT-126 — its identifier.
+    pub id: String,
+    /// `BT-X-304` — the identifier of the line it belongs to.
+    pub parent: Option<String>,
+    /// How many invoice lines precede it in the document.
+    pub before: usize,
+    /// BT-127 — a note.
+    pub note: Option<String>,
+    /// BT-129 with its unit, BT-130.
+    pub quantity: Option<SubLineQuantity>,
+    /// BT-131 — the net amount.
+    pub net_amount: Option<InvoiceAmount>,
+    /// The item.
+    pub item: Item,
+    /// BT-151 with its rate, BT-152.
+    pub vat: Option<LineVat>,
+    /// The price.
+    pub price: Option<PriceDetails>,
+}
+
+impl GroupingLine {
+    /// Whether this line is a subtotal over the lines that name it as parent.
+    #[must_use]
+    pub fn is_group(&self) -> bool {
+        self.subtype.as_str() == "GROUP"
+    }
+}
 
 /// `BG-DEX-01` SUB INVOICE LINE — a line beneath a line.
 ///

@@ -50,7 +50,7 @@ fn documents(syntax: en16931_formats::Syntax) -> Vec<(PathBuf, String)> {
 }
 
 macro_rules! syntaxes {
-    ($($feature:literal => ($module:ident, $syntax:ident, $min:literal, $allow:expr, $per_file:expr)),* $(,)?) => {$(
+    ($($feature:literal => ($module:ident, $syntax:ident, $min:literal, $allow:expr)),* $(,)?) => {$(
         #[cfg(feature = $feature)]
         mod $module {
             use super::{documents, spec_root};
@@ -95,9 +95,8 @@ macro_rules! syntaxes {
             }
 
             /// Every element in the corpus is either mapped or named in an
-            /// explicit allowlist: by path, or by (file, path) where only some
-            /// documents may carry it. Both lists are exact: an entry nothing
-            /// needs any more fails.
+            /// explicit allowlist, which is exact: an entry nothing needs any
+            /// more fails.
             #[test]
             fn nothing_is_ignored_without_being_named() {
                 let docs = documents(Syntax::$syntax);
@@ -106,10 +105,8 @@ macro_rules! syntaxes {
                     return;
                 };
                 let allowed: &[&str] = $allow;
-                let per_file: &[(&str, &str)] = $per_file;
                 // Unmapped path → the first file carrying it.
                 let mut unmapped = std::collections::BTreeMap::new();
-                let mut excused = std::collections::BTreeSet::new();
                 for (path, text) in &docs {
                     let file = path
                         .strip_prefix(&root)
@@ -120,14 +117,7 @@ macro_rules! syntaxes {
                         continue;
                     };
                     for e in r.entries_of(Kind::Unmapped) {
-                        match per_file.iter().find(|(f, p)| *f == file && *p == e.path) {
-                            Some(key) => {
-                                excused.insert(*key);
-                            }
-                            None => {
-                                unmapped.entry(e.path.clone()).or_insert_with(|| file.clone());
-                            }
-                        }
+                        unmapped.entry(e.path.clone()).or_insert_with(|| file.clone());
                     }
                 }
                 let unexpected: Vec<String> = unmapped
@@ -147,16 +137,10 @@ macro_rules! syntaxes {
                     .filter(|p| !unmapped.contains_key(**p))
                     .collect();
                 assert!(stale.is_empty(), "allowed paths nothing carries any more: {stale:?}");
-                assert_eq!(
-                    excused.into_iter().collect::<Vec<_>>(),
-                    per_file,
-                    "the excused (file, path) pairs and the table differ"
-                );
                 println!(
-                    "{}: {} unmapped element paths and {} (file, path) pairs, all accounted for",
+                    "{}: {} unmapped element paths, all accounted for",
                     stringify!($module),
-                    unmapped.len(),
-                    per_file.len()
+                    unmapped.len()
                 );
             }
         }
@@ -167,18 +151,6 @@ syntaxes! {
     // `UBLExtensions` is forbidden by UBL-CR-001 and appears only in negative
     // instances; `CreditAccount` is a UBL payment element EN 16931 does not use.
     //
-    // `PayeeFinancialAccount` and `PaymentMandate` come from KoSIT's
-    // `BR-DE-23/24/25` instances: BG-17 with BG-18 or BG-19, which the
-    // `PaymentMeans` enum cannot hold. The first kind read wins.
-    //
-    // `Invoice/PaymentMeans`: Peppol's stylesheet test document carries three
-    // kinds of payment means; the first is read.
-    //
-    // By (file, path), `TaxTotal/TaxAmount`: a second VAT total in a currency
-    // already read, in the negative instances for `BR-CO-15` (no multiple BT-110)
-    // and Peppol's `R053` / `R054`; the first is read. Anywhere else it would be
-    // a reader bug.
-    //
     // `AdditionalDocumentReference/DocumentTypeCode`: a code other than 130 on
     // a supporting document — CEN's Max_content credit note carries 50, the
     // older credit-note spelling of BT-17, which both bindings now put in
@@ -188,34 +160,22 @@ syntaxes! {
         "AdditionalDocumentReference/DocumentTypeCode",
         "InvoiceLine/DocumentReference/DocumentTypeCode",
         "Invoice/UBLExtensions",
-        "Invoice/PaymentMeans",
+        // BT-32 is the seller's; so in CII below.
+        "Invoice/AccountingCustomerParty/Party/PartyTaxScheme",
         "PaymentMeans/CreditAccount",
-        "PaymentMeans/PayeeFinancialAccount",
-        "PaymentMeans/PaymentMandate",
-    ], &[
-        ("validator-configuration-xrechnung/src/test/cen-unit-test/ubl-br-co-15-no-multiple-bt-110-allowed-test.xml", "Invoice/TaxTotal/TaxAmount"),
-        ("xrechnung-schematron/test/instances/ubl-cn/ubl-cn-peppol-en16931-r053-2.xml", "CreditNote/TaxTotal/TaxAmount"),
-        ("xrechnung-schematron/test/instances/ubl-cn/ubl-cn-peppol-en16931-r054-2.xml", "CreditNote/TaxTotal/TaxAmount"),
-        ("xrechnung-schematron/test/instances/ubl-inv/ubl-inv-peppol-en16931-r053-2.xml", "Invoice/TaxTotal/TaxAmount"),
-        ("xrechnung-schematron/test/instances/ubl-inv/ubl-inv-peppol-en16931-r054-2.xml", "Invoice/TaxTotal/TaxAmount"),
     ]),
-    // The debtor's bank: EN 16931 has no term for the payer's BIC.
-    // `PayeePartyCreditorFinancialAccount` and `PayerPartyDebtorFinancialAccount`:
-    // the KoSIT instances named above; the first kind read wins, as in UBL.
-    //
-    // `CreditorReferenceID` and `DirectDebitMandateID`: CEN's example 5 carries
-    // BT-90 and BT-89 beside its credit transfer (BT-81 `58`), read first.
-    //
-    // `PayeeSpecifiedCreditorFinancialInstitution`: KoSIT's BR-DE-25 instance
-    // carries BT-86 beside a direct debit, where no credit transfer holds it.
     "cii" => (cii, Cii, 100, &[
-        "SpecifiedTradeSettlementPaymentMeans/PayerSpecifiedDebtorFinancialInstitution",
-        "SpecifiedTradeSettlementPaymentMeans/PayeePartyCreditorFinancialAccount",
-        "SpecifiedTradeSettlementPaymentMeans/PayeeSpecifiedCreditorFinancialInstitution",
-        "SpecifiedTradeSettlementPaymentMeans/PayerPartyDebtorFinancialAccount",
-        "ApplicableHeaderTradeSettlement/CreditorReferenceID",
-        "SpecifiedTradePaymentTerms/DirectDebitMandateID",
-    ], &[]),
+        // BT-149 as the price's own basis is read from the net price; CEN's
+        // example 2 gives it on the gross price only.
+        "GrossPriceProductTradePrice/BasisQuantity",
+        // CEN's examples: a header and a line reference without a type code
+        // that says which term it is.
+        "ApplicableHeaderTradeAgreement/AdditionalReferencedDocument",
+        "SpecifiedLineTradeSettlement/AdditionalReferencedDocument",
+        "CrossIndustryInvoice/SupplyChainTradeTransaction/ApplicableHeaderTradeAgreement/BuyerTradeParty/SpecifiedTaxRegistration",
+        // Sub invoice lines, which XRechnung forbids in CII (`BR-DEX-15`).
+        "AssociatedDocumentLineDocument/ParentLineID",
+    ]),
 }
 
 /// The depth limit leaves headroom over every published UBL and CII instance.

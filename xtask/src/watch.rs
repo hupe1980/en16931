@@ -766,6 +766,7 @@ mod tests {
             },
             releases: &["validation-"],
             channel: Channel::Branches,
+            only: &[],
             purpose: "",
         },
         Repo {
@@ -777,6 +778,7 @@ mod tests {
             },
             releases: &["", "v"],
             channel: Channel::PeppolQa { release_notes: "" },
+            only: &[],
             purpose: "",
         },
         Repo {
@@ -788,6 +790,7 @@ mod tests {
             },
             releases: &["v"],
             channel: Channel::None,
+            only: &[],
             purpose: "",
         },
         Repo {
@@ -799,6 +802,7 @@ mod tests {
             },
             releases: &["v"],
             channel: Channel::None,
+            only: &[],
             purpose: "",
         },
     ];

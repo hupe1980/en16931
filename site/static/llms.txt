@@ -1,6 +1,6 @@
 # en16931
 
-> Rust crates for the EN 16931 European e-invoice: the semantic data model and its business rules, UBL 2.1 and UN/CEFACT CII in both directions, XRechnung, Peppol BIS Billing 3.0 and ZUGFeRD / Factur-X. Licensed MIT OR Apache-2.0.
+> Rust crates for the EN 16931 European e-invoice: the semantic data model and its business rules, UBL 2.1 and UN/CEFACT CII in both directions, XRechnung, Peppol BIS Billing 3.0 and ZUGFeRD 2.6 / Factur-X. Verdicts are tested against KoSIT's validator and FeRD's Schematron. Licensed MIT OR Apache-2.0.
 
 - `en16931`: the model, the rules and a typed proof of validity; no XML, no I/O, builds for wasm32.
 - `en16931-formats`: reads and writes UBL and CII, extracts and embeds ZUGFeRD / Factur-X payloads.
@@ -11,12 +11,12 @@
 - [Getting started](https://hupe1980.github.io/en16931/docs/getting-started/): build, validate and serialise a first invoice.
 - [The semantic model](https://hupe1980.github.io/en16931/docs/model/): business terms and groups as Rust types; amounts, codes, identifiers.
 - [Validation](https://hupe1980.github.io/en16931/docs/validation/): the business rules, findings, severities and the proof type.
-- [Profiles](https://hupe1980.github.io/en16931/docs/profiles/): EN 16931, XRechnung and Peppol BIS Billing as profiles; CIUS versus Extension.
+- [Profiles](https://hupe1980.github.io/en16931/docs/profiles/): EN 16931, XRechnung, Peppol BIS Billing and ZUGFeRD as profiles; CIUS versus Extension.
 - [Syntaxes: UBL and CII](https://hupe1980.github.io/en16931/docs/syntaxes/): reading, writing and converting UBL 2.1 and UN/CEFACT CII.
-- [ZUGFeRD and Factur-X](https://hupe1980.github.io/en16931/docs/zugferd/): extracting and embedding the XML of a hybrid PDF/A-3 invoice.
+- [ZUGFeRD and Factur-X](https://hupe1980.github.io/en16931/docs/zugferd/): extracting, validating and embedding the XML of a hybrid PDF/A-3 invoice; every profile from MINIMUM to EXTENDED.
 - [The command line](https://hupe1980.github.io/en16931/docs/cli/): every subcommand, its output and exit codes.
 - [Bridging a billing engine](https://hupe1980.github.io/en16931/docs/billing/): turning a computed bill into a valid invoice.
-- [Conformance and performance](https://hupe1980.github.io/en16931/docs/conformance/): how the verdicts are measured against CEN, KoSIT and Peppol.
+- [Conformance and performance](https://hupe1980.github.io/en16931/docs/conformance/): how the verdicts are measured against KoSIT, FeRD, CEN and Peppol.
 - [Contributing](https://hupe1980.github.io/en16931/docs/contributing/): the reference corpus, generated code and the CI gates.
 
 ## Optional

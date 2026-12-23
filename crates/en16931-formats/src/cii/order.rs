@@ -1052,6 +1052,47 @@ pub static ORDER: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// `(parent, children its type requires)` for every observed parent; one of
+/// several is `A|B`. Sorted by parent, for binary search.
+pub static REQUIRED: &[(&str, &[&str])] = &[
+    ("ChargeIndicator", &["IndicatorString|Indicator"]),
+    (
+        "CrossIndustryInvoice",
+        &[
+            "ExchangedDocumentContext",
+            "ExchangedDocument",
+            "SupplyChainTradeTransaction",
+        ],
+    ),
+    ("DueDateDateTime", &["DateTimeString|DateTime"]),
+    ("EndDateTime", &["DateTimeString|DateTime"]),
+    ("ExchangedDocument", &["ID", "IssueDateTime"]),
+    ("FormattedIssueDateTime", &["DateTimeString"]),
+    ("GrossPriceProductTradePrice", &["ChargeAmount"]),
+    (
+        "IncludedSupplyChainTradeLineItem",
+        &[
+            "AssociatedDocumentLineDocument",
+            "SpecifiedLineTradeSettlement",
+        ],
+    ),
+    ("IssueDateTime", &["DateTimeString|DateTime"]),
+    ("NetPriceProductTradePrice", &["ChargeAmount"]),
+    ("OccurrenceDateTime", &["DateTimeString|DateTime"]),
+    ("ReceivableSpecifiedTradeAccountingAccount", &["ID"]),
+    ("SpecifiedProcuringProject", &["ID", "Name"]),
+    ("StartDateTime", &["DateTimeString|DateTime"]),
+    (
+        "SupplyChainTradeTransaction",
+        &[
+            "ApplicableHeaderTradeAgreement",
+            "ApplicableHeaderTradeDelivery",
+            "ApplicableHeaderTradeSettlement",
+        ],
+    ),
+    ("TaxPointDate", &["DateString|Date"]),
+];
+
 /// The child order for a parent element, if it is in the table.
 #[must_use]
 pub fn children_of(parent: &str) -> Option<&'static [&'static str]> {

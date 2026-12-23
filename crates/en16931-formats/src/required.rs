@@ -53,14 +53,25 @@ pub(crate) fn requirement(bt24: Option<&str>, term: &str) -> Option<String> {
             .filter(|r| matches!(*r, "BR-21" | "BR-24" | "BR-41" | "BR-43"))
             .map(|_| "the UBL schema requires it".to_owned());
     }
+    // Nor on a line that groups or informs, but for its identifier.
+    if term.starts_with("BT-X-8[") && rule != Some("BR-21") {
+        return None;
+    }
     let Some(rule) = rule else {
         return Some("the model requires it".to_owned());
     };
-    let runs = match en16931::profiles::classify(bt24) {
-        Declaration::Known(p) => p.core.runs(rule),
-        _ => true,
-    };
-    runs.then(|| format!("{rule} requires it"))
+    match en16931::profiles::classify(bt24) {
+        Declaration::Known(p) if !p.core.runs(rule) => {
+            // FeRD's EXTENDED asks the line terms under ids of its own.
+            let own = match rule {
+                "BR-22" | "BR-23" | "BR-24" | "BR-26" => format!("BR-FXEXT-{rule}"),
+                "BR-CO-04" => "BR-FXEXT-CO-04".to_owned(),
+                _ => return None,
+            };
+            (p.id == en16931::profiles::ZUGFERD_EXTENDED.id).then(|| format!("{own} requires it"))
+        }
+        _ => Some(format!("{rule} requires it")),
+    }
 }
 
 #[cfg(test)]
@@ -93,6 +104,24 @@ mod tests {
             Some("BR-12 requires it")
         );
         assert!(requirement(Some("urn:cen.eu:en16931:2017"), "BG-23[0]/BT-117").is_some());
+    }
+
+    #[test]
+    fn extended_asks_the_line_terms_under_ferds_ids() {
+        let extended = Some(en16931::profiles::ZUGFERD_EXTENDED_ID);
+        assert_eq!(
+            requirement(extended, "BG-25[0]/BT-129").as_deref(),
+            Some("BR-FXEXT-BR-22 requires it")
+        );
+        assert_eq!(requirement(extended, "BT-X-8[0]/BT-129"), None);
+        assert!(requirement(extended, "BT-X-8[0]/BT-126").is_some());
+        assert!(
+            requirement(
+                Some(en16931::profiles::ZUGFERD_BASIC_WL_ID),
+                "BG-25[0]/BT-129"
+            )
+            .is_none()
+        );
     }
 
     #[test]

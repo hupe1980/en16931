@@ -1,7 +1,8 @@
-# cargo-audit configuration. Keep in step with `[advisories] ignore` in
-# deny.toml, which gives the reason for each entry.
+# cargo-audit configuration: `[advisories] ignore` in deny.toml, which gives the
+# reasons, plus what only `Cargo.lock` names. cargo-deny reads the build graph,
+# cargo-audit the lock file.
 [advisories]
 ignore = [
     "RUSTSEC-2026-0440", # astral-tokio-tar unmaintained; dev-only via testcontainers 0.28
-    "RUSTSEC-2026-0543", # chrono unmaintained; dev-only via testcontainers 0.28 (serde_with)
+    "RUSTSEC-2026-0543", # chrono unmaintained; an optional dependency of serde_with, never built
 ]

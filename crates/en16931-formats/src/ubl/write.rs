@@ -13,7 +13,7 @@ use crate::report::{Entry, Kind};
 use crate::xml::{Xml, base64};
 use en16931::invoice::{
     Code, DocumentAllowanceCharge, Invoice, InvoiceLine, Item, LineAllowanceCharge, LineVat, Party,
-    PaymentInstructions, PaymentMeans, Period, PostalAddress, PriceDetails, SupportingDocument,
+    PaymentInstructions, Period, PostalAddress, PriceDetails, SupportingDocument,
 };
 use en16931::{DocumentKind, DocumentReference, Identifier, InvoiceAmount, Quantity};
 
@@ -62,6 +62,17 @@ pub(crate) fn write(inv: &Invoice, waived: &'static [&'static str]) -> Written {
         &RULES,
     )
     .waiving(waived);
+
+    if let Some(e) = crate::xml::hierarchy_entry(inv, "cac:InvoiceLine") {
+        x.note(e);
+    }
+    if let Some(e) = crate::xml::not_the_buyers(
+        "cac:AccountingCustomerParty/cac:Party/cac:PartyTaxScheme",
+        "BT-32",
+        inv.buyer.tax_registration.as_ref(),
+    ) {
+        x.note(e);
+    }
 
     // ---- header, in the order `super::order` derived --------------------
     opt(
@@ -216,10 +227,8 @@ pub(crate) fn write(inv: &Invoice, waived: &'static [&'static str]) -> Written {
     });
 
     // BT-90 rides on the seller in UBL; see `party`.
-    let sepa_creditor = match inv.payment.as_ref().and_then(|p| p.means.as_ref()) {
-        Some(PaymentMeans::DirectDebit(d)) => d.creditor_identifier.as_deref(),
-        _ => None,
-    };
+    let direct_debit = inv.payment.as_ref().and_then(|p| p.direct_debit.as_ref());
+    let sepa_creditor = direct_debit.and_then(|d| d.creditor_identifier.as_deref());
     // Both parties are required in UBL 2.1; an empty one is pruned (BR-06 /
     // BR-07 report the absence on the model).
     for (wrapper, p, creditor, term) in [
@@ -293,7 +302,7 @@ pub(crate) fn write(inv: &Invoice, waived: &'static [&'static str]) -> Written {
     }
     // A BG-19 holding only BT-90 (carried on the seller) prunes to nothing, so
     // the group's presence is reported lost (`BR-DE-30`, `BR-DE-31`).
-    if let Some(PaymentMeans::DirectDebit(d)) = inv.payment.as_ref().and_then(|p| p.means.as_ref())
+    if let Some(d) = direct_debit
         && d.mandate_reference.is_none()
         && d.debited_account.is_none()
     {
@@ -361,7 +370,11 @@ pub(crate) fn write(inv: &Invoice, waived: &'static [&'static str]) -> Written {
     if let Some(total) = vat_total {
         x.group("cac:TaxTotal", |x| {
             x.leaf("cbc:TaxAmount", &[("currencyID", ccy)], &amt(total));
-            for b in &inv.vat_breakdown {
+            for (i, b) in inv.vat_breakdown.iter().enumerate() {
+                if crate::xml::leaves_out(inv, b, crate::xml::UNUSED_IN_UBL) {
+                    x.note(crate::xml::left_out_entry("cac:TaxSubtotal", i));
+                    continue;
+                }
                 x.group("cac:TaxSubtotal", |x| {
                     x.leaf(
                         "cbc:TaxableAmount",
@@ -643,7 +656,7 @@ fn party(x: &mut Xml, wrapper: &str, p: &Party, sepa_creditor: Option<&str>) -> 
                     x.group("cac:TaxScheme", |x| x.leaf("cbc:ID", &[], "VAT"));
                 });
             }
-            if let Some(t) = &p.tax_registration {
+            if let Some(t) = p.tax_registration.as_ref().filter(|_| !buyer) {
                 // A non-VAT registration: scheme id other than `VAT` (`UBL-SR-13`).
                 x.group("cac:PartyTaxScheme", |x| {
                     x.leaf("cbc:CompanyID", &[], t);
@@ -685,27 +698,45 @@ fn party(x: &mut Xml, wrapper: &str, p: &Party, sepa_creditor: Option<&str>) -> 
 }
 
 fn payment_means(x: &mut Xml, p: &PaymentInstructions) {
+    if p.is_reference_only() {
+        x.note(
+            Entry::new(
+                Kind::Dropped,
+                "cac:PaymentMeans/cbc:PaymentID",
+                "UBL holds a payment reference only beside a payment means code (BT-81), which \
+                 the invoice does not state",
+            )
+            .term("BT-83"),
+        );
+        return;
+    }
     // BG-17 is 0..n but `cac:PayeeFinancialAccount` is 0..1 in
-    // `cac:PaymentMeans`, so each account gets its own `cac:PaymentMeans`
-    // repeating BT-81 and BT-83 (as CEN's `guide-example1.xml` does).
-    let head = |x: &mut Xml| {
-        if let Some(c) = &p.means_code {
-            let mut attrs: Vec<(&str, &str)> = Vec::new();
-            if let Some(t) = &p.means_text {
-                attrs.push(("name", t));
+    // `cac:PaymentMeans`: each further account gets its own, repeating BT-81
+    // and BT-83. BT-82 is written once (`UBL-SR-46`).
+    for i in 0..p.credit_transfers.len().max(1) {
+        x.group("cac:PaymentMeans", |x| {
+            if let Some(c) = &p.means_code {
+                let name = p.means_text.as_deref().filter(|_| i == 0);
+                let attrs: Vec<_> = name.map(|t| ("name", t)).into_iter().collect();
+                x.leaf("cbc:PaymentMeansCode", &attrs, c.as_str());
             }
-            x.leaf("cbc:PaymentMeansCode", &attrs, c.as_str());
-        }
-        if let Some(r) = &p.remittance_information {
-            x.leaf("cbc:PaymentID", &[], r);
-        }
-    };
-    if let Some(PaymentMeans::CreditTransfer(ts)) = &p.means
-        && !ts.is_empty()
-    {
-        for t in ts {
-            x.group("cac:PaymentMeans", |x| {
-                head(x);
+            if let Some(r) = &p.remittance_information {
+                x.leaf("cbc:PaymentID", &[], r);
+            }
+            if let Some(c) = p.card.as_ref().filter(|_| i == 0) {
+                x.group("cac:CardAccount", |x| {
+                    if let Some(n) = &c.primary_account_number {
+                        x.leaf("cbc:PrimaryAccountNumberID", &[], n);
+                    }
+                    // cbc:NetworkID is mandatory and has no EN 16931 term;
+                    // `NA` as in CEN's examples.
+                    x.leaf("cbc:NetworkID", &[], "NA");
+                    if let Some(h) = &c.holder_name {
+                        x.leaf("cbc:HolderName", &[], h);
+                    }
+                });
+            }
+            if let Some(t) = p.credit_transfers.get(i) {
                 x.group("cac:PayeeFinancialAccount", |x| {
                     if let Some(a) = &t.account_identifier {
                         x.leaf("cbc:ID", &[], a);
@@ -719,27 +750,8 @@ fn payment_means(x: &mut Xml, p: &PaymentInstructions) {
                         });
                     }
                 });
-            });
-        }
-        return;
-    }
-    x.group("cac:PaymentMeans", |x| {
-        head(x);
-        match &p.means {
-            Some(PaymentMeans::Card(c)) => {
-                x.group("cac:CardAccount", |x| {
-                    if let Some(n) = &c.primary_account_number {
-                        x.leaf("cbc:PrimaryAccountNumberID", &[], n);
-                    }
-                    // cbc:NetworkID is mandatory and has no EN 16931 term;
-                    // `NA` as in CEN's examples.
-                    x.leaf("cbc:NetworkID", &[], "NA");
-                    if let Some(h) = &c.holder_name {
-                        x.leaf("cbc:HolderName", &[], h);
-                    }
-                });
             }
-            Some(PaymentMeans::DirectDebit(d)) => {
+            if let Some(d) = p.direct_debit.as_ref().filter(|_| i == 0) {
                 x.group("cac:PaymentMandate", |x| {
                     if let Some(m) = &d.mandate_reference {
                         x.leaf("cbc:ID", &[], m);
@@ -749,10 +761,8 @@ fn payment_means(x: &mut Xml, p: &PaymentInstructions) {
                     }
                 });
             }
-            // An empty credit-transfer list: one bare `cac:PaymentMeans`.
-            Some(PaymentMeans::CreditTransfer(_)) | None => {}
-        }
-    });
+        });
+    }
 }
 
 fn tax_category(x: &mut Xml, v: &LineVat, wrapper: &str) {

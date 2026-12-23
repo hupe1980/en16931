@@ -18,7 +18,7 @@
       The European e-invoice, as Rust types.
     </text>
     <text x="80" y="404" fill="#9aa4b2" font-size="28">
-      338 business rules. UBL 2.1 and UN/CEFACT CII, both directions.
+      368 business rules. UBL 2.1 and UN/CEFACT CII, both directions.
     </text>
     <text x="80" y="446" fill="#9aa4b2" font-size="28">
       Findings point at BT-151, never at an XPath.
@@ -26,7 +26,7 @@
 
     <g font-size="24" fill="#7aa2ff" font-weight="600">
       <text x="80"  y="552">0 disagreements with CEN's suite</text>
-      <text x="520" y="552">490 documents round-tripped</text>
+      <text x="520" y="552">500 documents round-tripped</text>
       <text x="920" y="552">2 µs per invoice</text>
     </g>
   </g>

@@ -837,7 +837,7 @@ checksum = "9e5e8f6c15a24b9a3ee5efec809ccd006d3b30e8b3bb63c39af737c7f87daa1d"
 
 [[package]]
 name = "en16931"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "billing",
  "criterion",
@@ -853,7 +853,7 @@ dependencies = [
 
 [[package]]
 name = "en16931-cli"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -870,7 +870,7 @@ dependencies = [
 
 [[package]]
 name = "en16931-formats"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "billing",
  "criterion",
@@ -2428,9 +2428,9 @@ dependencies = [
 
 [[package]]
 name = "sepa"
-version = "0.10.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab945438b490db91e96430ca26c3ab5957ba8008d339d27f3bcc2c5f870832bf"
+checksum = "6b2a9141fdfbdbe8334e4b05b77439759fa7e07aa2abaf03b9d4a48267c7173d"
 dependencies = [
  "quick-xml",
  "thiserror",

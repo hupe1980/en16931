@@ -388,6 +388,16 @@ impl Once {
     }
 }
 
+/// The term a tax total is, and the rule that allows one: CEN's binding of
+/// `BR-CO-15` for BT-110, Peppol's `R054` (which KoSIT merges) for BT-111.
+pub(crate) const fn further_tax_total(document_currency: bool) -> (&'static str, &'static str) {
+    if document_currency {
+        ("BT-110", "BR-CO-15")
+    } else {
+        ("BT-111", "PEPPOL-EN16931-R054")
+    }
+}
+
 /// A second or later occurrence of a single-occurrence element.
 pub(crate) struct Duplicate<'a, 'i> {
     pub node: Node<'a, 'i>,
@@ -546,6 +556,109 @@ pub(crate) fn duplicate_entry(d: &Duplicate<'_, '_>, schema: &str) -> Entry {
         e = e.rule(d.rule);
     }
     e
+}
+
+/// Peppol's `R008`: no child element, and nothing but white space.
+pub(crate) fn is_empty(n: Node<'_, '_>) -> bool {
+    kids(n).next().is_none() && text(n).is_none()
+}
+
+/// The categories (BT-118) whose unused breakdown CEN's UBL assertion of
+/// `BR-*-01` rejects; see `en16931::validation::Binding`.
+#[cfg(feature = "ubl")]
+pub(crate) const UNUSED_IN_UBL: &[&str] = &["S", "L", "M"];
+/// The same for the CII assertions.
+#[cfg(feature = "cii")]
+pub(crate) const UNUSED_IN_CII: &[&str] = &["Z", "E", "AE", "K", "G", "O"];
+
+/// Whether a writer leaves this breakdown out: the target syntax rejects it when
+/// nothing uses it, nothing does, and it carries no amount.
+pub(crate) fn leaves_out(
+    inv: &en16931::Invoice,
+    b: &en16931::invoice::VatBreakdown,
+    rejected: &[&str],
+) -> bool {
+    let used = (inv.lines.iter().map(|l| &l.vat))
+        .chain(inv.allowances.iter().map(|a| &a.vat))
+        .chain(inv.charges.iter().map(|a| &a.vat))
+        .any(|v| v.category == b.category);
+    !used
+        && rejected.contains(&b.category.as_str())
+        && b.taxable_amount == en16931::InvoiceAmount::ZERO
+        && b.tax_amount == en16931::InvoiceAmount::ZERO
+}
+
+/// The entry for a breakdown a writer left out ([`leaves_out`]).
+/// A term the standard gives the seller alone (BT-32, BT-33), found on another
+/// party and not read.
+pub(crate) fn sellers_only(n: Node<'_, '_>, term: &str, value: Option<String>) -> Entry {
+    let e = Entry::new(
+        Kind::Unmapped,
+        path_of(n),
+        "EN 16931 gives this term to the seller only; not mapped",
+    )
+    .term(term);
+    match value {
+        Some(v) => e.value(v),
+        None => e,
+    }
+}
+
+/// The same on a buyer in the model, which the writer leaves out.
+pub(crate) fn not_the_buyers(path: &str, term: &str, value: Option<&String>) -> Option<Entry> {
+    Some(
+        Entry::new(
+            Kind::Dropped,
+            path,
+            "EN 16931 gives this term to the seller only",
+        )
+        .term(term)
+        .value(value?),
+    )
+}
+
+/// The line hierarchy of ZUGFeRD EXTENDED, which this crate reads and checks but
+/// does not write.
+pub(crate) fn hierarchy_entry(inv: &en16931::Invoice, path: &'static str) -> Option<Entry> {
+    let x = &inv.extensions;
+    (!x.grouping_lines.is_empty() || !x.line_parents.is_empty()).then(|| {
+        Entry::new(
+            Kind::Dropped,
+            path,
+            "the line hierarchy of ZUGFeRD EXTENDED is read, not written; the invoice lines are \
+             written without it",
+        )
+        .term(en16931::extensions::GROUPING_LINES)
+    })
+}
+
+pub(crate) fn left_out_entry(path: &str, i: usize) -> Entry {
+    Entry::new(
+        Kind::Dropped,
+        path,
+        "a VAT breakdown of zero no line, allowance or charge uses: CEN's assertion of BR-*-01 \
+         rejects it in this syntax",
+    )
+    .term(format!("BG-23[{i}]"))
+}
+
+/// Add the breaches of `rules` that no fatal entry already names: one fault, one
+/// entry. Paths are compared by their last two segments, the reader's own form.
+pub(crate) fn extend_unsaid(entries: &mut Vec<Entry>, rules: Vec<Entry>) {
+    if rules.is_empty() {
+        return;
+    }
+    let tail = |path: &str| {
+        let path = path.split_once("/@").map_or(path, |(element, _)| element);
+        let cut = path.rmatch_indices('/').nth(1).map_or(0, |(i, _)| i + 1);
+        path[cut..].to_owned()
+    };
+    let said: std::collections::HashSet<String> = entries
+        .iter()
+        .filter(|e| e.level() == en16931::Severity::Fatal)
+        .map(|e| tail(&e.path))
+        .collect();
+    entries.extend(rules.into_iter().filter(|e| !said.contains(&tail(&e.path))));
 }
 
 /// Who publishes a single-occurrence rule.

@@ -442,11 +442,11 @@ impl fmt::Display for Report {
             Some(rs) => {
                 write!(f, "rule set: {} ({})", rs.profile, rs.artefacts.join(", "))?;
                 if !rs.left_out.is_empty() {
+                    // `left_out` has the ids; a line of hundreds helps nobody.
                     write!(
                         f,
-                        " — totals only; {} core rule(s) not run: {}",
-                        rs.left_out.len(),
-                        rs.left_out.join(", ")
+                        " — {} core rule(s) not in this profile",
+                        rs.left_out.len()
                     )?;
                 }
                 writeln!(f)?;

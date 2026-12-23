@@ -63,6 +63,9 @@ pub enum Group {
     Attachment,
     /// BG-25 INVOICE LINE (and BG-26 … BG-32 beneath it).
     Line,
+    /// ZUGFeRD / Factur-X EXTENDED's lines that group or inform, marked by
+    /// BT-X-8 ([`crate::extensions::GroupingLine`]).
+    GroupingLine,
 }
 
 impl Group {
@@ -81,13 +84,14 @@ impl Group {
         Self::VatBreakdown,
         Self::Attachment,
         Self::Line,
+        Self::GroupingLine,
     ];
 
     /// The BG number, where the group has one.
     #[must_use]
     pub const fn bg(self) -> Option<BgId> {
         Some(match self {
-            Self::Document => return None,
+            Self::Document | Self::GroupingLine => return None,
             Self::Seller => BgId(4),
             Self::Buyer => BgId(7),
             Self::Payee => BgId(10),
@@ -114,6 +118,7 @@ impl Group {
                 | Self::VatBreakdown
                 | Self::Attachment
                 | Self::Line
+                | Self::GroupingLine
         )
     }
 }
@@ -122,7 +127,7 @@ impl Group {
 ///
 /// Renders as `BG-25[2]/BT-151` — group, occurrence, term. Any part may be
 /// absent: a rule about a missing group has no term, and a rule about the header
-/// has no group or index.
+/// has no group or index. A grouping line renders as `BT-X-8[0]`.
 ///
 /// ```
 /// use en16931::bt::{BtId, Group, Path};
@@ -208,8 +213,12 @@ impl Path {
 impl fmt::Display for Path {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut s = String::new();
-        if let Some(bg) = self.group.bg() {
-            s.push_str(&bg.to_string());
+        let group = match self.group {
+            Group::GroupingLine => Some("BT-X-8".to_owned()),
+            g => g.bg().map(|bg| bg.to_string()),
+        };
+        if let Some(group) = group {
+            s.push_str(&group);
             if let Some(i) = self.index {
                 s.push_str(&format!("[{i}]"));
             }
@@ -245,6 +254,10 @@ mod tests {
             Path::at_term(Group::Line, 2, BtId(151)).to_string(),
             "BG-25[2]/BT-151"
         );
+        assert_eq!(
+            Path::at_term(Group::GroupingLine, 0, BtId(131)).to_string(),
+            "BT-X-8[0]/BT-131"
+        );
     }
 
     /// `Group::ALL` lists every variant; the exhaustive `match` breaks the
@@ -265,10 +278,11 @@ mod tests {
                 | Group::Totals
                 | Group::VatBreakdown
                 | Group::Attachment
-                | Group::Line => (),
+                | Group::Line
+                | Group::GroupingLine => (),
             }
         }
-        assert_eq!(Group::ALL.len(), 13);
+        assert_eq!(Group::ALL.len(), 14);
         // BG numbers ascend, so the derived `Ord` on `Path` follows the standard.
         let bgs: Vec<_> = Group::ALL.iter().filter_map(|g| g.bg()).collect();
         assert!(bgs.windows(2).all(|w| w[0] < w[1]), "{bgs:?}");
@@ -282,6 +296,7 @@ mod tests {
             Group::VatBreakdown,
             Group::Attachment,
             Group::Line,
+            Group::GroupingLine,
         ];
         for g in Group::ALL {
             assert_eq!(g.repeats(), REPEATING.contains(g), "{g:?}");

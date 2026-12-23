@@ -19,6 +19,7 @@ use std::path::Path;
 const SOURCES: &[&str] = &[
     "eInvoicing-EN16931/ubl/schematron/abstract/EN16931-model.sch",
     "eInvoicing-EN16931/ubl/schematron/UBL/EN16931-UBL-syntax.sch",
+    "eInvoicing-EN16931/ubl/schematron/abstract/EN16931-syntax.sch",
     "eInvoicing-EN16931/ubl/schematron/codelist/EN16931-UBL-codes.sch",
     "peppol-bis-invoice-3/rules/sch/PEPPOL-EN16931-UBL.sch",
     // `PEPPOL-EN16931-R006` is asserted only in Peppol's CII Schematron.
@@ -26,6 +27,8 @@ const SOURCES: &[&str] = &[
     "xrechnung-schematron/src/validation/schematron/ubl/XRechnung-UBL-validation.sch",
     "xrechnung-schematron/src/validation/schematron/cii/XRechnung-CII-validation.sch",
     // `BR-CO-25` is asserted only in CEN's EDIFACT model.
+    // `BR-FXEXT-*`.
+    "mustang/validator/src/main/resources/schematron/ZF_260/FACTUR-X_EXTENDED.sch",
     "eInvoicing-EN16931/edifact/schematron/abstract/EN16931-EDIFACT-model.sch",
 ];
 
@@ -58,7 +61,10 @@ fn pattern(node: roxmltree::Node<'_, '_>) -> Pattern {
         && first.starts_with('[')
         && let Some(end) = first.find(']')
     {
-        let rest = first[end + 1..].trim_start_matches('-').trim_start();
+        let rest = first[end + 1..]
+            .trim_start()
+            .trim_start_matches('-')
+            .trim_start();
         *first = rest.to_owned();
     }
     segments

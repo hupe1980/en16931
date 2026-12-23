@@ -4,7 +4,7 @@
 Read, receive, write and convert documents in both syntaxes, and extract or
 embed the invoice in a PDF/A-3 hybrid — on top of the
 [`en16931`](https://crates.io/crates/en16931) semantic model, which owns every
-business rule. This crate re-implements none of the 338.
+business rule. This crate re-implements none of the 368.
 
 [Documentation](https://hupe1980.github.io/en16931/docs/syntaxes/) ·
 [API reference](https://docs.rs/en16931-formats) ·
@@ -14,8 +14,8 @@ business rule. This crate re-implements none of the 338.
 
 ```toml
 [dependencies]
-en16931 = "0.14"
-en16931-formats = { version = "0.14", features = ["ubl", "cii"] }
+en16931 = "0.15"
+en16931-formats = { version = "0.15", features = ["ubl", "cii"] }
 ```
 
 | Feature | Default | Graph | What |

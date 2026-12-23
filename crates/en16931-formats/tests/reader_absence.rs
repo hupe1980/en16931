@@ -374,7 +374,11 @@ fn an_unknown_reference_type_code_is_reported() {
     let cii = en16931_formats::write_unchecked(&inv, Syntax::Cii)
         .unwrap()
         .xml;
-    let at = cii.find("<ram:AdditionalReferencedDocument").unwrap();
+    let header = cii.find("<ram:ApplicableHeaderTradeAgreement").unwrap();
+    let at = header
+        + cii[header..]
+            .find("<ram:AdditionalReferencedDocument")
+            .unwrap();
     let cii = format!(
         "{}{}",
         &cii[..at],
@@ -384,10 +388,26 @@ fn an_unknown_reference_type_code_is_reported() {
     assert!(
         got.entries
             .iter()
-            .any(|e| e.kind == Kind::Malformed && e.value.as_deref() == Some("999")),
+            .any(|e| e.kind == Kind::Unmapped && e.value.as_deref() == Some("999")),
         "CII: {:#?}",
         got.entries
     );
+    // KoSIT's configuration reaches `CII-DT-018` there; CEN's release does not.
+    let refused = |require| {
+        let policy = en16931_formats::Policy {
+            require: Some(require),
+            ..Default::default()
+        };
+        let got = en16931_formats::receive(cii.as_bytes(), &policy);
+        let report = got.report_required.unwrap_or(got.report_declared);
+        report
+            .schema
+            .entries
+            .iter()
+            .any(|e| e.rule.as_deref() == Some("CII-DT-018"))
+    };
+    assert!(refused(&en16931::profiles::XRECHNUNG));
+    assert!(!refused(&en16931::profiles::EN16931));
 
     let ubl = en16931_formats::write_unchecked(&inv, Syntax::Ubl)
         .unwrap()
@@ -419,81 +439,9 @@ const EXCEPTIONS: &[(Syntax, Op, &str, &str)] = &[
     // is read regardless, as CEN's `BR-CL-17` / `BR-CL-18` cases read it, and
     // the writer states VAT, the only tax EN 16931 carries. A scheme stated as
     // something else is said (`Unmapped`).
-    (
-        Syntax::Ubl,
-        Op::Delete,
-        "AllowanceCharge/TaxCategory/TaxScheme",
-        "read regardless of scheme; written as VAT",
-    ),
-    (
-        Syntax::Ubl,
-        Op::Delete,
-        "AllowanceCharge/TaxCategory/TaxScheme/ID",
-        "read regardless of scheme; written as VAT",
-    ),
-    (
-        Syntax::Ubl,
-        Op::Delete,
-        "CreditNoteLine/Item/ClassifiedTaxCategory/TaxScheme",
-        "read regardless of scheme; written as VAT",
-    ),
-    (
-        Syntax::Ubl,
-        Op::Delete,
-        "CreditNoteLine/Item/ClassifiedTaxCategory/TaxScheme/ID",
-        "read regardless of scheme; written as VAT",
-    ),
-    (
-        Syntax::Ubl,
-        Op::Delete,
-        "InvoiceLine/Item/ClassifiedTaxCategory/TaxScheme",
-        "read regardless of scheme; written as VAT",
-    ),
-    (
-        Syntax::Ubl,
-        Op::Delete,
-        "InvoiceLine/Item/ClassifiedTaxCategory/TaxScheme/ID",
-        "read regardless of scheme; written as VAT",
-    ),
-    (
-        Syntax::Ubl,
-        Op::Delete,
-        "TaxTotal/TaxSubtotal/TaxCategory/TaxScheme",
-        "read regardless of scheme; written as VAT",
-    ),
-    (
-        Syntax::Ubl,
-        Op::Delete,
-        "TaxTotal/TaxSubtotal/TaxCategory/TaxScheme/ID",
-        "read regardless of scheme; written as VAT",
-    ),
-    (
-        Syntax::Cii,
-        Op::Delete,
-        "SupplyChainTradeTransaction/ApplicableHeaderTradeSettlement/ApplicableTradeTax/TypeCode",
-        "read regardless of type code; written as VAT",
-    ),
-    (
-        Syntax::Cii,
-        Op::Delete,
-        "SupplyChainTradeTransaction/ApplicableHeaderTradeSettlement/SpecifiedTradeAllowanceCharge/CategoryTradeTax/TypeCode",
-        "read regardless of type code; written as VAT",
-    ),
-    (
-        Syntax::Cii,
-        Op::Delete,
-        "SupplyChainTradeTransaction/IncludedSupplyChainTradeLineItem/SpecifiedLineTradeSettlement/ApplicableTradeTax/TypeCode",
-        "read regardless of type code; written as VAT",
-    ),
     // Any scheme other than VAT makes the company identifier BT-32 (CEN:
     // `upper-case(cbc:ID) != 'VAT'`); the scheme's own value is not a term,
     // and the writer writes BT-32 under its own.
-    (
-        Syntax::Ubl,
-        Op::Value,
-        "AccountingCustomerParty/Party/PartyTaxScheme/TaxScheme/ID",
-        "a non-VAT scheme is BT-32; its value is no term",
-    ),
     (
         Syntax::Ubl,
         Op::Value,
@@ -508,27 +456,9 @@ const EXCEPTIONS: &[(Syntax, Op, &str, &str)] = &[
         "SupplyChainTradeTransaction/ApplicableHeaderTradeAgreement/SpecifiedProcuringProject/Name",
         "no term; the writer repeats BT-11",
     ),
-    (
-        Syntax::Cii,
-        Op::Delete,
-        "SupplyChainTradeTransaction/ApplicableHeaderTradeAgreement/SpecifiedProcuringProject/Name",
-        "no term; the writer repeats BT-11",
-    ),
     // D16B makes a price allowance's indicator optional and CEN only warns
     // (`CII-SR-119`): read as the discount it can only be, it is written back
     // with the indicator stated.
-    (
-        Syntax::Cii,
-        Op::Delete,
-        "SupplyChainTradeTransaction/IncludedSupplyChainTradeLineItem/SpecifiedLineTradeAgreement/GrossPriceProductTradePrice/AppliedTradeAllowanceCharge/ChargeIndicator",
-        "an allowance on price is a discount; the writer states it",
-    ),
-    (
-        Syntax::Cii,
-        Op::Delete,
-        "SupplyChainTradeTransaction/IncludedSupplyChainTradeLineItem/SpecifiedLineTradeAgreement/GrossPriceProductTradePrice/AppliedTradeAllowanceCharge/ChargeIndicator/Indicator",
-        "an allowance on price is a discount; the writer states it",
-    ),
     // CII carries BT-149 on both prices; with the gross one deleted, the
     // net one's value is written on both — the same term, not an invention.
     (

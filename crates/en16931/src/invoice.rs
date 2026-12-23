@@ -208,9 +208,10 @@ pub struct Party {
     pub legal_registration: Option<Identifier>,
     /// BT-31 / BT-48 — VAT identifier. BR-CO-09 constrains its prefix.
     pub vat_identifier: Option<String>,
-    /// BT-32 — seller tax registration identifier.
+    /// BT-32 — seller tax registration identifier. No syntax carries it for a buyer.
     pub tax_registration: Option<String>,
-    /// BT-33 — seller additional legal information, such as share capital.
+    /// BT-33 — seller additional legal information, such as share capital. No syntax
+    /// carries it for a buyer.
     pub additional_legal_information: Option<String>,
     /// BT-34 / BT-49 — mandatory electronic address with a scheme
     /// (BR-62, BR-63).
@@ -475,32 +476,26 @@ pub struct DirectDebit {
     pub debited_account: Option<String>,
 }
 
-/// BG-17, BG-18 or BG-19 — mutually exclusive by construction, so
-/// `BR-DE-23-b`, `-24-b` and `-25-b` cannot fail. `BR-DE-23-a` … `-25-a`, which
-/// tie the variant to BT-81, are still checked.
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PaymentMeans {
-    /// BG-17 — one or more credit transfers.
-    CreditTransfer(Vec<CreditTransfer>),
-    /// BG-18 — payment card information.
-    Card(PaymentCard),
-    /// BG-19 — direct debit.
-    DirectDebit(DirectDebit),
-}
-
 /// BG-16 PAYMENT INSTRUCTIONS.
+///
+/// The standard allows BG-17, BG-18 and BG-19 side by side; XRechnung allows
+/// only the group BT-81 names (`BR-DE-23` … `BR-DE-25`).
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PaymentInstructions {
-    /// BT-81 — mandatory payment means code (BR-49).
+    /// BT-81 — payment means code. Mandatory when the group says how to pay
+    /// (`BR-49`).
     pub means_code: Option<Code>,
     /// BT-82 — payment means text.
     pub means_text: Option<String>,
     /// BT-83 — remittance information.
     pub remittance_information: Option<String>,
-    /// BG-17 / BG-18 / BG-19 — at most one, by construction.
-    pub means: Option<PaymentMeans>,
+    /// BG-17 — the accounts to pay into, 0..n.
+    pub credit_transfers: Vec<CreditTransfer>,
+    /// BG-18 — payment card information.
+    pub card: Option<PaymentCard>,
+    /// BG-19 — direct debit.
+    pub direct_debit: Option<DirectDebit>,
 }
 
 impl PaymentInstructions {
@@ -523,11 +518,11 @@ impl PaymentInstructions {
     pub fn sepa_credit_transfer(iban: impl Into<String>, bic: Option<&str>) -> Self {
         Self {
             means_code: Some(Code::new("58")),
-            means: Some(PaymentMeans::CreditTransfer(vec![CreditTransfer {
+            credit_transfers: vec![CreditTransfer {
                 account_identifier: Some(iban.into()),
                 account_name: None,
                 provider_identifier: bic.map(str::to_owned),
-            }])),
+            }],
             ..Self::default()
         }
     }
@@ -553,33 +548,40 @@ impl PaymentInstructions {
     ) -> Self {
         Self {
             means_code: Some(Code::new("59")),
-            means: Some(PaymentMeans::DirectDebit(DirectDebit {
+            direct_debit: Some(DirectDebit {
                 mandate_reference: Some(mandate.into()),
                 creditor_identifier: Some(creditor_id.into()),
                 debited_account: Some(debited_account.into()),
-            })),
+            }),
             ..Self::default()
         }
     }
 
-    /// BT-84, when this is a credit transfer.
+    /// Whether BT-83 is all this group holds.
     #[must_use]
-    pub fn account_identifier(&self) -> Option<&str> {
-        match &self.means {
-            Some(PaymentMeans::CreditTransfer(ts)) => {
-                ts.first().and_then(|t| t.account_identifier.as_deref())
-            }
-            _ => None,
-        }
+    pub fn is_reference_only(&self) -> bool {
+        self.remittance_information.is_some()
+            && *self
+                == Self {
+                    remittance_information: self.remittance_information.clone(),
+                    ..Self::default()
+                }
     }
 
-    /// BT-89, when this is a direct debit.
+    /// BT-84 of the first account.
+    #[must_use]
+    pub fn account_identifier(&self) -> Option<&str> {
+        self.credit_transfers
+            .first()
+            .and_then(|t| t.account_identifier.as_deref())
+    }
+
+    /// BT-89.
     #[must_use]
     pub fn mandate_reference(&self) -> Option<&str> {
-        match &self.means {
-            Some(PaymentMeans::DirectDebit(d)) => d.mandate_reference.as_deref(),
-            _ => None,
-        }
+        self.direct_debit
+            .as_ref()
+            .and_then(|d| d.mandate_reference.as_deref())
     }
 }
 
@@ -1353,6 +1355,7 @@ pub mod terms {
         BUYER_VAT_ID = 48, "Buyer VAT identifier";
         BUYER_ELECTRONIC_ADDRESS = 49, "Buyer electronic address";
         BUYER_COUNTRY = 55, "Buyer country code";
+        REPRESENTATIVE_COUNTRY = 69, "Tax representative country code";
         DELIVERY_DATE = 72, "Actual delivery date";
         PERIOD_START = 73, "Invoicing period start date";
         PERIOD_END = 74, "Invoicing period end date";
@@ -1557,10 +1560,10 @@ mod tests {
             ct,
             PaymentInstructions {
                 means_code: Some(Code::new("58")),
-                means: Some(PaymentMeans::CreditTransfer(vec![CreditTransfer {
+                credit_transfers: vec![CreditTransfer {
                     account_identifier: Some("DE02120300000000202051".into()),
                     ..CreditTransfer::default()
-                }])),
+                }],
                 ..PaymentInstructions::default()
             }
         );
@@ -1573,11 +1576,11 @@ mod tests {
             dd,
             PaymentInstructions {
                 means_code: Some(Code::new("59")),
-                means: Some(PaymentMeans::DirectDebit(DirectDebit {
+                direct_debit: Some(DirectDebit {
                     mandate_reference: Some("M-1".into()),
                     creditor_identifier: Some("DE98ZZZ09999999999".into()),
                     debited_account: Some("DE75512108001245126199".into()),
-                })),
+                }),
                 ..PaymentInstructions::default()
             }
         );

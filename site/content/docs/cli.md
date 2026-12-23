@@ -22,7 +22,7 @@ container  valid
 syntax     valid
 schema     valid
 semantic   INVALID
-  XRechnung 3.0 validation (EN 16931-1:2017+A1:2019) — 282 rule(s) checked, 1 finding(s), INVALID
+  XRechnung 3.0 validation (EN 16931-1:2017+A1:2019) — 283 rule(s) checked, 1 finding(s), INVALID
     fatal        [BR-DE-15] BT-10 — Das Element "Buyer reference" (BT-10) muss übermittelt werden.
     …
 $ echo $?
@@ -80,8 +80,8 @@ profile. A BT-24 that names no profile this build ships — a foreign CIUS, an
 obsolete XRechnung identifier, a typo — is rejected, as KoSIT rejects a document
 no scenario matches; the core rules run for information. ZUGFeRD / Factur-X
 documents are recognised by their own identifiers: BASIC and EXTENDED are
-EN 16931 invoices and run every core rule; MINIMUM and BASIC WL are not and run
-only the totals rules their terms carry (*undefined*).
+EN 16931 invoices; MINIMUM and BASIC WL are not, and run only the core rules
+FeRD keeps for them (*undefined*).
 
 `--require <profile>` also checks the profile you require, whatever the document
 declares. Both reports are printed, and the decision is **reject** if either
@@ -115,9 +115,9 @@ An unknown name is refused with the list of slugs — the library's message
 $ en16931 profiles
 PROFILE              NAME                     CHECKS  CIUS?  BT-24
 en16931              EN 16931                    227  n/a    urn:cen.eu:en16931:2017
-xrechnung            XRechnung 3.0               282  no     urn:cen.eu:en16931:2017#compliant#…
-xrechnung-cvd        XRechnung 3.0 CVD           290  no     …#compliant#…:xrechnung:cvd_0.9
-xrechnung-extension  XRechnung 3.0 Extension     296  no     …#conformant#…:extension:xrechnung_3.0
+xrechnung            XRechnung 3.0               283  no     urn:cen.eu:en16931:2017#compliant#…
+xrechnung-cvd        XRechnung 3.0 CVD           291  no     …#compliant#…:xrechnung:cvd_0.9
+xrechnung-extension  XRechnung 3.0 Extension     297  no     …#conformant#…:extension:xrechnung_3.0
 peppol               Peppol BIS Billing 3.0      294  yes    urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:…
 ```
 
@@ -131,7 +131,7 @@ also takes; nothing is written for them.
 |---|---|
 | *container* | a hybrid PDF's disagreements with its payload |
 | *syntax* | elements the reader does not map, values it cannot hold |
-| *schema* | a second occurrence of an element the schema allows once (the first is read), spellings the schema does not admit |
+| *schema* | elements out of place, repeated or absent against the schema; breaches of CEN's fatal syntax rules |
 | *semantic* | the profile's findings |
 
 A header names the document, the rule set and the most severe level. Nothing
@@ -272,7 +272,7 @@ minimum.pdf
   ZUGFeRD       Minimum
   kind          Invoice
   BT-24 profile urn:zugferd.de:2p0:minimum
-  declares      ZUGFeRD MINIMUM (totals only)
+  declares      ZUGFeRD MINIMUM
   …
 ```
 

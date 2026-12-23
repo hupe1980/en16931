@@ -11,6 +11,7 @@
 
 use std::collections::BTreeSet;
 
+use en16931::extensions::{GroupingLine, SubLineQuantity, ThirdPartyPayment};
 use en16931::invoice::*;
 use en16931::{
     Date, DocumentKind, DocumentReference, Identifier, InvoiceAmount, Percentage, Quantity,
@@ -33,6 +34,10 @@ pub(crate) struct Reader {
     /// BT-24, pre-scanned: a term is missing only if the declared profile
     /// runs the rule requiring it (`crate::required`).
     bt24: Option<String>,
+    /// Whether BT-24 declares a profile KoSIT's configuration judges.
+    kosit: bool,
+    /// Whether BT-24 declares ZUGFeRD / Factur-X EXTENDED.
+    extended: bool,
 }
 
 /// Trimmed text of this element, empty when there is none.
@@ -68,12 +73,6 @@ impl Reader {
     /// Note an element this reader does not map.
     fn push_path(&mut self, parent: &str, child: &str) {
         self.unmapped.insert(format!("{parent}/{child}"));
-    }
-
-    /// Note a combination the model cannot hold, at `path`.
-    fn not_held(&mut self, path: &str, message: &str) {
-        self.entries
-            .push(Entry::new(Kind::Unmapped, path, message.to_owned()));
     }
 
     /// Note a value the model cannot hold.
@@ -390,6 +389,10 @@ impl Reader {
         self.bt24 = kid(root, "ExchangedDocumentContext")
             .and_then(|c| kid(c, "GuidelineSpecifiedDocumentContextParameter"))
             .and_then(|g| text(g, "ID"));
+        if let Some(p) = en16931::profiles::classify(self.bt24.as_deref()).profile() {
+            self.kosit = p.artefacts.contains(&en16931::profiles::KOSIT_CONFIG);
+            self.extended = p.id == en16931::profiles::ZUGFERD_EXTENDED.id;
+        }
         self.currency = kid(root, "SupplyChainTradeTransaction")
             .and_then(|t| kid(t, "ApplicableHeaderTradeSettlement"))
             .and_then(|s| text(s, "InvoiceCurrencyCode"));
@@ -456,10 +459,7 @@ impl Reader {
     fn transaction(&mut self, inv: &mut Invoice, n: Node<'_, '_>) {
         for c in kids(n) {
             match name(c) {
-                "IncludedSupplyChainTradeLineItem" => {
-                    let line = self.line(c, inv.lines.len());
-                    inv.lines.push(line);
-                }
+                "IncludedSupplyChainTradeLineItem" => self.line_item(inv, c),
                 "ApplicableHeaderTradeAgreement" => self.agreement(inv, c),
                 "ApplicableHeaderTradeDelivery" => self.delivery(inv, c),
                 "ApplicableHeaderTradeSettlement" => self.settlement(inv, c),
@@ -520,21 +520,14 @@ impl Reader {
         match text(n, "TypeCode").as_deref() {
             Some("50" | "130" | "916") => {}
             // The code is what tells BT-17, BT-18 and BG-24 apart; without a
-            // known one, reading it as a supporting document is a guess.
+            // known one, reading it as a supporting document is a guess. CEN's
+            // artefact has no rule against it, so the document stays valid.
             other => {
                 let e = Entry::new(
-                    Kind::Malformed,
-                    "ApplicableHeaderTradeAgreement/AdditionalReferencedDocument/TypeCode",
-                    match other {
-                        Some(_) => {
-                            "a type code the CII binding does not define; which of BT-17 (50), \
-                                    BT-18 (130) or BG-24 (916) this is cannot be told; not read"
-                        }
-                        None => {
-                            "no type code; which of BT-17 (50), BT-18 (130) or BG-24 (916) \
-                                 this is cannot be told; not read"
-                        }
-                    },
+                    Kind::Unmapped,
+                    "ApplicableHeaderTradeAgreement/AdditionalReferencedDocument",
+                    "a document reference without a type code the CII binding defines; which of \
+                     BT-17 (50), BT-18 (130) or BG-24 (916) it is cannot be told; not read",
                 )
                 .term(format!("BG-24[{}]", inv.attachments.len()));
                 self.entries.push(match other {
@@ -610,6 +603,33 @@ impl Reader {
         }
     }
 
+    /// BT-41 and BT-56 are the person or the department (`CII-SR-465`, `-466`,
+    /// warnings at CEN that KoSIT raises); `EXTENDED` allows both.
+    fn one_contact_name(&mut self, c: Node<'_, '_>, seller: bool) {
+        let (Some(_), Some(department)) = (kid(c, "PersonName"), kid(c, "DepartmentName")) else {
+            return;
+        };
+        if self.extended {
+            self.push_path("DefinedTradeContact", "DepartmentName");
+            return;
+        }
+        let (term, rule) = if seller {
+            ("BT-41", "CII-SR-465")
+        } else {
+            ("BT-56", "CII-SR-466")
+        };
+        self.entries.push(
+            Entry::new(
+                Kind::Repeated,
+                crate::xml::path_of(department),
+                "a contact name beside ram:PersonName, which is read; this one is not",
+            )
+            .term(term)
+            .value(own_text(department))
+            .rule(rule),
+        );
+    }
+
     fn party(&mut self, n: Node<'_, '_>, seller: bool) -> Party {
         let mut p = Party::default();
         for c in kids(n) {
@@ -623,6 +643,7 @@ impl Reader {
                     p.trading_name = text(c, "TradingBusinessName");
                 }
                 "DefinedTradeContact" => {
+                    self.one_contact_name(c, seller);
                     p.contact = Contact {
                         name: text(c, "PersonName").or_else(|| text(c, "DepartmentName")),
                         phone: kid(c, "TelephoneUniversalCommunication")
@@ -637,11 +658,17 @@ impl Reader {
                 }
                 "SpecifiedTaxRegistration" => {
                     let Some(id) = kid(c, "ID") else { continue };
-                    // `VA` is BT-31/BT-48; anything else is BT-32.
+                    // `VA` is BT-31/BT-48; anything else is BT-32, the seller's.
                     if id.attribute("schemeID") == Some("VA") {
                         p.vat_identifier = non_empty(own_text(id));
-                    } else {
+                    } else if seller {
                         p.tax_registration = non_empty(own_text(id));
+                    } else {
+                        (self.entries).push(crate::xml::sellers_only(
+                            c,
+                            "BT-32",
+                            non_empty(own_text(id)),
+                        ));
                     }
                 }
                 other => self.push_path("TradeParty", other),
@@ -743,13 +770,34 @@ impl Reader {
                 "TaxCurrencyCode" => inv.vat_accounting_currency = Some(Code::new(own_text(c))),
                 "InvoiceCurrencyCode" => inv.currency = Some(Code::new(own_text(c))),
                 "PayeeTradeParty" => {
-                    inv.payee = Some(Payee {
+                    let ids = (kid(c, "GlobalID"), kid(c, "ID"));
+                    if let (Some(_), Some(id)) = ids {
+                        self.entries.push(
+                            Entry::new(
+                                Kind::Unmapped,
+                                crate::xml::path_of(id),
+                                "a second payee identifier; ram:GlobalID is read",
+                            )
+                            .term("BT-60")
+                            .value(own_text(id)),
+                        );
+                    }
+                    let payee = Payee {
                         name: text(c, "Name"),
-                        identifier: kid(c, "GlobalID").or_else(|| kid(c, "ID")).map(identifier),
+                        identifier: ids.0.or(ids.1).map(identifier),
                         legal_registration: kid(c, "SpecifiedLegalOrganization")
                             .and_then(|l| kid(l, "ID"))
                             .map(identifier),
-                    });
+                    };
+                    let number =
+                        |i: &Option<Identifier>| i.as_ref().map(|i| i.content().to_owned());
+                    if payee.legal_registration.is_some()
+                        && number(&payee.legal_registration)
+                            == number(&inv.seller.legal_registration)
+                    {
+                        self.syntax_rule(c, "BG-10", "BR-17", "the payee is the seller");
+                    }
+                    inv.payee = Some(payee);
                 }
                 "SpecifiedTradeSettlementPaymentMeans" => {
                     self.payment_means(&mut payment, c);
@@ -923,6 +971,16 @@ impl Reader {
                 "ReceivableSpecifiedTradeAccountingAccount" => {
                     inv.accounting_reference = text(c, "ID");
                 }
+                // BT-179, an amount collected for a third party.
+                "SpecifiedFinancialAdjustment" if self.extended => {
+                    let term = format!("BG-DEX-09[{}]", inv.extensions.third_party_payments.len());
+                    let payment = ThirdPartyPayment {
+                        payment_type: None,
+                        amount: self.amount(c, "ActualAmount", Term::new(&term, "BT-DEX-002")),
+                        description: text(c, "Reason"),
+                    };
+                    inv.extensions.third_party_payments.push(payment);
+                }
                 other => self.push_path("ApplicableHeaderTradeSettlement", other),
             }
         }
@@ -933,142 +991,118 @@ impl Reader {
                 crate::xml::path_of(n)
             ));
         }
-        // The mandate and creditor identifier arrive from two different
-        // aggregates and belong to one `DirectDebit`, so they are joined last.
-        // Beside a card or an account read first, they are reported.
+        // The mandate and the creditor identifier arrive from two other
+        // aggregates and belong to one BG-19.
         if creditor_id.is_some() || mandate.is_some() {
-            match &mut payment.means {
-                Some(PaymentMeans::DirectDebit(d)) => {
-                    d.mandate_reference = mandate.or(d.mandate_reference.take());
-                    d.creditor_identifier = creditor_id.or(d.creditor_identifier.take());
-                }
-                slot @ None => {
-                    *slot = Some(PaymentMeans::DirectDebit(DirectDebit {
-                        mandate_reference: mandate,
-                        creditor_identifier: creditor_id,
-                        debited_account: None,
-                    }));
-                }
-                Some(_) => {
-                    if mandate.is_some() {
-                        self.not_held(
-                            "SpecifiedTradePaymentTerms/DirectDebitMandateID",
-                            "a mandate beside a card or an account; BG-16 holds one kind",
-                        );
-                    }
-                    if creditor_id.is_some() {
-                        self.not_held(
-                            "ApplicableHeaderTradeSettlement/CreditorReferenceID",
-                            "a creditor identifier beside a card or an account; BG-16 holds \
-                             one kind",
-                        );
-                    }
+            let d = payment.direct_debit.get_or_insert_default();
+            d.mandate_reference = mandate;
+            d.creditor_identifier = creditor_id;
+            have_payment = true;
+        }
+        if payment
+            .means_code
+            .as_ref()
+            .is_some_and(|c| matches!(c.as_str(), "30" | "58"))
+            && !payment.credit_transfers.is_empty()
+        {
+            for m in kids(n).filter(|m| name(*m) == "SpecifiedTradeSettlementPaymentMeans") {
+                let account = kid(m, "PayeePartyCreditorFinancialAccount");
+                if account.is_none_or(|a| kid(a, "IBANID").or(kid(a, "ProprietaryID")).is_none()) {
+                    self.syntax_rule(
+                        m,
+                        "BT-84",
+                        "CII-SR-470",
+                        "a credit transfer without an account identifier",
+                    );
                 }
             }
-            have_payment = true;
         }
         if have_payment {
             inv.payment = Some(payment);
         }
     }
 
-    /// `means` into `p` unless `p` already holds a kind of means; then reported.
-    fn first_means(
-        &mut self,
-        p: &mut PaymentInstructions,
-        means: PaymentMeans,
-        path: &str,
-        message: &str,
-    ) {
-        if p.means.is_none() {
-            p.means = Some(means);
-        } else {
-            self.not_held(path, message);
-        }
-    }
-
+    /// One `ram:SpecifiedTradeSettlementPaymentMeans` into BG-16. Single terms
+    /// keep their first value; a value that differs is a duplicate.
     fn payment_means(&mut self, p: &mut PaymentInstructions, n: Node<'_, '_>) {
-        // Called once per `ram:SpecifiedTradeSettlementPaymentMeans`; several
-        // are one BG-16 with several BG-17 accounts (0..1 per element), so
-        // everything accumulates into `p`.
-        let mut held = false;
+        let mut account = None;
         for c in kids(n) {
             match name(c) {
                 "TypeCode" => {
-                    if p.means_code.is_none() {
-                        p.means_code = Some(Code::new(own_text(c)));
+                    let code = Code::new(own_text(c));
+                    match &p.means_code {
+                        None => p.means_code = Some(code),
+                        Some(first) if *first != code => self.duplicate(c, "BT-81", "CII-SR-467"),
+                        Some(_) => {}
                     }
                 }
                 "Information" => {
+                    let t = non_empty(own_text(c));
                     if p.means_text.is_none() {
-                        p.means_text = non_empty(own_text(c));
+                        p.means_text = t;
+                    } else if p.means_text != t {
+                        self.duplicate(c, "BT-82", "CII-SR-468");
                     }
                 }
-                // The model holds one of BG-17/18/19: the first kind read
-                // wins and a later one is reported, as in the UBL reader.
-                "ApplicableTradeSettlementFinancialCard" => self.first_means(
-                    p,
-                    PaymentMeans::Card(PaymentCard {
+                "ApplicableTradeSettlementFinancialCard" => {
+                    p.card = Some(PaymentCard {
                         primary_account_number: text(c, "ID"),
                         holder_name: text(c, "CardholderName"),
-                    }),
-                    "SpecifiedTradeSettlementPaymentMeans/ApplicableTradeSettlementFinancialCard",
-                    "a card beside another payment means; BG-16 holds one kind",
-                ),
-                "PayerPartyDebtorFinancialAccount" => self.first_means(
-                    p,
-                    PaymentMeans::DirectDebit(DirectDebit {
-                        debited_account: text(c, "IBANID").or_else(|| text(c, "ProprietaryID")),
-                        ..DirectDebit::default()
-                    }),
-                    "SpecifiedTradeSettlementPaymentMeans/PayerPartyDebtorFinancialAccount",
-                    "a debited account beside another payment means; BG-16 holds one kind",
-                ),
-                "PayeePartyCreditorFinancialAccount" => {
-                    let t = CreditTransfer {
-                        account_identifier: text(c, "IBANID").or_else(|| text(c, "ProprietaryID")),
-                        account_name: text(c, "AccountName"),
-                        provider_identifier: None,
-                    };
-                    // An account joins the transfers read before it; beside a
-                    // card or mandate read first it is reported, as in UBL.
-                    held = match &mut p.means {
-                        Some(PaymentMeans::CreditTransfer(existing)) => {
-                            existing.push(t);
-                            true
-                        }
-                        slot @ None => {
-                            *slot = Some(PaymentMeans::CreditTransfer(vec![t]));
-                            true
-                        }
-                        Some(_) => {
-                            self.not_held(
-                                "SpecifiedTradeSettlementPaymentMeans/PayeePartyCreditorFinancialAccount",
-                                "an account beside a card or mandate; BG-16 holds one kind",
-                            );
-                            false
-                        }
-                    };
+                    });
                 }
+                "PayerPartyDebtorFinancialAccount" => {
+                    p.direct_debit.get_or_insert_default().debited_account =
+                        text(c, "IBANID").or_else(|| text(c, "ProprietaryID"));
+                }
+                "PayeePartyCreditorFinancialAccount" => {
+                    let t: &mut CreditTransfer = account.get_or_insert_default();
+                    t.account_identifier = text(c, "IBANID").or_else(|| text(c, "ProprietaryID"));
+                    t.account_name = text(c, "AccountName");
+                }
+                // BT-86 is a sibling of its account.
                 "PayeeSpecifiedCreditorFinancialInstitution" => {
-                    // BT-86 arrives *after* the account it belongs to, as a
-                    // sibling rather than a child, so it is attached here, to
-                    // that account only when it was held.
-                    if let (true, Some(PaymentMeans::CreditTransfer(transfers))) =
-                        (held, &mut p.means)
-                        && let Some(t) = transfers.last_mut()
-                    {
-                        t.provider_identifier = text(c, "BICID");
-                    } else if text(c, "BICID").is_some() {
-                        self.not_held(
-                            "SpecifiedTradeSettlementPaymentMeans/PayeeSpecifiedCreditorFinancialInstitution",
-                            "a payment service provider (BT-86) with no credit-transfer account held beside it; BG-16 holds one kind",
-                        );
+                    if let Some(bic) = text(c, "BICID") {
+                        let t: &mut CreditTransfer = account.get_or_insert_default();
+                        t.provider_identifier = Some(bic);
                     }
+                }
+                "PayerSpecifiedDebtorFinancialInstitution"
+                    if self.kosit && kid(n, "TypeCode").is_some_and(|t| own_text(t) == "59") =>
+                {
+                    self.syntax_rule(
+                        c,
+                        "BG-19",
+                        "BR-DE-25-b",
+                        "the debtor's bank beside a SEPA direct debit",
+                    );
                 }
                 other => self.push_path("SpecifiedTradeSettlementPaymentMeans", other),
             }
         }
+        p.credit_transfers.extend(account);
+    }
+
+    /// A value the document gives once already, under a rule that allows one.
+    fn duplicate(&mut self, n: Node<'_, '_>, term: &str, rule: &str) {
+        self.entries.push(
+            Entry::new(
+                Kind::Duplicate,
+                crate::xml::path_of(n),
+                "a further, different value; the first is read",
+            )
+            .term(term)
+            .value(own_text(n))
+            .rule(rule),
+        );
+    }
+
+    /// A CEN or KoSIT syntax rule the document breaks and the model cannot show.
+    fn syntax_rule(&mut self, n: Node<'_, '_>, term: &str, rule: &str, what: &str) {
+        self.entries.push(
+            Entry::new(Kind::Schema, crate::xml::path_of(n), what)
+                .term(term)
+                .rule(rule),
+        );
     }
 
     fn totals(&mut self, inv: &mut Invoice, n: Node<'_, '_>) {
@@ -1077,6 +1111,7 @@ impl Reader {
         // `@currencyID`: BT-110 and BT-111 (accounting currency).
         let doc_ccy = inv.currency.as_ref().map(Code::as_str);
         let tax_ccy = inv.vat_accounting_currency.as_ref().map(Code::as_str);
+        let (mut doc_taken, mut tax_taken) = (false, false);
         for c in kids(n) {
             match name(c) {
                 // Required: read once, after the loop, so an absent one is said.
@@ -1104,36 +1139,42 @@ impl Reader {
                         );
                     }
                     // Trimmed; a blank `@currencyID` means the document currency.
-                    match c
+                    let cur = c
                         .attribute("currencyID")
                         .map(str::trim)
-                        .filter(|c| !c.is_empty())
-                    {
-                        // BT-6 == BT-5: one element is both totals (`BR-53`).
-                        Some(cur) if Some(cur) == tax_ccy => {
-                            if Some(cur) == doc_ccy && t.vat_total.is_none() {
-                                t.vat_total = parsed;
-                            }
-                            t.vat_total_accounting = parsed;
-                        }
-                        // A third currency, or a second one with no BT-6: the
-                        // model has no place for it, and reading it as BT-111
-                        // would invent a VAT accounting currency total.
-                        Some(cur) if Some(cur) != doc_ccy => self.entries.push(
+                        .filter(|c| !c.is_empty());
+                    let is_doc = cur.is_none() || cur == doc_ccy;
+                    // BT-6 == BT-5: one element is both totals (`BR-53`).
+                    let is_tax = cur.is_some() && cur == tax_ccy;
+                    if !is_doc && !is_tax {
+                        // The model has no place for a third currency.
+                        self.entries.push(
                             Entry::new(
                                 Kind::Malformed,
                                 "SpecifiedTradeSettlementHeaderMonetarySummation/TaxTotalAmount",
                                 format!(
-                                    "a tax total in {cur}, which is neither the invoice currency \
+                                    "a tax total in {}, which is neither the invoice currency \
                                      (BT-5{}) nor the VAT accounting currency (BT-6{}); not read",
+                                    cur.unwrap_or_default(),
                                     doc_ccy.map(|c| format!(" = {c}")).unwrap_or_default(),
                                     tax_ccy.map(|c| format!(" = {c}")).unwrap_or_default(),
                                 ),
                             )
                             .term("BG-22/BT-110")
-                            .value(cur.to_owned()),
-                        ),
-                        _ => t.vat_total = parsed,
+                            .value(cur.unwrap_or_default()),
+                        );
+                    } else if (!is_doc || doc_taken) && (!is_tax || tax_taken) {
+                        let (term, rule) = crate::xml::further_tax_total(is_doc);
+                        self.duplicate(c, term, rule);
+                    } else {
+                        if is_doc && !doc_taken {
+                            doc_taken = true;
+                            t.vat_total = parsed;
+                        }
+                        if is_tax && !tax_taken {
+                            tax_taken = true;
+                            t.vat_total_accounting = parsed;
+                        }
                     }
                 }
                 "RoundingAmount" => {
@@ -1235,10 +1276,89 @@ impl Reader {
 
     // ---- lines ----------------------------------------------------------
 
+    /// A line item: an invoice line, or in EXTENDED a line that groups or
+    /// informs (BT-X-8 other than `DETAIL`), which no sum counts.
+    fn line_item(&mut self, inv: &mut Invoice, n: Node<'_, '_>) {
+        let document = kid(n, "AssociatedDocumentLineDocument").filter(|_| self.extended);
+        let stated = |want| document.and_then(|d| text(d, want));
+        let parent = stated("ParentLineID");
+        let Some(subtype) = stated("LineStatusReasonCode").filter(|s| s != "DETAIL") else {
+            let index = inv.lines.len();
+            let group = format!("BG-25[{index}]");
+            let line = self.line(n, &group);
+            self.require_line_terms(n, &group);
+            inv.lines.push(line);
+            if let Some(parent) = parent {
+                inv.extensions.line_parents.push((index, parent));
+            }
+            return;
+        };
+        let group = format!("BT-X-8[{}]", inv.extensions.grouping_lines.len());
+        let line = self.line(n, &group);
+        let at = |path: &[&str]| path.iter().try_fold(n, |node, want| kid(node, want));
+        let has = |path: &[&str]| at(path).and_then(crate::xml::text).is_some();
+        let grouping = GroupingLine {
+            subtype: Code::new(subtype),
+            id: line.id,
+            parent,
+            before: inv.lines.len(),
+            note: line.note,
+            quantity: has(&["SpecifiedLineTradeDelivery", "BilledQuantity"]).then(|| {
+                SubLineQuantity {
+                    value: line.quantity,
+                    unit_code: Some(line.unit_code).filter(|u| !u.is_blank()),
+                }
+            }),
+            net_amount: has(&[
+                "SpecifiedLineTradeSettlement",
+                "SpecifiedTradeSettlementLineMonetarySummation",
+                "LineTotalAmount",
+            ])
+            .then_some(line.net_amount),
+            item: line.item,
+            vat: at(&["SpecifiedLineTradeSettlement", "ApplicableTradeTax"]).map(|_| line.vat),
+            price: at(&["SpecifiedLineTradeAgreement", "NetPriceProductTradePrice"])
+                .map(|_| line.price),
+        };
+        for (there, path) in [
+            (
+                !line.allowances.is_empty() || !line.charges.is_empty(),
+                "SpecifiedLineTradeSettlement/SpecifiedTradeAllowanceCharge",
+            ),
+            (
+                line.period.is_some(),
+                "SpecifiedLineTradeSettlement/BillingSpecifiedPeriod",
+            ),
+            (
+                line.object_identifier.is_some(),
+                "SpecifiedLineTradeSettlement/AdditionalReferencedDocument",
+            ),
+            (
+                line.accounting_reference.is_some(),
+                "SpecifiedLineTradeSettlement/ReceivableSpecifiedTradeAccountingAccount",
+            ),
+            (
+                line.order_line_reference.is_some(),
+                "SpecifiedLineTradeAgreement/BuyerOrderReferencedDocument",
+            ),
+        ] {
+            if there {
+                self.entries.push(
+                    Entry::new(
+                        Kind::Unmapped,
+                        path,
+                        "the model holds it on invoice lines only",
+                    )
+                    .term(group.clone()),
+                );
+            }
+        }
+        inv.extensions.grouping_lines.push(grouping);
+    }
+
     #[allow(clippy::too_many_lines)]
-    /// One line; `index` is its zero-based position, passed in rather than
-    /// counted, which would make a document quadratic.
-    fn line(&mut self, n: Node<'_, '_>, index: usize) -> InvoiceLine {
+    /// The terms of a line, under the path `group`.
+    fn line(&mut self, n: Node<'_, '_>, group: &str) -> InvoiceLine {
         let mut l = InvoiceLine {
             id: String::new(),
             note: None,
@@ -1255,38 +1375,51 @@ impl Reader {
             vat: LineVat::default(),
             item: Item::default(),
         };
-        let group = format!("BG-25[{index}]");
         let mut gross_basis = None;
         for c in kids(n) {
             match name(c) {
                 "AssociatedDocumentLineDocument" => {
                     l.id = text(c, "LineID").unwrap_or_default();
                     l.note = kid(c, "IncludedNote").and_then(|x| text(x, "Content"));
+                    for x in kids(c) {
+                        match name(x) {
+                            "LineID" | "IncludedNote" => {}
+                            "ParentLineID" | "LineStatusReasonCode" if self.extended => {}
+                            other => self.push_path("AssociatedDocumentLineDocument", other),
+                        }
+                    }
                 }
                 "SpecifiedTradeProduct" => l.item = self.item(c),
                 "SpecifiedLineTradeAgreement" => {
                     for p in kids(c) {
                         match name(p) {
+                            // BT-X-617 and BT-X-618: a further price of another
+                            // type, beside the one of BT-146 or BT-148.
+                            "GrossPriceProductTradePrice" | "NetPriceProductTradePrice"
+                                if self.extended && kid(p, "TypeCode").is_some() =>
+                            {
+                                self.push_path(name(p), "TypeCode");
+                            }
                             "BuyerOrderReferencedDocument" => {
                                 l.order_line_reference =
                                     text(p, "LineID").map(DocumentReference::new);
                             }
                             "GrossPriceProductTradePrice" => {
                                 l.price.gross_price =
-                                    self.unit_price(p, "ChargeAmount", Term::new(&group, "BT-148"));
+                                    self.unit_price(p, "ChargeAmount", Term::new(group, "BT-148"));
                                 gross_basis = Some(p);
                                 l.price.price_discount = match kid(p, "AppliedTradeAllowanceCharge")
                                 {
-                                    Some(a) => self.price_discount(a, &group),
+                                    Some(a) => self.price_discount(a, group),
                                     None => None,
                                 };
                             }
                             "NetPriceProductTradePrice" => {
                                 l.price.net_price = self
-                                    .unit_price(p, "ChargeAmount", Term::new(&group, "BT-146"))
+                                    .unit_price(p, "ChargeAmount", Term::new(group, "BT-146"))
                                     .unwrap_or_default();
                                 l.price.base_quantity = self
-                                    .decimal(p, "BasisQuantity", Term::new(&group, "BT-149"))
+                                    .decimal(p, "BasisQuantity", Term::new(group, "BT-149"))
                                     .map(Quantity::new);
                                 // An empty `unitCode` is an absent BT-150
                                 // (else `PEPPOL-EN16931-R130` fires).
@@ -1302,27 +1435,32 @@ impl Reader {
                 "SpecifiedLineTradeDelivery" => {
                     if let Some(q) = kid(c, "BilledQuantity") {
                         l.quantity = self
-                            .decimal(c, "BilledQuantity", Term::new(&group, "BT-129"))
+                            .decimal(c, "BilledQuantity", Term::new(group, "BT-129"))
                             .map_or(Quantity::ZERO, Quantity::new);
                         l.unit_code = q
                             .attribute("unitCode")
                             .map_or_else(|| Code::new(""), |u| Code::new(u.trim()));
                     }
                 }
-                "SpecifiedLineTradeSettlement" => self.line_settlement(&mut l, c, &group),
+                "SpecifiedLineTradeSettlement" => self.line_settlement(&mut l, c, group),
                 other => self.push_path("IncludedSupplyChainTradeLineItem", other),
             }
         }
-        // CII carries BT-149 on both prices; the net price's is read. A gross
-        // one that does not parse, or says something else, is reported.
+        // CII carries BT-149 on both prices; the net price's is read, and is 1
+        // when absent. A gross one that says something else is reported: no
+        // rule of CEN's forbids it, so it does not make the document invalid.
         if let Some(p) = gross_basis
             && let Some(raw) = text(p, "BasisQuantity")
+            && let Some(gross) = self.decimal(p, "BasisQuantity", Term::new(group, "BT-149"))
         {
-            let parsed = self.decimal(p, "BasisQuantity", Term::new(&group, "BT-149"));
-            if parsed.is_some() && parsed.map(Quantity::new) != l.price.base_quantity {
+            let net = l
+                .price
+                .base_quantity
+                .map_or(rust_decimal::Decimal::ONE, Quantity::into_decimal);
+            if gross != net {
                 self.entries.push(
                     Entry::new(
-                        Kind::Malformed,
+                        Kind::Unmapped,
                         "GrossPriceProductTradePrice/BasisQuantity",
                         "the gross price's base quantity differs from the net price's; BT-149 is \
                          one term, read from the net price",
@@ -1332,7 +1470,6 @@ impl Reader {
                 );
             }
         }
-        self.require_line_terms(n, &group);
         l
     }
 
@@ -1366,11 +1503,14 @@ impl Reader {
         ]) {
             self.missing(n, Term::new(group, "BT-131"), "the invoice line net amount");
         }
-        if !has_text(&[
-            "SpecifiedLineTradeAgreement",
-            "NetPriceProductTradePrice",
-            "ChargeAmount",
-        ]) {
+        // Under EXTENDED a price with a type is not BT-146.
+        let net_price = (at(&["SpecifiedLineTradeAgreement"])
+            .into_iter()
+            .flat_map(kids))
+        .filter(|p| name(*p) == "NetPriceProductTradePrice")
+        .filter(|p| !self.extended || kid(*p, "TypeCode").is_none())
+        .any(|p| text(p, "ChargeAmount").is_some());
+        if !net_price {
             self.missing(n, Term::new(group, "BT-146"), "the item net price");
         }
         // A present `ram:ApplicableTradeTax` without a category was said by
@@ -1485,10 +1625,10 @@ impl Reader {
                 // BT-128 is the line's only referenced document, type 130.
                 "AdditionalReferencedDocument" if text(c, "TypeCode").as_deref() != Some("130") => {
                     let e = Entry::new(
-                        Kind::Malformed,
-                        "SpecifiedLineTradeSettlement/AdditionalReferencedDocument/TypeCode",
-                        "a line-level referenced document is BT-128, type code 130; this one is not; \
-                         not read",
+                        Kind::Unmapped,
+                        "SpecifiedLineTradeSettlement/AdditionalReferencedDocument",
+                        "a line-level referenced document is BT-128, type code 130; this one is \
+                         not, and is not read",
                     )
                     .term(format!("{group}/BT-128"));
                     self.entries.push(match text(c, "TypeCode") {
@@ -1536,7 +1676,12 @@ impl Reader {
                         i.classification_identifiers.push(identifier(cc));
                     }
                 }
-                "OriginTradeCountry" => i.origin_country = code(c, "ID"),
+                "OriginTradeCountry" => {
+                    i.origin_country = code(c, "ID");
+                    if kid(c, "ID").is_none() {
+                        self.syntax_rule(c, "BT-159", "CII-SR-090", "a country without its code");
+                    }
+                }
                 other => self.push_path("SpecifiedTradeProduct", other),
             }
         }

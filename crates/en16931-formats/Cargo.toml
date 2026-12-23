@@ -71,7 +71,7 @@ proptest     = "1.11"
 # The suites parse what the writers emit under every feature set.
 roxmltree    = { workspace = true }
 rust_decimal = { workspace = true, features = ["macros"] }
-serde_json   = "1"
+serde_json   = "1.0.157"
 criterion    = { version = "0.7", features = ["html_reports"] }
 # `tests/zugferd_embed.rs`: veraPDF in its Docker image, started once per run.
 testcontainers = { version = "0.28", default-features = false, features = ["blocking"] }

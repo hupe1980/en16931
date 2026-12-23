@@ -91,7 +91,10 @@ fn no_user_visible_string_carries_source_indentation() {
     }
 
     // Finding messages are built at runtime, so scan them as produced.
-    for profile in en16931::profiles::ALL {
+    for profile in en16931::profiles::ALL
+        .iter()
+        .chain(en16931::profiles::ZUGFERD)
+    {
         for finding in profile.validate(&en16931::Invoice::default()).findings() {
             assert!(
                 !finding.message.contains(SIGNATURE),

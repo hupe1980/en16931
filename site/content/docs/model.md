@@ -25,8 +25,7 @@ no), exact or refused.
 must still load so it can be reported on. The mandatory terms BT-1, BT-2, BT-3,
 BT-5 and BT-24 are `Option` in `Invoice`, and `BR-01` … `BR-05` report their
 absence; `Invoice::builder` takes them as arguments. Types exclude only what no
-document can carry: a third decimal on an amount, a time of day on a date, two
-payment groups at once.
+document can carry: a third decimal on an amount, a time of day on a date.
 
 **No I/O, no async, no `unsafe`.** `#![forbid(unsafe_code)]`, and `wasm32` is
 tested in CI.

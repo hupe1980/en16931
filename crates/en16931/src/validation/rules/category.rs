@@ -119,16 +119,37 @@ fn used_in_content(inv: &Invoice, cat: VatCategory) -> Vec<Option<Percentage>> {
 }
 
 /// `-01` — the breakdown must contain the right number of groups for a category
-/// that appears in the content.
+/// that appears in the content, and none for one that does not.
+///
+/// The rule's text asks only the first; the second is what CEN's assertion adds,
+/// for the taxed categories in UBL and for the others in CII ([`Binding`]).
+///
+/// [`Binding`]: crate::validation::Binding
 pub fn check_groups(inv: &Invoice, p: CategoryProfile, f: &mut Findings<'_>) {
-    if used_in_content(inv, p.category).is_empty() {
-        return;
-    }
     let groups = inv
         .vat_breakdown
         .iter()
         .filter(|e| e.semantics() == Some(p.category))
         .count();
+    let unused = groups > 0 && used_in_content(inv, p.category).is_empty();
+    let taxed = p.grouped_by_rate();
+    if unused {
+        let forbidden = if taxed {
+            f.binding().ubl()
+        } else {
+            f.binding().cii()
+        };
+        if forbidden {
+            f.arithmetic(
+                Path::group(Group::VatBreakdown),
+                "no group, as no line, allowance or charge has this category",
+                groups,
+            );
+            return;
+        }
+    } else if groups == 0 && used_in_content(inv, p.category).is_empty() {
+        return;
+    }
     let ok = match p.groups {
         Groups::AtLeastOne => groups >= 1,
         Groups::ExactlyOne => groups == 1,
@@ -171,6 +192,14 @@ pub fn check_rate(inv: &Invoice, p: CategoryProfile, ctx: RateContext, f: &mut F
             for (i, line) in inv.lines.iter().enumerate() {
                 if line.vat.semantics() == Some(p.category) && !ok(line.vat.rate) {
                     f.at(Path::at_term(Group::Line, i, bt::LINE_VAT_RATE));
+                }
+            }
+            for (i, line) in inv.extensions.grouping_lines.iter().enumerate() {
+                if let Some(vat) = &line.vat
+                    && vat.semantics() == Some(p.category)
+                    && !ok(vat.rate)
+                {
+                    f.at(Path::at_term(Group::GroupingLine, i, bt::LINE_VAT_RATE));
                 }
             }
         }
@@ -325,9 +354,33 @@ pub fn check_taxable_amount(inv: &Invoice, p: CategoryProfile, f: &mut Findings<
 
         let expected = exact_sum(lines.chain(charges)) - exact_sum(allowances);
 
-        // ±1.00 on the signed values, as the artefacts write it (unlike `-09`,
-        // which takes absolutes).
-        if !within_vat_tolerance(entry.taxable_amount.into_decimal(), expected) {
+        // To the cent in one syntax's artefact and ±1.00 in the other's, on the
+        // signed values (`-09` takes absolutes). UBL's tolerant form also wants
+        // the rate to be used at all.
+        let stated = entry.taxable_amount.into_decimal();
+        let (exact, wants_use) = match p.category {
+            VatCategory::OutOfScope => (true, false),
+            _ if p.grouped_by_rate() => (f.binding().cii(), f.binding().ubl()),
+            _ => (f.binding().ubl(), false),
+        };
+        let used = || {
+            (inv.lines.iter().map(|l| &l.vat))
+                .chain(inv.charges.iter().map(|c| &c.vat))
+                .chain(inv.allowances.iter().map(|a| &a.vat))
+                .any(matches)
+        };
+        let holds = if exact {
+            stated == expected
+        } else {
+            within_vat_tolerance(stated, expected)
+        };
+        if holds && wants_use && !used() {
+            f.at_with_hint(
+                Path::at_term(Group::VatBreakdown, i, bt::VAT_TAXABLE_AMOUNT),
+                "no line, allowance or charge has this category at this rate; leave the \
+                 breakdown out",
+            );
+        } else if !holds {
             f.arithmetic(
                 Path::at_term(Group::VatBreakdown, i, bt::VAT_TAXABLE_AMOUNT),
                 expected,

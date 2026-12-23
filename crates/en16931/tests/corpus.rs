@@ -69,10 +69,10 @@ fn base() -> Invoice {
     .due_date(Date::parse("2026-07-30").unwrap())
     .payment(PaymentInstructions {
         means_code: Some(Code::new("58")),
-        means: Some(PaymentMeans::CreditTransfer(vec![CreditTransfer {
+        credit_transfers: vec![CreditTransfer {
             account_identifier: Some("DE89370400440532013000".to_owned()),
             ..Default::default()
-        }])),
+        }],
         ..Default::default()
     })
     .line(InvoiceLine {
@@ -208,6 +208,65 @@ const fn dex(rule: &'static str, mutate: fn(&mut Invoice)) -> Case {
     }
 }
 
+/// A case for a rule of FeRD's ZUGFeRD EXTENDED.
+const fn fx(rule: &'static str, mutate: fn(&mut Invoice)) -> Case {
+    Case {
+        rule,
+        mutate,
+        profile: Some(&profiles::ZUGFERD_EXTENDED),
+    }
+}
+
+fn group_line(id: &str, net: &str) -> en16931::extensions::GroupingLine {
+    en16931::extensions::GroupingLine {
+        subtype: Code::new("GROUP"),
+        id: id.to_owned(),
+        net_amount: Some(amount(net)),
+        item: en16931::invoice::Item {
+            name: Some("Subtotal".to_owned()),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+/// FeRD allows a cent per item where the core's sums are exact, and no more.
+#[test]
+fn ferds_tolerance_is_a_cent_per_item() {
+    let fires = |rule: &str, mutate: fn(&mut Invoice)| {
+        let mut inv = base();
+        inv.specification_id = Some(profiles::ZUGFERD_EXTENDED_ID.to_owned());
+        mutate(&mut inv);
+        profiles::ZUGFERD_EXTENDED.validate(&inv).has(rule)
+    };
+    assert!(!fires("BR-FXEXT-CO-13", |i| i.totals.taxable_total =
+        amount("100.01")));
+    assert!(fires("BR-FXEXT-CO-13", |i| i.totals.taxable_total =
+        amount("100.02")));
+    assert!(!fires("BR-FXEXT-S-08b", |i| i.vat_breakdown[0]
+        .taxable_amount =
+        amount("99.99")));
+    // A yen has no smaller unit, so the tolerance is a whole one.
+    assert!(!fires("BR-FXEXT-S-09b", |i| {
+        i.currency = Some(Code::new("JPY"));
+        i.vat_breakdown[0].tax_amount = amount("20.00");
+    }));
+    // Two groups that differ only in their exemption reason share the items.
+    let split = |second: &str| {
+        let mut inv = base();
+        let mut other = inv.vat_breakdown[0].clone();
+        inv.vat_breakdown[0].taxable_amount = amount("60.00");
+        other.taxable_amount = amount(second);
+        other.exemption_reason = Some("another".to_owned());
+        inv.vat_breakdown.push(other);
+        profiles::ZUGFERD_EXTENDED
+            .validate(&inv)
+            .has("BR-FXEXT-S-08b")
+    };
+    assert!(!split("40.00"));
+    assert!(split("41.00"));
+}
+
 impl Case {
     /// Validate under this case's profile, or the core set.
     fn run(&self, inv: &Invoice) -> en16931::ValidationReport {
@@ -220,6 +279,11 @@ impl Case {
         match self.profile.map(|p| p.id) {
             Some(id) if id == profiles::XRECHNUNG_CVD.id => cvd_base(),
             Some(id) if id == profiles::XRECHNUNG_EXTENSION.id => dex_base(),
+            Some(id) if id == profiles::ZUGFERD_EXTENDED.id => {
+                let mut inv = base();
+                inv.specification_id = Some(profiles::ZUGFERD_EXTENDED_ID.to_owned());
+                inv
+            }
             _ => base(),
         }
     }
@@ -327,15 +391,14 @@ fn cases() -> Vec<Case> {
 
     // ── payment ───────────────────────────────────────────────────────────
     case("BR-49", |i| i.payment.as_mut().unwrap().means_code = None),
-    case("BR-61", |i| i.payment.as_mut().unwrap().means =
-        Some(PaymentMeans::CreditTransfer(vec![CreditTransfer::default()]))),
+    case("BR-61", |i| i.payment.as_mut().unwrap().credit_transfers = vec![CreditTransfer::default()]),
     case("BR-51", |i| {
         let p = i.payment.as_mut().unwrap();
         p.means_code = Some(Code::new("48"));
-        p.means = Some(PaymentMeans::Card(PaymentCard {
+        p.card = Some(PaymentCard {
             primary_account_number: Some("4111111111111111".to_owned()), // full PAN
             holder_name: None,
-        }));
+        });
     }),
 
     // ── allowances and charges ────────────────────────────────────────────
@@ -477,8 +540,7 @@ fn cases() -> Vec<Case> {
     })),
 
     // ── remaining presence ────────────────────────────────────────────────
-    case("BR-50", |i| i.payment.as_mut().unwrap().means =
-        Some(PaymentMeans::CreditTransfer(vec![CreditTransfer::default()]))),
+    case("BR-50", |i| i.payment.as_mut().unwrap().credit_transfers = vec![CreditTransfer::default()]),
     case("BR-54", |i| i.lines[0].item.attributes.push(ItemAttribute {
         name: Some("Colour".to_owned()), value: None,
     })),
@@ -838,11 +900,11 @@ fn cases() -> Vec<Case> {
     peppol("PEPPOL-EN16931-R061", |i| {
         i.payment = Some(PaymentInstructions {
             means_code: Some(Code::new("59")),
-            means: Some(PaymentMeans::DirectDebit(DirectDebit {
+            direct_debit: Some(DirectDebit {
                 mandate_reference: None,
                 creditor_identifier: Some("DE98ZZZ09999999999".to_owned()),
                 debited_account: Some("DE89370400440532013000".to_owned()),
-            })),
+            }),
             ..Default::default()
         });
     }),
@@ -855,44 +917,64 @@ fn cases() -> Vec<Case> {
     xr("BR-DE-19", |i| {
         i.payment = Some(PaymentInstructions {
             means_code: Some(Code::new("58")),
-            means: Some(PaymentMeans::CreditTransfer(vec![CreditTransfer {
+            credit_transfers: vec![CreditTransfer {
                 account_identifier: Some("DE00000000000000000000".to_owned()),
                 ..Default::default()
-            }])),
+            }],
             ..Default::default()
         });
     }),
     xr("BR-DE-20", |i| {
         i.payment = Some(PaymentInstructions {
             means_code: Some(Code::new("59")),
-            means: Some(PaymentMeans::DirectDebit(DirectDebit {
+            direct_debit: Some(DirectDebit {
                 mandate_reference: Some("MND-1".to_owned()),
                 creditor_identifier: Some("DE98ZZZ09999999999".to_owned()),
                 debited_account: Some("DE00000000000000000000".to_owned()),
-            })),
+            }),
             ..Default::default()
         });
     }),
     xr("BR-DE-23-a", |i| {
         i.payment = Some(PaymentInstructions {
             means_code: Some(Code::new("58")),
-            means: None,
             ..Default::default()
         });
     }),
     xr("BR-DE-24-a", |i| {
         i.payment = Some(PaymentInstructions {
             means_code: Some(Code::new("48")),
-            means: None,
             ..Default::default()
         });
     }),
     xr("BR-DE-25-a", |i| {
         i.payment = Some(PaymentInstructions {
             means_code: Some(Code::new("59")),
-            means: None,
             ..Default::default()
         });
+    }),
+    xr("BR-DE-23-b", |i| {
+        i.payment.as_mut().unwrap().card = Some(PaymentCard::default());
+    }),
+    xr("BR-DE-24-b", |i| {
+        i.payment = Some(PaymentInstructions {
+            means_code: Some(Code::new("48")),
+            card: Some(PaymentCard::default()),
+            direct_debit: Some(DirectDebit::default()),
+            ..Default::default()
+        });
+    }),
+    xr("BR-DE-25-b", |i| {
+        i.payment = Some(PaymentInstructions {
+            means_code: Some(Code::new("59")),
+            card: Some(PaymentCard::default()),
+            direct_debit: Some(DirectDebit::default()),
+            ..Default::default()
+        });
+    }),
+    xr("UBL-CR-646", |i| {
+        let sub = en16931::SubInvoiceLine::from(i.lines[0].clone());
+        i.extensions.sub_invoice_lines = vec![(0, vec![sub])];
     }),
     xr("BR-DE-26", |i| {
         i.type_code = Some(Code::new("384"));
@@ -1044,11 +1126,11 @@ fn cases() -> Vec<Case> {
     xr("EN-SEPA-01", |i| {
         i.payment = Some(PaymentInstructions {
             means_code: Some(Code::new("59")),
-            means: Some(PaymentMeans::DirectDebit(DirectDebit {
+            direct_debit: Some(DirectDebit {
                 mandate_reference: Some("MND-1".to_owned()),
                 creditor_identifier: Some("not a creditor id".to_owned()),
                 debited_account: Some("DE89370400440532013000".to_owned()),
-            })),
+            }),
             ..Default::default()
         });
     }),
@@ -1057,25 +1139,65 @@ fn cases() -> Vec<Case> {
     xr("BR-DE-30", |i| {
         i.payment = Some(PaymentInstructions {
             means_code: Some(Code::new("59")),
-            means: Some(PaymentMeans::DirectDebit(DirectDebit {
+            direct_debit: Some(DirectDebit {
                 mandate_reference: Some("MND-1".to_owned()),
                 creditor_identifier: None,
                 debited_account: Some("DE89370400440532013000".to_owned()),
-            })),
+            }),
             ..Default::default()
         });
     }),
     xr("BR-DE-31", |i| {
         i.payment = Some(PaymentInstructions {
             means_code: Some(Code::new("59")),
-            means: Some(PaymentMeans::DirectDebit(DirectDebit {
+            direct_debit: Some(DirectDebit {
                 mandate_reference: Some("MND-1".to_owned()),
                 creditor_identifier: Some("DE98ZZZ09999999999".to_owned()),
                 debited_account: None,
-            })),
+            }),
             ..Default::default()
         });
     }),
+    // ── ZUGFeRD EXTENDED, FeRD's rules ────────────────────────────────────
+    fx("BR-FXEXT-CO-04", |i| i.lines[0].vat.category = Code::new("")),
+    // Each a cent beyond the cent per item FeRD allows; the case for the cent
+    // itself is `ferds_tolerance_is_a_cent_per_item`.
+    fx("BR-FXEXT-CO-10", |i| i.totals.line_total = amount("100.02")),
+    fx("BR-FXEXT-CO-11", |i| { with_allowance(i, allowance()); i.totals.allowance_total = None }),
+    fx("BR-FXEXT-CO-12", |i| i.totals.charge_total = Some(amount("0.01"))),
+    fx("BR-FXEXT-CO-13", |i| i.totals.taxable_total = amount("100.02")),
+    fx("BR-FXEXT-CO-15", |i| i.totals.vat_total = None),
+    fx("BR-FXEXT-CO-16", |i| i.totals.due = amount("119.01")),
+    fx("BR-FXEXT-S-09b", |i| i.vat_breakdown[0].tax_amount = amount("19.02")),
+    fx("BR-FXEXT-S-01", |i| i.vat_breakdown.clear()),
+    fx("BR-FXEXT-S-08b", |i| i.vat_breakdown[0].taxable_amount = amount("100.02")),
+    fx("BR-FXEXT-Z-01", |i| i.lines[0].vat.category = Code::new("Z")),
+    fx("BR-FXEXT-Z-08b", |i| i.vat_breakdown[0].category = Code::new("Z")),
+    fx("BR-FXEXT-E-01", |i| i.lines[0].vat.category = Code::new("E")),
+    fx("BR-FXEXT-E-08b", |i| i.vat_breakdown[0].category = Code::new("E")),
+    fx("BR-FXEXT-AE-01", |i| i.lines[0].vat.category = Code::new("AE")),
+    fx("BR-FXEXT-AE-08b", |i| i.vat_breakdown[0].category = Code::new("AE")),
+    fx("BR-FXEXT-IC-01", |i| i.lines[0].vat.category = Code::new("K")),
+    fx("BR-FXEXT-IC-08b", |i| i.vat_breakdown[0].category = Code::new("K")),
+    fx("BR-FXEXT-G-01", |i| i.lines[0].vat.category = Code::new("G")),
+    fx("BR-FXEXT-G-08b", |i| i.vat_breakdown[0].category = Code::new("G")),
+    fx("BR-FXEXT-O-01", |i| i.lines[0].vat.category = Code::new("O")),
+    fx("BR-FXEXT-O-08b", |i| i.vat_breakdown[0].category = Code::new("O")),
+    fx("BR-FXEXT-IG-01", |i| i.lines[0].vat.category = Code::new("L")),
+    fx("BR-FXEXT-IG-08b", |i| i.vat_breakdown[0].category = Code::new("L")),
+    fx("BR-FXEXT-IP-01", |i| i.lines[0].vat.category = Code::new("M")),
+    fx("BR-FXEXT-IP-08b", |i| i.vat_breakdown[0].category = Code::new("M")),
+    fx("BR-FXEXT-08", |i| {
+        i.extensions.line_parents = vec![(0, "G".into())];
+        i.extensions.grouping_lines = vec![group_line("G", "100.01")];
+    }),
+    fx("BR-FXEXT-11", |i| i.extensions.line_parents = vec![(0, "nowhere".into())]),
+    fx("FX-SCH-A-000644", |i| i.attachments.push(SupportingDocument {
+        reference: DocumentReference::new("A1"),
+        description: None,
+        uri: None,
+        attachment: Some(Attachment::new(vec![1], "application/zip", "a.zip").unwrap()),
+    })),
     ]
 }
 
@@ -1535,11 +1657,6 @@ const UNCOVERED: &[(&str, Why, &str)] = &[
         "InvoiceAmount is i64 minor units",
     ),
     ("BR-DEX-14", Why::Retired, "one currency per document"),
-    // The `PaymentMeans` enum makes "the other two groups shall not be
-    // present" unrepresentable; the `-a` halves are covered.
-    ("BR-DE-23-b", Why::Retired, "PaymentMeans is an enum"),
-    ("BR-DE-24-b", Why::Retired, "PaymentMeans is an enum"),
-    ("BR-DE-25-b", Why::Retired, "PaymentMeans is an enum"),
     // Peppol rules the model retires.
     (
         "PEPPOL-EN16931-F001",
@@ -1742,7 +1859,7 @@ fn coverage_is_complete_or_explicitly_declared() {
 
     // The core set plus every profile's `extra_rules`.
     let mut registry: Vec<&'static Rule> = en16931::validation::rules::CORE.to_vec();
-    for p in profiles::ALL {
+    for p in profiles::ALL.iter().chain(profiles::ZUGFERD) {
         for r in p.extra_rules {
             if !registry.iter().any(|q| q.id == r.id) {
                 registry.push(r);

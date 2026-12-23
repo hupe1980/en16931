@@ -7,6 +7,7 @@
 
 #![allow(dead_code)]
 
+use en16931::extensions::GroupingLine;
 use en16931::invoice::*;
 use en16931::{InvoiceAmount, Percentage, Quantity, UnitPriceAmount};
 use proptest::prelude::*;
@@ -192,6 +193,93 @@ pub fn any_breakdown() -> impl Strategy<Value = VatBreakdown> {
             exemption_reason_code: None,
         },
     )
+}
+
+/// A payment group: any mix of accounts, a card and a direct debit.
+pub fn any_payment() -> impl Strategy<Value = PaymentInstructions> {
+    let text = || proptest::option::of(any_text());
+    (
+        proptest::option::of(any_code()),
+        (text(), text()),
+        prop::collection::vec((text(), text(), text()), 0..4),
+        proptest::option::of((text(), text())),
+        proptest::option::of((text(), text(), text())),
+    )
+        .prop_map(
+            |(means_code, (means_text, remittance_information), accounts, card, debit)| {
+                PaymentInstructions {
+                    means_code,
+                    means_text,
+                    remittance_information,
+                    credit_transfers: (accounts.into_iter())
+                        .map(|(id, name, provider)| CreditTransfer {
+                            account_identifier: id,
+                            account_name: name,
+                            provider_identifier: provider,
+                        })
+                        .collect(),
+                    card: card.map(|(number, holder)| PaymentCard {
+                        primary_account_number: number,
+                        holder_name: holder,
+                    }),
+                    direct_debit: debit.map(|(mandate, creditor, account)| DirectDebit {
+                        mandate_reference: mandate,
+                        creditor_identifier: creditor,
+                        debited_account: account,
+                    }),
+                }
+            },
+        )
+}
+
+/// Identifiers from a small set, so parents are found, missing, or in a cycle.
+fn any_line_id() -> impl Strategy<Value = String> {
+    prop_oneof![4 => "[0-5]", 1 => any_text()]
+}
+
+/// A line of ZUGFeRD EXTENDED that groups or informs.
+pub fn any_grouping_line() -> impl Strategy<Value = GroupingLine> {
+    (
+        prop_oneof![Just("GROUP"), Just("INFORMATION"), Just("DETAIL"), Just("")],
+        any_line_id(),
+        proptest::option::of(any_line_id()),
+        any::<usize>(),
+        proptest::option::of(any_amount()),
+        proptest::option::of((any_code(), proptest::option::of(any_percentage()))),
+        proptest::option::of(any_price()),
+    )
+        .prop_map(
+            |(subtype, id, parent, before, net_amount, vat, price)| GroupingLine {
+                subtype: Code::new(subtype),
+                id,
+                parent,
+                before,
+                net_amount,
+                vat: vat.map(|(category, rate)| LineVat { category, rate }),
+                price,
+                ..GroupingLine::default()
+            },
+        )
+}
+
+prop_compose! {
+    /// [`any_invoice`] with a payment group and a line hierarchy.
+    pub fn any_extended_invoice()(
+        // Boxed: unboxed, the strategy overflows a test thread's stack.
+        mut inv in any_invoice().boxed(),
+        payment in proptest::option::of(any_payment().boxed()),
+        groups in prop::collection::vec(any_grouping_line().boxed(), 0..6),
+        ids in prop::collection::vec(any_line_id(), 12),
+        parents in prop::collection::vec((0usize..14, any_line_id()), 0..6),
+    ) -> Invoice {
+        for (line, id) in inv.lines.iter_mut().zip(ids) {
+            line.id = id;
+        }
+        inv.payment = payment;
+        inv.extensions.grouping_lines = groups;
+        inv.extensions.line_parents = parents;
+        inv
+    }
 }
 
 prop_compose! {

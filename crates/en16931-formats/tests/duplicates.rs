@@ -232,6 +232,34 @@ fn the_legacy_tax_point_date_spelling_is_read_and_reported() {
     );
 }
 
+/// Where each `(parent, child)` first occurs once under its parent, in a
+/// document that reads: the document's index and the child's byte range.
+fn first_single_occurrences(
+    docs: &[(std::path::PathBuf, String)],
+) -> std::collections::HashMap<(String, String), (usize, std::ops::Range<usize>)> {
+    let mut first = std::collections::HashMap::new();
+    for (at, (_, text)) in docs.iter().enumerate() {
+        let Ok(doc) = roxmltree::Document::parse(text) else {
+            continue;
+        };
+        if read(text.as_bytes()).is_err() {
+            continue;
+        }
+        for p in doc.descendants().filter(roxmltree::Node::is_element) {
+            let name = |n: roxmltree::Node<'_, '_>| n.tag_name().name().to_owned();
+            for c in p.children().filter(roxmltree::Node::is_element) {
+                let twins = p.children().filter(|t| name(*t) == name(c)).count();
+                if twins == 1 {
+                    first
+                        .entry((name(p), name(c)))
+                        .or_insert_with(|| (at, c.range()));
+                }
+            }
+        }
+    }
+    first
+}
+
 /// SC-005: every schema row of the generated set, duplicated in a published
 /// document, is reported once and changes nothing in the model.
 ///
@@ -250,26 +278,15 @@ fn the_sweep_covers_the_generated_set() {
             return;
         }
         let (mut in_place, mut probed) = (0usize, 0usize);
+        let once = first_single_occurrences(&docs);
         for (_, _, parent, child) in rows.iter().filter(|r| r.0.is_empty()) {
-            let found = docs.iter().find_map(|(_, text)| {
-                let doc = roxmltree::Document::parse(text).ok()?;
-                let node = doc.descendants().find(|n| {
-                    n.tag_name().name() == *child
-                        && n.parent_element()
-                            .is_some_and(|p| p.tag_name().name() == *parent)
-                        && n.parent_element().is_some_and(|p| {
-                            p.children()
-                                .filter(|c| c.tag_name().name() == *child)
-                                .count()
-                                == 1
-                        })
-                })?;
-                let r = node.range();
-                let base = read(text.as_bytes()).ok()?;
-                Some((
+            let key = ((*parent).to_owned(), (*child).to_owned());
+            let found = once.get(&key).map(|(at, r)| {
+                let text = &docs[*at].1;
+                (
                     format!("{}{}{}", &text[..r.end], &text[r.clone()], &text[r.end..]),
-                    base,
-                ))
+                    read(text.as_bytes()).expect("readable"),
+                )
             });
             let (doubled, base) = match found {
                 Some(pair) => {
@@ -364,6 +381,8 @@ fn kosits_raised_duplicate_rules_are_the_configurations() {
         .filter(|(rule, level, _, _)| !rule.is_empty() && *level == "warning")
         .map(|(rule, ..)| *rule)
         .collect();
+    // Not counts of one element, so read by the CII reader and not by a row.
+    const PERSON_OR_DEPARTMENT: [&str; 2] = ["CII-SR-465", "CII-SR-466"];
     let mut raised = std::collections::BTreeSet::new();
     let mut rest = scenarios.as_str();
     let open = r#"<customLevel level="error">"#;
@@ -371,7 +390,7 @@ fn kosits_raised_duplicate_rules_are_the_configurations() {
         rest = &rest[i + open.len()..];
         let end = rest.find("</customLevel>").expect("closed");
         let id = rest[..end].trim();
-        if warning_rows.contains(id) {
+        if warning_rows.contains(id) || PERSON_OR_DEPARTMENT.contains(&id) {
             raised.insert(id.to_owned());
         }
     }
@@ -383,7 +402,7 @@ fn kosits_raised_duplicate_rules_are_the_configurations() {
 }
 
 /// A second UBL `cac:TaxTotal` in the invoice currency: BT-110 is read from the
-/// first, and the second amount is an `Unmapped` entry rather than ignored.
+/// first, and the second amount is a duplicate under CEN's `BR-CO-15`.
 #[test]
 fn ubl_reports_a_second_tax_total_in_the_same_currency() {
     let inv = common::maximal();
@@ -409,8 +428,9 @@ fn ubl_reports_a_second_tax_total_in_the_same_currency() {
         .filter(|e| !base.entries.contains(e))
         .collect();
     assert_eq!(further.len(), 1, "{further:#?}");
-    assert_eq!(further[0].kind, Kind::Unmapped);
+    assert_eq!(further[0].kind, Kind::Duplicate);
     assert_eq!(further[0].path, "Invoice/TaxTotal/TaxAmount");
     assert_eq!(further[0].term.as_deref(), Some("BT-110"));
+    assert_eq!(further[0].rule.as_deref(), Some("BR-CO-15"));
     assert_eq!(further[0].value.as_deref(), Some("99.99"));
 }

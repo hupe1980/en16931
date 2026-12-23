@@ -9,14 +9,14 @@
 use std::collections::BTreeSet;
 
 use crate::report::{Entry, Kind};
-use crate::xml::Term;
 use crate::xml::{Node, kid, kids, name};
+use crate::xml::{Term, sellers_only};
 
 use en16931::invoice::{
     Code, Contact, CreditTransfer, Delivery, DirectDebit, DocumentAllowanceCharge, Invoice,
     InvoiceLine, InvoiceNote, Item, ItemAttribute, LineAllowanceCharge, LineVat, Party, Payee,
-    PaymentCard, PaymentInstructions, PaymentMeans, Period, PostalAddress, PrecedingInvoice,
-    PriceDetails, SupportingDocument, TaxRepresentative, VatBreakdown,
+    PaymentCard, PaymentInstructions, Period, PostalAddress, PrecedingInvoice, PriceDetails,
+    SupportingDocument, TaxRepresentative, VatBreakdown,
 };
 use en16931::{
     Date, DocumentKind, DocumentReference, Identifier, InvoiceAmount, Percentage, Quantity,
@@ -33,6 +33,10 @@ pub(crate) struct Reader {
     /// Everything else the reader has to say, in document order — values
     /// present and not representable, combinations the model cannot hold.
     entries: Vec<Entry>,
+    /// BT-90 where UBL puts it on the payee.
+    payee_creditor: Option<String>,
+    /// `cbc:ID[@schemeID = 'SEPA']` seen on any party (`UBL-SR-29`).
+    creditors_seen: usize,
     /// BT-5, pre-scanned, against which every amount's `@currencyID` is
     /// checked.
     currency: Option<String>,
@@ -57,6 +61,11 @@ struct TaxAmountSeen {
 /// or the company identifier beside it a VAT term.
 fn is_vat(scheme: Option<&str>) -> bool {
     scheme.is_some_and(|s| s.trim().eq_ignore_ascii_case("VAT"))
+}
+
+/// Whether an identifier's scheme marks it as BT-90.
+fn is_sepa(scheme: Option<&str>) -> bool {
+    scheme.is_some_and(|s| s.eq_ignore_ascii_case("SEPA"))
 }
 
 /// Trimmed text of the first child named `want`.
@@ -151,12 +160,6 @@ impl Reader {
     /// Note an element this reader does not map.
     fn skip(&mut self, parent: &str, n: Node<'_, '_>) {
         self.unmapped.insert(format!("{parent}/{}", name(n)));
-    }
-
-    /// Note a combination the model cannot hold, at `path`.
-    fn not_held(&mut self, path: &str, message: &str) {
-        self.entries
-            .push(Entry::new(Kind::Unmapped, path, message.to_owned()));
     }
 
     /// Everything the reader has to say: its own entries in document order, then
@@ -459,26 +462,31 @@ impl Reader {
                 "AdditionalDocumentReference" => self.additional_document(c, &mut inv),
                 "AccountingSupplierParty" => {
                     if let Some(p) = kid(c, "Party") {
-                        inv.seller = self.party(p);
+                        for extra in kids(p).filter(|c| name(*c) == "PartyTaxScheme").skip(2) {
+                            self.syntax_rule(
+                                extra,
+                                "BG-4",
+                                "UBL-SR-42",
+                                "a third party tax scheme",
+                            );
+                        }
+                        inv.seller = self.party(p, true);
                     }
                 }
                 "AccountingCustomerParty" => {
                     if let Some(p) = kid(c, "Party") {
-                        inv.buyer = self.party(p);
+                        inv.buyer = self.party(p, false);
                     }
                 }
                 "PayeeParty" => inv.payee = Some(self.payee(c)),
                 "TaxRepresentativeParty" => inv.tax_representative = Some(self.tax_rep(c)),
                 "Delivery" => inv.delivery = Some(self.delivery(c)),
-                // BG-16 is 0..1 in the model and `cac:PaymentMeans` 0..n in
-                // UBL: several elements are one instruction with several BG-17
-                // accounts, so they are merged.
+                // One BG-16 over several elements: CEN's binding requires the
+                // code and the text to agree (`UBL-SR-46`, `-47`).
                 "PaymentMeans" => {
-                    let next = self.payment(c);
-                    inv.payment = Some(match inv.payment.take() {
-                        None => next,
-                        Some(prev) => self.merge_payment(prev, next),
-                    });
+                    let mut p = inv.payment.take().unwrap_or_default();
+                    self.payment(&mut p, c);
+                    inv.payment = Some(p);
                 }
                 // Not trimmed: `BR-DE-18` requires the Skonto block to end
                 // with a newline.
@@ -544,26 +552,7 @@ impl Reader {
                 _ => self.skip("Invoice", c),
             }
         }
-        // BT-90 is the seller's `cac:PartyIdentification` with
-        // `schemeID="SEPA"` in UBL and lives in BG-19 in the model. It is moved,
-        // not copied, and only when there is a BG-19 to move it into.
-        let has_direct_debit = matches!(
-            inv.payment.as_ref().and_then(|p| p.means.as_ref()),
-            Some(PaymentMeans::DirectDebit(_))
-        );
-        if has_direct_debit {
-            let sepa = inv
-                .seller
-                .identifiers
-                .iter()
-                .position(|id| id.scheme() == Some("SEPA"))
-                .map(|i| inv.seller.identifiers.remove(i).content().to_owned());
-            if let Some(PaymentMeans::DirectDebit(dd)) =
-                inv.payment.as_mut().and_then(|p| p.means.as_mut())
-            {
-                dd.creditor_identifier = sepa;
-            }
-        }
+        self.after_payment(root, &mut inv);
 
         if kid(root, "LegalMonetaryTotal").is_none() {
             self.required_totals(root, None, &mut inv);
@@ -583,21 +572,19 @@ impl Reader {
             let is_doc = ccy.is_none() || ccy == doc_ccy;
             let is_tax = tax_ccy.is_some() && ccy == tax_ccy;
             if (is_doc || is_tax) && (!is_doc || doc_taken) && (!is_tax || tax_taken) {
-                // The first total in a currency is the one read.
-                let term = if is_doc { "BT-110" } else { "BT-111" };
+                // Two totals in one currency contradict each other or repeat.
+                let (term, rule) = crate::xml::further_tax_total(is_doc);
                 self.entries.push(
                     Entry::new(
-                        Kind::Unmapped,
+                        Kind::Duplicate,
                         seen.path,
                         format!(
-                            "a further tax total in {}; {term} is read from the first; not read",
-                            ccy.as_deref()
-                                .or(doc_ccy.as_deref())
-                                .unwrap_or("the invoice currency"),
+                            "a further tax total in one currency; {term} is read from the first"
                         ),
                     )
-                    .term(term.to_string())
-                    .value(seen.raw),
+                    .term(term)
+                    .value(seen.raw)
+                    .rule(rule),
                 );
                 continue;
             }
@@ -666,13 +653,19 @@ impl Reader {
         a
     }
 
-    fn party(&mut self, n: Node<'_, '_>) -> Party {
+    fn party(&mut self, n: Node<'_, '_>, seller: bool) -> Party {
         let mut p = Party::default();
         for c in kids(n) {
             match name(c) {
                 "EndpointID" => p.electronic_address = Some(identifier(c)),
                 "PartyIdentification" => {
                     if let Some(id) = kid(c, "ID") {
+                        if is_sepa(id.attribute("schemeID")) {
+                            self.creditors_seen += 1;
+                            if self.creditors_seen > 1 {
+                                self.duplicate(id, "BT-90", "UBL-SR-29");
+                            }
+                        }
                         p.identifiers.push(identifier(id));
                     }
                 }
@@ -684,23 +677,22 @@ impl Reader {
                     // registration identifier.
                     let scheme = kid(c, "TaxScheme").and_then(|s| text(s, "ID"));
                     let id = text(c, "CompanyID");
+                    // CEN binds both by the scheme, so neither holds without one.
+                    if scheme.is_none() || kid(c, "CompanyID").is_none() {
+                        let mut e = Entry::new(
+                            Kind::Schema,
+                            crate::xml::path_of(c),
+                            "a party tax scheme needs its scheme and its identifier; not read",
+                        )
+                        .rule("UBL-SR-53");
+                        e.value.clone_from(&id);
+                        self.entries.push(e);
+                    }
                     match scheme {
                         Some(s) if is_vat(Some(&s)) => p.vat_identifier = id,
-                        Some(_) => p.tax_registration = id,
-                        // CEN binds both by the scheme (`= 'VAT'` / `!= 'VAT'`),
-                        // and neither holds without one: not guessed.
-                        None => self.entries.push({
-                            let e = Entry::new(
-                                Kind::Unmapped,
-                                "Party/PartyTaxScheme/TaxScheme",
-                                "a party tax scheme without a scheme identifier is neither the VAT \
-                                 identifier nor the tax registration identifier; not mapped",
-                            );
-                            match id {
-                                Some(v) => e.value(v),
-                                None => e,
-                            }
-                        }),
+                        Some(_) if seller => p.tax_registration = id,
+                        Some(_) => self.entries.push(sellers_only(c, "BT-32", id)),
+                        None => {}
                     }
                 }
                 "PartyLegalEntity" => {
@@ -713,7 +705,11 @@ impl Reader {
                         p.legal_registration = Some(identifier(cid));
                     }
                     if let Some(extra) = text(c, "CompanyLegalForm") {
-                        p.additional_legal_information = Some(extra);
+                        if seller {
+                            p.additional_legal_information = Some(extra);
+                        } else {
+                            self.entries.push(sellers_only(c, "BT-33", Some(extra)));
+                        }
                     }
                 }
                 "Contact" => {
@@ -732,28 +728,31 @@ impl Reader {
     fn payee(&mut self, n: Node<'_, '_>) -> Payee {
         // `cac:PayeeParty` *is* a party in UBL, but CEN's suite also nests a
         // `cac:Party` inside it in a few cases. Accept both.
-        let p = self.party(kid(n, "Party").unwrap_or(n));
+        let n = kid(n, "Party").unwrap_or(n);
+        let p = self.party(n, false);
+        let (sepa, ids): (Vec<_>, Vec<_>) =
+            p.identifiers.into_iter().partition(|i| is_sepa(i.scheme()));
+        self.payee_creditor = sepa.into_iter().next().map(|i| i.content().to_owned());
+        for c in kids(n)
+            .filter(|c| name(*c) == "PartyIdentification")
+            .filter_map(|c| kid(c, "ID"))
+            .filter(|c| !is_sepa(c.attribute("schemeID")))
+            .skip(1)
+        {
+            self.duplicate(c, "BT-60", "UBL-SR-20");
+        }
+        for c in kids(n).filter(|c| name(*c) == "PartyName").skip(1) {
+            self.duplicate(c, "BT-59", "UBL-SR-19");
+        }
         Payee {
             name: p.name.or(p.trading_name),
-            identifier: p.identifiers.into_iter().next(),
+            identifier: ids.into_iter().next(),
             legal_registration: p.legal_registration,
         }
     }
 
     fn tax_rep(&mut self, n: Node<'_, '_>) -> TaxRepresentative {
-        let p = self.party(n);
-        if let Some(id) = &p.tax_registration {
-            self.entries.push(
-                Entry::new(
-                    Kind::Unmapped,
-                    "TaxRepresentativeParty/PartyTaxScheme",
-                    "a tax registration under a scheme other than VAT; BG-11 holds only the VAT \
-                     identifier (BT-63); not mapped",
-                )
-                .term("BG-11")
-                .value(id.clone()),
-            );
-        }
+        let p = self.party(n, false);
         TaxRepresentative {
             name: p.name.or(p.trading_name),
             vat_identifier: p.vat_identifier,
@@ -781,94 +780,147 @@ impl Reader {
         d
     }
 
-    /// Fold a further `cac:PaymentMeans` element into the instruction already
-    /// read: header terms keep their first value, credit-transfer accounts
-    /// accumulate, and a second kind of means is reported, not read.
-    fn merge_payment(
-        &mut self,
-        mut prev: PaymentInstructions,
-        next: PaymentInstructions,
-    ) -> PaymentInstructions {
-        prev.means_code = prev.means_code.or(next.means_code);
-        prev.means_text = prev.means_text.or(next.means_text);
-        prev.remittance_information = prev.remittance_information.or(next.remittance_information);
-        match (&mut prev.means, next.means) {
-            (_, None) => {}
-            (slot @ None, some) => *slot = some,
-            (
-                Some(PaymentMeans::CreditTransfer(accounts)),
-                Some(PaymentMeans::CreditTransfer(more)),
-            ) => accounts.extend(more),
-            (Some(_), Some(_)) => self.not_held(
-                "Invoice/PaymentMeans",
-                "a further payment means of a different kind; BG-16 holds one kind",
-            ),
-        }
-        prev
-    }
-
-    fn payment(&mut self, n: Node<'_, '_>) -> PaymentInstructions {
-        let mut p = PaymentInstructions {
-            means_code: code(n, "PaymentMeansCode"),
-            means_text: kid(n, "PaymentMeansCode")
-                .and_then(|c| c.attribute("name").map(str::to_owned)),
-            remittance_information: text(n, "PaymentID"),
-            means: None,
-        };
+    /// One `cac:PaymentMeans` into BG-16. Single terms keep their first value;
+    /// a value that differs is a duplicate.
+    fn payment(&mut self, p: &mut PaymentInstructions, n: Node<'_, '_>) {
         for c in kids(n) {
             match name(c) {
-                "PayeeFinancialAccount" => {
-                    // Accumulate: a repeated account is kept, not replaced.
-                    let t = CreditTransfer {
-                        account_identifier: text(c, "ID"),
-                        account_name: text(c, "Name"),
-                        provider_identifier: kid(c, "FinancialInstitutionBranch")
-                            .and_then(|b| text(b, "ID")),
-                    };
-                    match &mut p.means {
-                        Some(PaymentMeans::CreditTransfer(ts)) => ts.push(t),
-                        slot @ None => *slot = Some(PaymentMeans::CreditTransfer(vec![t])),
-                        Some(_) => self.not_held(
-                            "PaymentMeans/PayeeFinancialAccount",
-                            "an account beside a card or mandate; BG-16 holds one kind",
-                        ),
+                "PaymentMeansCode" => {
+                    let code = Code::new(own_text(c));
+                    match &p.means_code {
+                        None => p.means_code = Some(code),
+                        Some(first) if *first != code => self.duplicate(c, "BT-81", "UBL-SR-47"),
+                        Some(_) => {}
+                    }
+                    if let Some(t) = c.attribute("name") {
+                        if p.means_text.is_none() {
+                            p.means_text = Some(t.to_owned());
+                        } else {
+                            // CEN counts the attribute, equal or not.
+                            self.entries.push(
+                                Entry::new(
+                                    Kind::Duplicate,
+                                    format!("{}/@name", crate::xml::path_of(c)),
+                                    "a further payment means text; the first is read",
+                                )
+                                .term("BT-82")
+                                .value(t)
+                                .rule("UBL-SR-46"),
+                            );
+                        }
                     }
                 }
-                // The model holds one of BG-17/18/19: the first kind read
-                // wins and a later different kind is reported.
-                "CardAccount" => {
-                    if p.means.is_none() {
-                        p.means = Some(PaymentMeans::Card(PaymentCard {
-                            primary_account_number: text(c, "PrimaryAccountNumberID"),
-                            holder_name: text(c, "HolderName"),
-                        }));
-                    } else {
-                        self.not_held(
-                            "PaymentMeans/CardAccount",
-                            "a card beside another payment means; BG-16 holds one kind",
-                        );
+                "PaymentID" => {
+                    let id = non_empty(own_text(c));
+                    if p.remittance_information.is_none() {
+                        p.remittance_information = id;
+                    } else if p.remittance_information != id {
+                        self.duplicate(c, "BT-83", "UBL-SR-44");
                     }
+                }
+                "PayeeFinancialAccount" => p.credit_transfers.push(CreditTransfer {
+                    account_identifier: text(c, "ID"),
+                    account_name: text(c, "Name"),
+                    provider_identifier: kid(c, "FinancialInstitutionBranch")
+                        .and_then(|b| text(b, "ID")),
+                }),
+                "CardAccount" => {
+                    p.card = Some(PaymentCard {
+                        primary_account_number: text(c, "PrimaryAccountNumberID"),
+                        holder_name: text(c, "HolderName"),
+                    });
                 }
                 "PaymentMandate" => {
-                    if p.means.is_none() {
-                        p.means = Some(PaymentMeans::DirectDebit(DirectDebit {
-                            mandate_reference: text(c, "ID"),
-                            creditor_identifier: None,
-                            debited_account: kid(c, "PayerFinancialAccount")
-                                .and_then(|a| text(a, "ID")),
-                        }));
-                    } else {
-                        self.not_held(
-                            "PaymentMeans/PaymentMandate",
-                            "a mandate beside another payment means; BG-16 holds one kind",
-                        );
-                    }
+                    p.direct_debit = Some(DirectDebit {
+                        mandate_reference: text(c, "ID"),
+                        creditor_identifier: None,
+                        debited_account: kid(c, "PayerFinancialAccount")
+                            .and_then(|a| text(a, "ID")),
+                    });
                 }
-                "PaymentMeansCode" | "PaymentID" | "PaymentDueDate" | "InstructionNote" => {}
+                "PaymentDueDate" | "InstructionNote" => {}
                 _ => self.skip("PaymentMeans", c),
             }
         }
-        p
+    }
+
+    /// What needs the whole document: BT-90, which UBL puts on the seller or
+    /// the payee, an account missing in one of several elements, and a payee
+    /// that is the seller.
+    fn after_payment(&mut self, root: Node<'_, '_>, inv: &mut Invoice) {
+        if let Some(debit) = inv.payment.as_mut().and_then(|p| p.direct_debit.as_mut()) {
+            // Moved into BG-19, not copied.
+            let ids = &mut inv.seller.identifiers;
+            debit.creditor_identifier = ids
+                .iter()
+                .position(|id| is_sepa(id.scheme()))
+                .map(|i| ids.remove(i).content().to_owned())
+                .or_else(|| self.payee_creditor.take());
+        }
+        if let Some(p) = &inv.payment
+            && !p.credit_transfers.is_empty()
+            && p.means_code
+                .as_ref()
+                .is_some_and(|c| matches!(c.as_str(), "30" | "58"))
+        {
+            for n in kids(root).filter(|n| name(*n) == "PaymentMeans") {
+                if kid(n, "PayeeFinancialAccount").is_none() {
+                    self.syntax_rule(n, "BT-84", "BR-61", "a credit transfer without an account");
+                }
+            }
+        }
+        if let Some(payee) = &inv.payee {
+            let shared_id = payee
+                .identifier
+                .as_ref()
+                .filter(|i| i.scheme().is_some())
+                .is_some_and(|i| {
+                    inv.seller
+                        .identifiers
+                        .iter()
+                        .any(|s| s.content() == i.content())
+                });
+            let shared_name = payee.name.is_some() && payee.name == inv.seller.trading_name;
+            if (shared_id || shared_name)
+                && let Some(n) = kid(root, "PayeeParty")
+            {
+                self.syntax_rule(n, "BG-10", "BR-17", "the payee is the seller");
+            }
+        }
+    }
+
+    /// A value the document gives once already, under a rule that allows one.
+    fn duplicate(&mut self, n: Node<'_, '_>, term: &str, rule: &str) {
+        self.entries.push(
+            Entry::new(
+                Kind::Duplicate,
+                crate::xml::path_of(n),
+                "a further, different value; the first is read",
+            )
+            .term(term)
+            .value(own_text(n))
+            .rule(rule),
+        );
+    }
+
+    /// A CEN syntax rule the document breaks and the model cannot show.
+    fn syntax_rule(&mut self, n: Node<'_, '_>, term: &str, rule: &str, what: &str) {
+        self.entries.push(
+            Entry::new(Kind::Schema, crate::xml::path_of(n), what)
+                .term(term)
+                .rule(rule),
+        );
+    }
+
+    /// `UBL-SR-30`, `UBL-SR-31`: one reason per allowance or charge.
+    fn one_reason(&mut self, n: Node<'_, '_>, is_charge: bool, term: &str) {
+        let rule = if is_charge { "UBL-SR-31" } else { "UBL-SR-30" };
+        for c in kids(n)
+            .filter(|c| name(*c) == "AllowanceChargeReason")
+            .skip(1)
+        {
+            self.duplicate(c, term, rule);
+        }
     }
 
     fn tax_category(
@@ -958,6 +1010,7 @@ impl Reader {
                 _ => self.skip("AllowanceCharge", c),
             }
         }
+        self.one_reason(n, is_charge, if is_charge { "BT-104" } else { "BT-97" });
         DocumentAllowanceCharge {
             amount: self.required_amount(
                 n,
@@ -1267,8 +1320,7 @@ impl Reader {
                             "a line-level document reference other than the invoiced object \
                              (BT-128, type code 130); not mapped",
                         )
-                        .term(format!("{group}/BT-128"))
-                        .rule("PEPPOL-EN16931-R101");
+                        .term(format!("{group}/BT-128"));
                         self.entries.push(match text(c, "DocumentTypeCode") {
                             Some(v) => e.value(v),
                             None => e,
@@ -1289,6 +1341,7 @@ impl Reader {
                             ["BT-136", "BT-137", "BT-138"],
                         )
                     };
+                    self.one_reason(c, is_charge, if is_charge { "BT-144" } else { "BT-139" });
                     let a = LineAllowanceCharge {
                         amount: self.required_amount(
                             c,
@@ -1504,8 +1557,9 @@ impl Reader {
         // Document type code `130` is BT-18, the invoiced object identifier.
         // Everything else is BG-24, a supporting document.
         if text(n, "DocumentTypeCode").as_deref() == Some("130") {
-            if let Some(id) = kid(n, "ID") {
-                inv.object_identifier = Some(identifier(id));
+            inv.object_identifier = kid(n, "ID").map(identifier);
+            if text(n, "ID").is_none() {
+                self.missing(n, Term::new("", "BT-18"), "the invoiced object identifier");
             }
             return;
         }

@@ -5,14 +5,15 @@
 //!
 //! The four ZUGFeRD / Factur-X profiles ([`ZUGFERD`]) exist only so [`classify`]
 //! can answer for a received document; they are outside [`ALL`]. MINIMUM and
-//! BASIC WL are not EN 16931 invoices and run only the totals rules their terms
-//! carry; BASIC and EXTENDED run the core rules (FeRD's own rules are not shipped).
+//! BASIC WL are not EN 16931 invoices and run only the core rules on the terms
+//! they carry; BASIC runs the core rules, EXTENDED FeRD's own rules in place of those
+//! its Schematron drops.
 
 use crate::validation::Severity;
 use crate::validation::profile::{
     ArtefactRef, Core, Profile, ProfileMarker, Restriction, Underlies, terms as t,
 };
-use crate::validation::rules::peppol;
+use crate::validation::rules::{facturx, peppol};
 
 /// The CEN release every profile here is verified against.
 ///
@@ -48,6 +49,14 @@ pub const PEPPOL: ArtefactRef = ArtefactRef {
     authority: "OpenPeppol",
     repo: "OpenPEPPOL/peppol-bis-invoice-3",
     git_ref: "3.1.0",
+};
+
+/// FeRD's ZUGFeRD 2.6 / Factur-X rules, in the release of the Mustang project
+/// that carries them — the source of every `BR-FXEXT-*`.
+pub const FERD: ArtefactRef = ArtefactRef {
+    authority: "FeRD",
+    repo: "ZUGFeRD/mustangproject",
+    git_ref: "15b7a0b2cdd2d494dbb32f723d553a01d236a513",
 };
 
 // ── EN 16931 core ─────────────────────────────────────────────────────────────
@@ -213,7 +222,7 @@ static XR_LEVELS: &[(&str, Severity)] = &[
 static XR_EXTRA: &[&crate::validation::Rule] = &const {
     let x = crate::validation::rules::xrechnung::ALL;
     let p = peppol::FOR_XRECHNUNG;
-    let mut out = [x[0]; 43];
+    let mut out = [x[0]; 44];
     let mut i = 0;
     while i < x.len() {
         out[i] = x[i];
@@ -224,7 +233,7 @@ static XR_EXTRA: &[&crate::validation::Rule] = &const {
         out[x.len() + j] = p[j];
         j += 1;
     }
-    assert!(x.len() + p.len() == 43);
+    assert!(x.len() + p.len() == 44);
     out
 };
 
@@ -282,7 +291,7 @@ impl Underlies<PeppolBis3> for En16931 {}
 static XR_CVD_EXTRA: &[&crate::validation::Rule] = &const {
     let x = XR_EXTRA;
     let c = crate::validation::rules::xrechnung::cvd::ALL;
-    let mut out = [x[0]; 51];
+    let mut out = [x[0]; 52];
     let mut i = 0;
     while i < x.len() {
         out[i] = x[i];
@@ -293,7 +302,7 @@ static XR_CVD_EXTRA: &[&crate::validation::Rule] = &const {
         out[x.len() + j] = c[j];
         j += 1;
     }
-    assert!(x.len() + c.len() == 51);
+    assert!(x.len() + c.len() == 52);
     out
 };
 
@@ -351,7 +360,7 @@ impl ProfileMarker for XRechnungCvd {
 static XR_EXT_EXTRA: &[&crate::validation::Rule] = &const {
     let x = XR_EXTRA;
     let e = crate::validation::rules::xrechnung::extension::ALL;
-    let mut out = [x[0]; 57];
+    let mut out = [x[0]; 58];
     let mut i = 0;
     while i < x.len() {
         out[i] = x[i];
@@ -362,7 +371,7 @@ static XR_EXT_EXTRA: &[&crate::validation::Rule] = &const {
         out[x.len() + j] = e[j];
         j += 1;
     }
-    assert!(x.len() + e.len() == 57);
+    assert!(x.len() + e.len() == 58);
     out
 };
 
@@ -451,89 +460,265 @@ pub const ZUGFERD_EXTENDED_ID: &str =
 
 /// ZUGFeRD / Factur-X **MINIMUM** — a booking aid, not an EN 16931 invoice.
 ///
-/// No lines, and only BT-109, BT-110, BT-112 and BT-115 in the summation, so it
-/// runs only `BR-CO-15`; [`Profile::left_out`] names the rest and
-/// [`Profile::is_en16931_invoice`] is false.
+/// No lines, no VAT breakdown and four amounts, so FeRD's Schematron keeps the
+/// core rules on the terms it has, and not `BR-CO-15`.
+/// [`Profile::left_out`] names the rest; [`Profile::is_en16931_invoice`] is
+/// false.
 pub static ZUGFERD_MINIMUM: Profile = Profile {
-    id: "ZUGFeRD MINIMUM (totals only)",
+    id: "ZUGFeRD MINIMUM",
     slug: "zugferd-minimum",
     aliases: &[],
     edition: crate::Edition::En2017A1,
     specification_id: ZUGFERD_MINIMUM_ID,
-    artefacts: &[CEN],
+    artefacts: &[CEN, FERD],
     underlying: &[],
     restrictions: &[],
     extra_rules: &[],
-    core: Core::Only(&["BR-CO-15"]),
+    core: Core::Only(&[
+        "BR-01",
+        "BR-02",
+        "BR-03",
+        "BR-04",
+        "BR-05",
+        "BR-06",
+        "BR-07",
+        "BR-08",
+        "BR-09",
+        "BR-13",
+        "BR-14",
+        "BR-15",
+        "BR-CO-09",
+        "BR-CO-26",
+        "BR-DEC-12",
+        "BR-DEC-13",
+        "BR-DEC-14",
+        "BR-DEC-18",
+        "BR-CL-01",
+        "BR-CL-04",
+        "BR-CL-11",
+        "BR-CL-14",
+    ]),
     extensions: &[],
     levels: &[],
 };
 
 /// ZUGFeRD / Factur-X **BASIC WL** — not an EN 16931 invoice.
 ///
-/// No BG-25, so it runs the totals rules except those that sum over lines
-/// (such as `BR-CO-10`); [`Profile::left_out`] names what does not run.
+/// No BG-25, so it runs the core rules FeRD's Schematron keeps: all but those
+/// on lines or that sum over them. [`Profile::left_out`] names what does not
+/// run.
 pub static ZUGFERD_BASIC_WL: Profile = Profile {
-    id: "ZUGFeRD BASIC WL (totals only)",
+    id: "ZUGFeRD BASIC WL",
     slug: "zugferd-basic-wl",
     aliases: &[],
     edition: crate::Edition::En2017A1,
     specification_id: ZUGFERD_BASIC_WL_ID,
-    artefacts: &[CEN],
+    artefacts: &[CEN, FERD],
     underlying: &[],
     restrictions: &[],
     extra_rules: &[],
     core: Core::Only(&[
-        "BR-CO-11", "BR-CO-12", "BR-CO-13", "BR-CO-14", "BR-CO-15", "BR-CO-16",
+        "BR-01",
+        "BR-02",
+        "BR-03",
+        "BR-04",
+        "BR-05",
+        "BR-06",
+        "BR-07",
+        "BR-08",
+        "BR-09",
+        "BR-10",
+        "BR-11",
+        "BR-12",
+        "BR-13",
+        "BR-14",
+        "BR-15",
+        "BR-17",
+        "BR-18",
+        "BR-19",
+        "BR-20",
+        "BR-29",
+        "BR-31",
+        "BR-32",
+        "BR-33",
+        "BR-36",
+        "BR-37",
+        "BR-38",
+        "BR-45",
+        "BR-46",
+        "BR-47",
+        "BR-48",
+        "BR-49",
+        "BR-50",
+        "BR-53",
+        "BR-55",
+        "BR-56",
+        "BR-57",
+        "BR-61",
+        "BR-62",
+        "BR-63",
+        "BR-AE-03",
+        "BR-AE-04",
+        "BR-AE-06",
+        "BR-AE-07",
+        "BR-AE-09",
+        "BR-AE-10",
+        "BR-CO-03",
+        "BR-CO-05",
+        "BR-CO-06",
+        "BR-CO-09",
+        "BR-CO-11",
+        "BR-CO-12",
+        "BR-CO-13",
+        "BR-CO-14",
+        "BR-CO-15",
+        "BR-CO-16",
+        "BR-CO-17",
+        "BR-CO-18",
+        "BR-CO-19",
+        "BR-CO-21",
+        "BR-CO-22",
+        "BR-CO-25",
+        "BR-CO-26",
+        "BR-DEC-01",
+        "BR-DEC-02",
+        "BR-DEC-05",
+        "BR-DEC-06",
+        "BR-DEC-09",
+        "BR-DEC-10",
+        "BR-DEC-11",
+        "BR-DEC-12",
+        "BR-DEC-13",
+        "BR-DEC-14",
+        "BR-DEC-15",
+        "BR-DEC-16",
+        "BR-DEC-17",
+        "BR-DEC-18",
+        "BR-DEC-19",
+        "BR-DEC-20",
+        "BR-E-03",
+        "BR-E-04",
+        "BR-E-06",
+        "BR-E-07",
+        "BR-E-09",
+        "BR-E-10",
+        "BR-G-03",
+        "BR-G-04",
+        "BR-G-06",
+        "BR-G-07",
+        "BR-G-09",
+        "BR-G-10",
+        "BR-IC-03",
+        "BR-IC-04",
+        "BR-IC-06",
+        "BR-IC-07",
+        "BR-IC-09",
+        "BR-IC-10",
+        "BR-IC-11",
+        "BR-IC-12",
+        "BR-IG-03",
+        "BR-IG-04",
+        "BR-IG-06",
+        "BR-IG-07",
+        "BR-IG-09",
+        "BR-IG-10",
+        "BR-IP-03",
+        "BR-IP-04",
+        "BR-IP-06",
+        "BR-IP-07",
+        "BR-IP-09",
+        "BR-IP-10",
+        "BR-O-03",
+        "BR-O-04",
+        "BR-O-06",
+        "BR-O-07",
+        "BR-O-09",
+        "BR-O-10",
+        "BR-O-11",
+        "BR-O-13",
+        "BR-O-14",
+        "BR-S-03",
+        "BR-S-04",
+        "BR-S-06",
+        "BR-S-07",
+        "BR-S-09",
+        "BR-S-10",
+        "BR-Z-03",
+        "BR-Z-04",
+        "BR-Z-06",
+        "BR-Z-07",
+        "BR-Z-09",
+        "BR-Z-10",
+        "BR-CL-01",
+        "BR-CL-04",
+        "BR-CL-05",
+        "BR-CL-06",
+        "BR-CL-08",
+        "BR-CL-10",
+        "BR-CL-11",
+        "BR-CL-14",
+        "BR-CL-16",
+        "BR-CL-17",
+        "BR-CL-18",
+        "BR-CL-19",
+        "BR-CL-20",
+        "BR-CL-22",
+        "BR-CL-25",
+        "BR-CL-26",
     ]),
     extensions: &[],
-    levels: &[],
+    levels: &[("BR-CO-25", Severity::Warning)],
 };
 
 /// ZUGFeRD / Factur-X **BASIC** — an EN 16931 invoice (`#compliant#`), checked
 /// against the core rules.
 ///
-/// FeRD's own BASIC restrictions are not shipped. In [`ZUGFERD`], not [`ALL`].
+/// FeRD's restrictions on structure are not shipped. In [`ZUGFERD`], not [`ALL`].
 pub static ZUGFERD_BASIC: Profile = Profile {
-    id: "ZUGFeRD BASIC (EN 16931 core rules)",
+    id: "ZUGFeRD BASIC",
     slug: "zugferd-basic",
     aliases: &[],
     edition: crate::Edition::En2017A1,
     specification_id: ZUGFERD_BASIC_ID,
-    artefacts: &[CEN],
+    artefacts: &[CEN, FERD],
     underlying: &[],
     restrictions: &[],
     extra_rules: &[],
     core: Core::All,
     extensions: &[],
-    levels: &[],
+    levels: &[("BR-CO-25", Severity::Warning)],
 };
 
-/// ZUGFeRD / Factur-X **EXTENDED** — an EN 16931 *extension* (`#conformant#`),
-/// checked against the core rules.
+/// ZUGFeRD / Factur-X **EXTENDED** — an EN 16931 *extension* (`#conformant#`).
 ///
-/// Additions beyond the core are read where the model has a term (the
-/// logistics service charge counts as a document-level charge, as in FeRD's
-/// `BR-FXEXT-CO-12`) and reported as unmapped otherwise. FeRD's EXTENDED rules
-/// are not shipped. In [`ZUGFERD`], not [`ALL`].
+/// FeRD's rules ([`facturx`]) run in place of the core rules its Schematron
+/// drops ([`Profile::left_out`]). Additions beyond the core are read where the
+/// model has a term — a logistics service charge is a document-level charge,
+/// as in `BR-FXEXT-CO-12`; grouping lines are
+/// [`grouping_lines`](crate::extensions::Extensions::grouping_lines) — and
+/// reported as unmapped otherwise. In [`ZUGFERD`], not [`ALL`].
 pub static ZUGFERD_EXTENDED: Profile = Profile {
-    id: "ZUGFeRD EXTENDED (EN 16931 core rules)",
+    id: "ZUGFeRD EXTENDED",
     slug: "zugferd-extended",
     aliases: &[],
     edition: crate::Edition::En2017A1,
     specification_id: ZUGFERD_EXTENDED_ID,
-    artefacts: &[CEN],
+    artefacts: &[CEN, FERD],
     underlying: &[],
     restrictions: &[],
-    extra_rules: &[],
-    core: Core::All,
-    extensions: &[],
-    levels: &[],
+    extra_rules: facturx::EXTENDED,
+    core: Core::Except(facturx::REPLACED),
+    extensions: &[
+        crate::extensions::GROUPING_LINES,
+        crate::extensions::THIRD_PARTY_PAYMENTS,
+    ],
+    // FeRD asserts it as a warning.
+    levels: &[("BR-CO-25", Severity::Warning)],
 };
 
 /// The four ZUGFeRD / Factur-X profiles [`classify`] answers beyond [`ALL`]:
-/// MINIMUM and BASIC WL (totals only, not invoices), BASIC and EXTENDED (the
-/// core rules). The ZUGFeRD EN 16931 profile *is* [`EN16931`]: its BT-24 is
+/// MINIMUM and BASIC WL (not invoices), BASIC (the core rules) and
+/// EXTENDED (FeRD's). The ZUGFeRD EN 16931 profile *is* [`EN16931`]: its BT-24 is
 /// CEN's own.
 pub static ZUGFERD: &[&Profile] = &[
     &ZUGFERD_MINIMUM,
@@ -888,7 +1073,7 @@ mod tests {
     }
 
     #[test]
-    fn the_totals_only_profiles_are_known_and_not_invoices() {
+    fn minimum_and_basic_wl_are_known_and_not_invoices() {
         for p in [&ZUGFERD_MINIMUM, &ZUGFERD_BASIC_WL] {
             assert_eq!(classify(Some(p.specification_id)), Declaration::Known(p));
             assert!(!p.is_en16931_invoice(), "{}", p.id);
@@ -913,23 +1098,19 @@ mod tests {
                     .is_ok_and(|found| core::ptr::eq(found, *p))
             );
         }
-        assert_eq!(
-            ZUGFERD_MINIMUM.check_ids().collect::<Vec<_>>(),
-            ["BR-CO-15"]
-        );
-        let report = ZUGFERD_MINIMUM.validate(&crate::Invoice::default());
-        assert_eq!(report.rules_checked(), 1);
+        // MINIMUM asks for its terms, and holds them to no sum.
+        assert!(ZUGFERD_MINIMUM.runs("BR-02"));
+        assert!(!ZUGFERD_MINIMUM.runs("BR-CO-15"));
+        assert!(!ZUGFERD_BASIC_WL.runs("BR-16"));
     }
 
     /// ZUGFeRD BASIC and EXTENDED are lawful EN 16931 invoices: known, and
-    /// checked against every core rule.
+    /// checked against the core, in EXTENDED but for what FeRD replaces.
     #[test]
     fn zugferd_basic_and_extended_are_known_and_run_the_core() {
         for p in [&ZUGFERD_BASIC, &ZUGFERD_EXTENDED] {
             assert_eq!(classify(Some(p.specification_id)), Declaration::Known(p));
             assert!(p.is_en16931_invoice(), "{}", p.id);
-            assert!(p.left_out().is_empty(), "{}", p.id);
-            assert_eq!(p.check_ids().count(), EN16931.check_ids().count());
             assert!(
                 p.slug
                     .parse::<&Profile>()
@@ -939,6 +1120,14 @@ mod tests {
             );
         }
         assert_eq!(ZUGFERD.len(), 4);
+        assert!(ZUGFERD_BASIC.left_out().is_empty());
+        // Every rule EXTENDED drops is a core rule.
+        for id in facturx::REPLACED {
+            let known = crate::validation::rules::CORE
+                .iter()
+                .any(|r| r.id.as_str() == *id);
+            assert!(known, "{id}");
+        }
         // A mixed spelling no specification published stays unknown.
         let mixed = "urn:cen.eu:en16931:2017:compliant:factur-x.eu:1p0:extended";
         assert_eq!(

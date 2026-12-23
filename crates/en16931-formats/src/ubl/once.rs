@@ -11,7 +11,7 @@
 //! * 83 rows come from CEN's `count(…) <= 1` syntax rules, with the
 //!   level CEN publishes for each — and, where KoSIT replaces a CEN rule whose
 //!   context is wrong, from KoSIT's replacement.
-//! * [`UNCHECKED`] lists the 10 such rules this table cannot express, and why.
+//! * [`UNCHECKED`] lists the 10 such rules the readers check in code, and why.
 //!
 //! A context beginning `/` anchors at the document element; `//` or a bare
 //! name matches at any depth; a context's last step may carry a predicate.
@@ -1276,7 +1276,8 @@ pub static ONCE: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-/// `count(…) <= 1` syntax rules this table cannot express, with the reason.
+/// `count(…) <= 1` syntax rules this table cannot express, with the reason; the
+/// readers check them in code.
 pub static UNCHECKED: &[(&str, &str)] = &[
     (
         "UBL-SR-19",

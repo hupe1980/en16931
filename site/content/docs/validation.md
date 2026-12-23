@@ -1,7 +1,7 @@
 +++
 title = "Validation"
 weight = 3
-description = "EN 16931 validation in Rust: 338 business rules, VAT category tables, tolerance regimes, authority severities, suppression, and JSON or SVRL reports."
+description = "EN 16931 validation in Rust: 368 business rules, VAT category tables, tolerance regimes, authority severities, suppression, and JSON or SVRL reports."
 +++
 
 `validate(&invoice)` runs the core EN 16931 rule set and returns a report.
@@ -10,9 +10,9 @@ the model, not a document, and point their findings at business terms.
 
 ## Which rules are registered?
 
-338 rules registered: 54 rules retired by the type system — no state of the
+368 rules registered: 51 rules retired by the type system — no state of the
 model can make them fire — 4 undecidable at the semantic layer (CEN binds them
-to `true()` too), and the remaining 280 exercised by their own failing fixture.
+to `true()` too), and the remaining 313 exercised by their own failing fixture.
 **4** of those are this crate's own, namespaced `EN-*`.
 
 The coverage gate fails if a rule is neither exercised nor declared retired or
@@ -20,11 +20,11 @@ undecidable, and if a declared rule has since become exercised.
 
 ```text
 conformance corpus
-  registered:            338
-  retired by the types:   54  (no state can make them fire)
+  registered:            368
+  retired by the types:   51  (no state can make them fire)
   undecidable:             4  (CEN binds them to true() too)
-  checkable:             280
-  exercised by a case:   280  (100% of checkable)
+  checkable:             313
+  exercised by a case:   313  (100% of checkable)
   declared uncovered:      0
 ```
 
@@ -38,6 +38,9 @@ conformance corpus
 | `BR-CL-*` | 23 | code-list membership |
 | `BR-DEC-*` | 21 | decimal places — all 21 retired by `InvoiceAmount` |
 | `BR-DEX-*` | 14 | the XRechnung Extension — of KoSIT's 15; `BR-DEX-15` checks a CII element |
+| `BR-FXEXT-*` | 28 | FeRD's rules for ZUGFeRD EXTENDED |
+| `FX-SCH-*` | 1 | FeRD's cardinality of BT-20 in EXTENDED |
+| `UBL-CR-*` | 1 | sub-invoice lines outside the XRechnung Extension |
 | `BR-TMP-*` | 2 | temporary CEN rules |
 | `EN-*` | 4 | this crate's own, namespaced so they cannot be mistaken for CEN's |
 
@@ -78,6 +81,19 @@ crate follows the same meaning in both syntaxes. So for an IGIC line missing its
 breakdown, the report says `BR-IG-01` where CEN's CII run says `BR-IP-01`.
 `tests/artefact_pin.rs` pins the swap and fails once CEN corrects it.
 
+**CEN writes `-01` and `-08` once per syntax, and the two disagree.** For the
+taxed categories its UBL artefact allows BT-116 to be up to 1.00 off and its CII
+one compares to the cent; for the untaxed ones it is the other way round.
+`validate` and `Validated` demand what **both** accept, so a proved invoice can be
+written in either syntax. `receive` holds a document to its own syntax, as
+KoSIT's validator does; `Check::binding` chooses explicitly:
+
+```rust
+use en16931::validation::{Binding, Check};
+
+let report = Check::new(&profiles::XRECHNUNG).binding(Binding::Ubl).run(&invoice);
+```
+
 `BR-*-08` is the only rule tying invoice lines to the VAT breakdown: it is what
 turns a mis-attributed line into a reported error.
 
@@ -89,6 +105,7 @@ turns a mis-attributed line into a reported error.
 | VAT derivation | `BR-CO-17`, `BR-*-08/09` | **±1.00**, on absolute values | CEN artefacts | core |
 | Line & allowance derivation | `R120`, `R040` | **±0.02** | Peppol | profile |
 | …the same rules, in HUF | `R120`, `R040` | **±0.5** | XRechnung | profile |
+| Totals chain, EXTENDED | `BR-FXEXT-CO-10` … `CO-15`, `-08` | **±0.01 per item summed** | FeRD | profile |
 
 None of it is in the standard: §6.4.2 states `BR-CO-17` as a plain equation.
 XRechnung rewrites Peppol's constant to `if($documentCurrencyCode = 'HUF') then
@@ -175,7 +192,7 @@ the three XRechnung profiles run. A finding is re-levelled, never dropped, and
 leads with its severity:
 
 ```text
-XRechnung 3.0 Extension validation (…) — 296 rule(s) checked, 3 finding(s) (1 fatal, 2 information), INVALID
+XRechnung 3.0 Extension validation (…) — 297 rule(s) checked, 3 finding(s) (1 fatal, 2 information), INVALID
   fatal        [BR-DEX-04] BG-7 — Any scheme identifier in cac:PartyIdentification MUST be …
   information  [BR-DE-TMP-32] BT-72 — Eine Rechnung sollte zur Angabe des Liefer-/…
   information  [BR-CL-10] BG-7 — Any identifier identification scheme identifier MUST be …
@@ -234,7 +251,7 @@ assert!(report.to_string().contains("suppressed and NOT checked"));
 ```
 
 ```text
-XRechnung 3.0 validation (EN 16931-1:2017+A1:2019) — 281 rule(s) checked, 29 finding(s) (26 fatal, 2 warning, 1 information), INVALID
+XRechnung 3.0 validation (EN 16931-1:2017+A1:2019) — 282 rule(s) checked, 29 finding(s) (26 fatal, 2 warning, 1 information), INVALID
   ⚠ 1 rule(s) suppressed and NOT checked: BR-DE-15
 ```
 
@@ -292,7 +309,7 @@ assert!(out.layers.is_empty());   // a bare model: there was no document
   "valid": false,
   "profile": "XRechnung 3.0",
   "edition": "EN 16931-1:2017+A1:2019",
-  "rulesChecked": 282,
+  "rulesChecked": 283,
   "artefacts": [
     { "authority": "CEN",        "repo": "ConnectingEurope/eInvoicing-EN16931",
       "gitRef": "validation-1.3.17" },

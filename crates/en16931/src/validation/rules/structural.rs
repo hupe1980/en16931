@@ -19,7 +19,7 @@ use super::{Findings, Rule, RuleId, Severity, Source};
 use crate::Identifier;
 use crate::bt::{BtId, Group, Path};
 use crate::codes::generated as lists;
-use crate::invoice::{Invoice, terms as bt};
+use crate::invoice::{Code, Invoice, terms as bt};
 
 macro_rules! rule {
     (
@@ -181,6 +181,15 @@ rule!(BR_53, "BR-53", Fatal, Both, terms: [bt::VAT_ACCOUNTING_CURRENCY, bt::VAT_
 |inv, f| {
     if inv.vat_accounting_currency.is_some() && inv.totals.vat_total_accounting.is_none() {
         f.at(Path::group_term(Group::Totals, bt::VAT_TOTAL_ACCOUNTING));
+    } else if f.binding().cii()
+        && inv.vat_accounting_currency.is_some()
+        && inv.vat_accounting_currency == inv.currency
+    {
+        // CEN's CII assertion looks for a tax total in another currency than BT-5.
+        f.at_with_hint(
+            Path::term(bt::VAT_ACCOUNTING_CURRENCY),
+            "BT-6 repeats the invoice currency (BT-5); leave BT-6 and BT-111 out",
+        );
     }
 });
 
@@ -223,8 +232,11 @@ rule!(BR_57, "BR-57", Fatal, Both, terms: [bt::DELIVER_TO_COUNTRY],
 rule!(BR_49, "BR-49", Fatal, Both, terms: [bt::PAYMENT_MEANS_CODE],
 "A Payment instruction (BG-16) shall specify the Payment means type code (BT-81).",
 |inv, f| {
+    // BT-83 alone says nothing about how to pay: CII carries it outside the
+    // payment means, where CEN's binding does not ask for a code.
     if inv.payment.as_ref().is_some_and(|p| {
         p.means_code.as_ref().is_none_or(crate::invoice::Code::is_blank)
+            && !p.is_reference_only()
     }) {
         f.at(Path::group_term(Group::Payment, bt::PAYMENT_MEANS_CODE));
     }
@@ -267,8 +279,7 @@ rule!(BR_51, "BR-51", Warning, Both, terms: [BtId(87)],
 |inv, f| {
     // PCI DSS permits at most ten digits (first six, last four). Digits are
     // counted, not characters: `4111 11** **** 1111` is masked.
-    if let Some(crate::invoice::PaymentMeans::Card(card)) =
-        inv.payment.as_ref().and_then(|p| p.means.as_ref())
+    if let Some(card) = inv.payment.as_ref().and_then(|p| p.card.as_ref())
         && let Some(pan) = card.primary_account_number.as_deref()
         && pan.chars().filter(char::is_ascii_digit).count() > 10
     {
@@ -328,22 +339,36 @@ terms: [bt::LINE_CHARGE_REASON, bt::LINE_CHARGE_REASON_CODE],
     }
 });
 
-rule!(BR_CL_19, "BR-CL-19", Fatal, ArtefactOnly, terms: [bt::ALLOWANCE_REASON_CODE],
+rule!(BR_CL_19, "BR-CL-19", Fatal, ArtefactOnly,
+terms: [bt::ALLOWANCE_REASON_CODE, bt::LINE_ALLOWANCE_REASON_CODE],
 "Coded allowance reasons MUST belong to the UNCL 5189 code list",
 |inv, f| {
+    let outside = |c: &Option<Code>| c.as_ref().is_some_and(|c| !c.is_in(lists::ALLOWANCE_REASON_CODES));
     for (i, a) in inv.allowances.iter().enumerate() {
-        if a.reason_code.as_ref().is_some_and(|c| !c.is_in(lists::ALLOWANCE_REASON_CODES)) {
+        if outside(&a.reason_code) {
             f.at(Path::at_term(Group::DocumentAllowance, i, bt::ALLOWANCE_REASON_CODE));
+        }
+    }
+    for (i, l) in inv.lines.iter().enumerate() {
+        if l.allowances.iter().any(|a| outside(&a.reason_code)) {
+            f.at(Path::at_term(Group::Line, i, bt::LINE_ALLOWANCE_REASON_CODE));
         }
     }
 });
 
-rule!(BR_CL_20, "BR-CL-20", Fatal, ArtefactOnly, terms: [bt::CHARGE_REASON_CODE],
+rule!(BR_CL_20, "BR-CL-20", Fatal, ArtefactOnly,
+terms: [bt::CHARGE_REASON_CODE, bt::LINE_CHARGE_REASON_CODE],
 "Coded charge reasons MUST belong to the UNCL 7161 code list",
 |inv, f| {
+    let outside = |c: &Option<Code>| c.as_ref().is_some_and(|c| !c.is_in(lists::CHARGE_REASON_CODES));
     for (i, c) in inv.charges.iter().enumerate() {
-        if c.reason_code.as_ref().is_some_and(|c| !c.is_in(lists::CHARGE_REASON_CODES)) {
+        if outside(&c.reason_code) {
             f.at(Path::at_term(Group::DocumentCharge, i, bt::CHARGE_REASON_CODE));
+        }
+    }
+    for (i, l) in inv.lines.iter().enumerate() {
+        if l.charges.iter().any(|c| outside(&c.reason_code)) {
+            f.at(Path::at_term(Group::Line, i, bt::LINE_CHARGE_REASON_CODE));
         }
     }
 });
@@ -370,16 +395,30 @@ rule!(BR_65, "BR-65", Fatal, Both, terms: [bt::ITEM_CLASSIFICATION_ID],
     }
 });
 
-rule!(BR_CL_14, "BR-CL-14", Fatal, ArtefactOnly, terms: [bt::SELLER_COUNTRY, bt::BUYER_COUNTRY],
+rule!(BR_CL_14, "BR-CL-14", Fatal, ArtefactOnly,
+terms: [bt::SELLER_COUNTRY, bt::BUYER_COUNTRY, bt::REPRESENTATIVE_COUNTRY, bt::DELIVER_TO_COUNTRY],
 "Country codes in an invoice MUST be coded using ISO code list 3166-1",
 |inv, f| {
-    for (addr, path) in [
-        (&inv.seller.address, Path::group_term(Group::Seller, bt::SELLER_COUNTRY)),
-        (&inv.buyer.address, Path::group_term(Group::Buyer, bt::BUYER_COUNTRY)),
-    ] {
-        if addr.country.as_ref().is_some_and(|c| !c.is_blank() && !c.is_in(lists::COUNTRY_CODES))
+    let addresses = [
+        (Some(&inv.seller.address), Group::Seller, bt::SELLER_COUNTRY),
+        (Some(&inv.buyer.address), Group::Buyer, bt::BUYER_COUNTRY),
+        (
+            inv.tax_representative.as_ref().map(|r| &r.address),
+            Group::TaxRepresentative,
+            bt::REPRESENTATIVE_COUNTRY,
+        ),
+        (
+            inv.delivery.as_ref().and_then(|d| d.address.as_ref()),
+            Group::Delivery,
+            bt::DELIVER_TO_COUNTRY,
+        ),
+    ];
+    for (address, group, term) in addresses {
+        if address
+            .and_then(|a| a.country.as_ref())
+            .is_some_and(|c| !c.is_blank() && !c.is_in(lists::COUNTRY_CODES))
         {
-            f.at(path);
+            f.at(Path::group_term(group, term));
         }
     }
 });
@@ -596,10 +635,16 @@ rule!(BR_17, "BR-17", Fatal, Both, terms: [BtId(59)],
 "The Payee name (BT-59) shall be provided in the Invoice, if the Payee (BG-10) is \
  different from the Seller (BG-4)",
 |inv, f| {
-    // As in the artefact: bound to the presence of BG-10, not a comparison
-    // with BG-4.
+    // A payee that is the seller is not a payee (EN 16931-1, BG-10). The name
+    // and a scheme-less identifier are what both syntaxes compare; the readers
+    // compare what only one of them does.
+    let bare = |id: &crate::Identifier| id.scheme().is_none().then(|| id.content().to_owned());
     if let Some(p) = &inv.payee
-        && p.name.as_deref().is_none_or(str::is_empty)
+        && (p.name.as_deref().is_none_or(str::is_empty)
+            || p.name == inv.seller.name
+            || p.identifier.as_ref().and_then(bare).is_some_and(|id| {
+                inv.seller.identifiers.iter().filter_map(bare).any(|s| s == id)
+            }))
     {
         f.at(Path::group_term(Group::Payee, BtId(59)));
     }
@@ -715,9 +760,9 @@ rule!(BR_50, "BR-50", Fatal, Both, terms: [bt::PAYMENT_ACCOUNT],
 "A Payment account identifier (BT-84) shall be present if Credit transfer (BG-17) information \
  is provided in the Invoice.",
 |inv, f| {
-    if let Some(crate::invoice::PaymentMeans::CreditTransfer(ts)) =
-        inv.payment.as_ref().and_then(|p| p.means.as_ref())
-        && ts
+    if let Some(p) = &inv.payment
+        && p
+            .credit_transfers
             .iter()
             .any(|t| t.account_identifier.as_deref().is_none_or(str::is_empty))
     {

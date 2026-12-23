@@ -7,7 +7,7 @@ mod on_terms;
 
 use en16931::invoice::*;
 use en16931::{Date, InvoiceAmount, Quantity, profiles, validate};
-use generators::{any_invoice, any_text};
+use generators::{any_extended_invoice, any_invoice, any_text};
 use proptest::prelude::*;
 use rust_decimal::Decimal;
 
@@ -28,7 +28,7 @@ proptest! {
 
     /// Nor does any shipped profile, which runs strictly more rules.
     #[test]
-    fn no_profile_panics(inv in any_invoice()) {
+    fn no_profile_panics(inv in any_extended_invoice()) {
         for p in profiles::ALL {
             let report = p.validate(&inv);
             let _ = report.is_valid();

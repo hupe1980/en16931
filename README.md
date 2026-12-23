@@ -10,7 +10,7 @@ business rules, and the UBL / CII / ZUGFeRD bindings that carry them on the wire
 
 | Crate | What | |
 |---|---|---|
-| [`en16931`](crates/en16931) | the semantic model, 338 business rules, the typed proof of validity | 2 dependencies · no XML · no I/O · `wasm32` |
+| [`en16931`](crates/en16931) | the semantic model, 368 business rules, the typed proof of validity | 2 dependencies · no XML · no I/O · `wasm32` |
 | [`en16931-formats`](crates/en16931-formats) | UBL 2.1 and UN/CEFACT CII in both directions, ZUGFeRD / Factur-X | business rules from `en16931` |
 | [`en16931-cli`](crates/en16931-cli) | all of it as one command | exit codes for CI |
 
@@ -23,10 +23,11 @@ verdict and the proof. Add `en16931-formats` when a document has to cross a wire
 lists every break.
 
 - **Measured** against the authorities' own artefacts and instances, at pinned
-  versions: CEN's validation artefacts for EN 16931-1:2017, KoSIT's XRechnung
-  bundle, and Peppol BIS Billing 3 with Peppol's own unit tests.
-- **Not yet:** EN 16931-1:2026 (CEN has published no validation artefacts for
-  it), XRechnung 4.0 (expected in 2027), a French profile.
+  versions: CEN's validation artefacts for EN 16931-1:2017, KoSIT's validator
+  with its XRechnung configuration, Peppol BIS Billing 3 with Peppol's own unit
+  tests, and FeRD's rules and samples for ZUGFeRD 2.6.
+- **Not covered:** EN 16931-1:2026, for which CEN has published no validation
+  artefacts, and national profiles other than XRechnung.
 - **1.0** is the release on the EN 16931-1:2026 model; the API freezes there.
 - **Security:** see [SECURITY.md](SECURITY.md).
 

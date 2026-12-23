@@ -20,7 +20,7 @@ use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
 fuzz_target!(|data: &[u8]| {
     let rng = TestRng::from_seed(RngAlgorithm::ChaCha, &seed(data));
     let mut runner = TestRunner::new_with_rng(Config::default(), rng);
-    let Ok(tree) = generators::any_invoice().new_tree(&mut runner) else {
+    let Ok(tree) = generators::any_extended_invoice().new_tree(&mut runner) else {
         return;
     };
     let mut inv = tree.current();

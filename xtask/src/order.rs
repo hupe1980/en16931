@@ -128,7 +128,9 @@ pub fn derive(
         Syntax::Cii => d16b_sequences(&spec.join(D16B))?,
         Syntax::Ubl => crate::once::sequences(syntax, spec)?,
     };
+    let requires = crate::once::required(syntax, spec)?;
     let label = syntax.label();
+    let mut required: Vec<(String, Vec<String>)> = Vec::new();
     let mut table: Vec<(String, Vec<String>)> = Vec::new();
     for (parent, kids) in &obs.names {
         let seq = sequences
@@ -140,13 +142,17 @@ pub fn derive(
                  not contain it"
             ));
         }
+        if let Some(r) = requires.get(parent) {
+            required.push((parent.clone(), r.clone()));
+        }
         if seq.len() > 1 {
             table.push((parent.clone(), seq.clone()));
         }
     }
 
     table.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(render(syntax, instances, &table, root))
+    required.sort();
+    Ok(render(syntax, instances, &table, &required, root))
 }
 
 /// The uncoupled D16B subset schema directory, relative to the reference corpus.
@@ -229,19 +235,25 @@ fn render(
     syntax: Syntax,
     instances: usize,
     table: &[(String, Vec<String>)],
+    required: &[(String, Vec<String>)],
     root: &Path,
 ) -> Generated {
     let label = syntax.label();
     let module = syntax.module();
-    let mut body = String::new();
-    for (parent, kids) in table {
-        let list = kids
-            .iter()
-            .map(|k| format!("\"{}\"", escape(k)))
-            .collect::<Vec<_>>()
-            .join(", ");
-        body.push_str(&format!("    (\"{}\", &[{list}]),\n", escape(parent)));
-    }
+    let rows = |table: &[(String, Vec<String>)]| {
+        let mut body = String::new();
+        for (parent, kids) in table {
+            let list = kids
+                .iter()
+                .map(|k| format!("\"{}\"", escape(k)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            body.push_str(&format!("    (\"{}\", &[{list}]),\n", escape(parent)));
+        }
+        body
+    };
+    let body = rows(table);
+    let needed = rows(required);
 
     let schema = match syntax {
         Syntax::Cii => "CEN's uncoupled D16B subset schema",
@@ -276,6 +288,11 @@ fn render(
          /// type has more than one child. Sorted by parent, for binary search.\n\
          pub static ORDER: &[(&str, &[&str])] = &[\n\
          {body}];\n\
+         \n\
+         /// `(parent, children its type requires)` for every observed parent; one of\n\
+         /// several is `A|B`. Sorted by parent, for binary search.\n\
+         pub static REQUIRED: &[(&str, &[&str])] = &[\n\
+         {needed}];\n\
          \n\
          /// The child order for a parent element, if it is in the table.\n\
          #[must_use]\n\

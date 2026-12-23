@@ -1060,6 +1060,64 @@ pub static ORDER: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// `(parent, children its type requires)` for every observed parent; one of
+/// several is `A|B`. Sorted by parent, for binary search.
+pub static REQUIRED: &[(&str, &[&str])] = &[
+    ("AdditionalDocumentReference", &["ID"]),
+    ("AdditionalItemProperty", &["Name"]),
+    ("AddressLine", &["Line"]),
+    ("AllowanceCharge", &["ChargeIndicator", "Amount"]),
+    ("BuyersItemIdentification", &["ID"]),
+    ("CardAccount", &["PrimaryAccountNumberID", "NetworkID"]),
+    ("ClassifiedTaxCategory", &["TaxScheme"]),
+    ("ContractDocumentReference", &["ID"]),
+    ("CreditAccount", &["AccountID"]),
+    (
+        "CreditNote",
+        &[
+            "ID",
+            "IssueDate",
+            "AccountingSupplierParty",
+            "AccountingCustomerParty",
+            "LegalMonetaryTotal",
+            "CreditNoteLine",
+        ],
+    ),
+    ("CreditNoteLine", &["ID"]),
+    ("DespatchDocumentReference", &["ID"]),
+    ("DocumentReference", &["ID"]),
+    (
+        "Invoice",
+        &[
+            "ID",
+            "IssueDate",
+            "AccountingSupplierParty",
+            "AccountingCustomerParty",
+            "LegalMonetaryTotal",
+            "InvoiceLine",
+        ],
+    ),
+    ("InvoiceDocumentReference", &["ID"]),
+    ("InvoiceLine", &["ID", "LineExtensionAmount", "Item"]),
+    ("LegalMonetaryTotal", &["PayableAmount"]),
+    ("OrderLineReference", &["LineID"]),
+    ("OrderReference", &["ID"]),
+    ("OriginatorDocumentReference", &["ID"]),
+    ("PartyIdentification", &["ID"]),
+    ("PartyName", &["Name"]),
+    ("PartyTaxScheme", &["TaxScheme"]),
+    ("PaymentMeans", &["PaymentMeansCode"]),
+    ("Price", &["PriceAmount"]),
+    ("ProjectReference", &["ID"]),
+    ("ReceiptDocumentReference", &["ID"]),
+    ("SellersItemIdentification", &["ID"]),
+    ("StandardItemIdentification", &["ID"]),
+    ("SubInvoiceLine", &["ID", "LineExtensionAmount", "Item"]),
+    ("TaxCategory", &["TaxScheme"]),
+    ("TaxSubtotal", &["TaxAmount", "TaxCategory"]),
+    ("TaxTotal", &["TaxAmount"]),
+];
+
 /// The child order for a parent element, if it is in the table.
 #[must_use]
 pub fn children_of(parent: &str) -> Option<&'static [&'static str]> {

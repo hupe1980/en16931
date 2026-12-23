@@ -183,7 +183,7 @@ pub fn to_svrl(report: &Report) -> String {
     if !report.left_out.is_empty() {
         line_comment(
             &format!(
-                "totals only; {} core rule(s) NOT checked: {}",
+                "{} core rule(s) not in this profile: {}",
                 report.left_out.len(),
                 report.left_out.join(", ")
             ),

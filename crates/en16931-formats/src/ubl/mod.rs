@@ -13,7 +13,26 @@ pub mod once;
 pub mod order;
 pub mod prohibitions;
 pub(crate) mod read;
+pub(crate) mod syntax;
 pub(crate) mod write;
+
+/// The structure of a UBL document (`crate::schema`).
+pub(crate) const SCHEMA: crate::schema::Schema = crate::schema::Schema {
+    name: "the UBL 2.1 schema",
+    children: order::children_of,
+    required: order::REQUIRED,
+    never_blank: &[
+        "Date",
+        "Time",
+        "Amount",
+        "Quantity",
+        "Percent",
+        "Numeric",
+        "Indicator",
+        "Measure",
+    ],
+    foreign: "UBLExtensions",
+};
 
 /// The single-occurrence table, compiled once.
 pub(crate) fn once_table() -> &'static crate::xml::Once {
