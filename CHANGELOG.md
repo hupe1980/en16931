@@ -14,6 +14,11 @@ Before 1.0, a minor release may break; every break is listed here.
 
 ## [Unreleased]
 
+### Fixed
+
+- `cargo xtask watch` no longer announces Peppol QA branches already merged
+  into the pinned release.
+
 ## [0.14.0] — 2026-12-15
 
 One verdict per creditor identifier in every build, and SEPA findings that say

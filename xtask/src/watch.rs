@@ -8,18 +8,20 @@
 //!   release channel (the Peppol release notes), a moved head of an untagged
 //!   repository, a changed archive or image digest;
 //! - `announced` — a release prepared but neither tagged nor declared released:
-//!   a CEN `validation-*` branch without its tag, a Peppol QA branch;
+//!   a CEN `validation-*` branch without its tag, a Peppol QA branch with a commit
+//!   the pin does not hold;
 //! - `unknown` — the source could not be read. Never reported as current.
 //!
 //! The report is one JSON document (see [`SourceReport::json`]), with each drifted
-//! source's issue title and body ready to post. Observing is `git ls-remote`,
-//! `curl` (the Docker Hub tags API, the release-notes page, the archive, hashed in
-//! memory); comparing is a pure function of what was observed. Nothing is written
-//! into the reference corpus and no pin moves.
+//! source's issue title and body ready to post. Observing is `git ls-remote`, a
+//! fetch that asks for commits alone (whether the pin holds a QA branch), `curl`
+//! (the Docker Hub tags API, the release-notes page, the archive, hashed in memory);
+//! comparing is a pure function of what was observed. Nothing is written into the
+//! reference corpus and no pin moves.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::{Value, json};
@@ -463,6 +465,85 @@ fn ls_remote(url: &str) -> Result<Refs, String> {
     .map(|out| Refs::parse(&out))
 }
 
+/// OpenPeppol keeps QA branches after merging them. Only announce a branch
+/// if it contains commits outside the pinned release. If history is unavailable,
+/// report the uncertainty alongside any independent tag or release-note findings.
+fn compare_history(
+    repo: &Repo,
+    mut refs: Refs,
+    notes: Option<&Result<Listed, String>>,
+    held: impl FnOnce(&str, &[&str]) -> Result<BTreeSet<String>, String>,
+) -> Vec<Finding> {
+    let mut unread = None;
+    if matches!(repo.channel, Channel::PeppolQa { .. }) {
+        let (Ref::Tag { commit: pin, .. } | Ref::Commit { sha: pin, .. }) = repo.reference;
+        let staged = refs.heads.iter().filter(|(head, _)| is_qa_branch(head));
+        let staged: Vec<&str> = staged.map(|(_, sha)| sha.as_str()).collect();
+        if !staged.is_empty() {
+            let held = held(pin, &staged);
+            refs.heads.retain(|head, sha| {
+                !is_qa_branch(head) || held.as_ref().is_ok_and(|held| !held.contains(sha))
+            });
+            unread = held.err().map(|e| {
+                finding(
+                    State::Unknown,
+                    format!("whether the pin holds the QA branches: {e}"),
+                )
+            });
+        }
+    }
+    let mut out = compare_repo(repo, &refs, notes);
+    out.extend(unread);
+    out
+}
+
+/// A Git hook can export paths that override `git -C` in the scratch repository.
+fn scratch_git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let mut git = Command::new("git");
+    for name in [
+        "GIT_DIR",
+        "GIT_COMMON_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+    ] {
+        git.env_remove(name);
+    }
+    git.env("GIT_TERMINAL_PROMPT", "0").arg("-C").arg(dir);
+    fetch::run(git.args(args))
+}
+
+/// Return the heads reachable from the pin. Ask Git for commits without trees.
+fn held_by(url: &str, pin: &str, heads: &[&str]) -> Result<BTreeSet<String>, String> {
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "en16931-watch-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Relaxed)
+    ));
+    // Not `create_dir_all`: a directory that is already there is not this one's to remove.
+    std::fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let git = |args: &[&str]| scratch_git(&dir, args);
+    let read = || {
+        git(&["init", "--quiet", "--bare"])?;
+        let mut fetch = vec!["fetch", "--quiet", "--no-tags", "--filter=tree:0", url, pin];
+        fetch.extend(heads);
+        git(&fetch)?;
+        let mut held = BTreeSet::new();
+        for head in heads {
+            // The commits of `head` that `pin` lacks.
+            if git(&["rev-list", "--count", head, &format!("^{pin}")])? == "0" {
+                held.insert((*head).to_owned());
+            }
+        }
+        Ok(held)
+    };
+    let held = read();
+    let _ = std::fs::remove_dir_all(&dir);
+    held
+}
+
 fn curl(url: &str) -> Result<Vec<u8>, String> {
     let out = Command::new("curl")
         .args([
@@ -535,7 +616,9 @@ fn observe_repo(repo: &Repo) -> SourceReport {
         _ => None,
     };
     let findings = match ls_remote(repo.url) {
-        Ok(refs) => compare_repo(repo, &refs, notes.as_ref()),
+        Ok(refs) => compare_history(repo, refs, notes.as_ref(), |pin, staged| {
+            held_by(repo.url, pin, staged)
+        }),
         Err(e) => {
             let mut f = vec![finding(State::Unknown, format!("`git ls-remote`: {e}"))];
             if let Some(Err(e)) = notes {
@@ -834,25 +917,88 @@ b436fc4bf0 refs/tags/v2026-08-31
         }
     }
 
-    /// Today's pins against today's refs: Peppol is current while the notes
-    /// list 3.1.0, the tag names the pinned commit and no QA branch exists.
+    /// A merged QA branch can move on to stage another release.
     #[test]
     fn todays_peppol_pin_is_current() {
         let peppol = &fetch::REPOS[1];
         assert_eq!(peppol.name, "peppol-bis-invoice-3");
         let (tag, commit) = pinned(peppol);
-        let refs = Refs::parse(&format!(
-            "261c458474 refs/tags/v3.0.20\n{commit} refs/tags/{tag}\n\
-             bd9f24ed25 refs/heads/selfbilling-2026-Q2-QA\n"
-        ));
-        assert!(
-            compare_repo(
-                peppol,
-                &refs,
-                Some(&Ok((vec![3, 1, 0], "3.1.0".to_owned())))
-            )
-            .is_empty()
+        let merged = ["806866bd2b", "3f1db8cf98", "7f776f34e8"];
+        let notes = Ok((vec![3, 1, 0], "3.1.0".to_owned()));
+        // The head of the last QA branch, a further ref, and what the pin holds.
+        let findings = |last: &str, more: &str, held: Result<BTreeSet<String>, String>| {
+            let refs = Refs::parse(&format!(
+                "261c458474 refs/tags/v3.0.20\n{commit} refs/tags/{tag}\n\
+                 806866bd2b refs/heads/2026-Q2-QA2\n3f1db8cf98 refs/heads/2026-Q4-QA1\n\
+                 {last} refs/heads/2026-Q4-QA2\n\
+                 bd9f24ed25 refs/heads/selfbilling-2026-Q2-QA\n{more}"
+            ));
+            compare_history(peppol, refs, Some(&notes), |pin, staged| {
+                assert_eq!(pin, commit);
+                assert_eq!(staged, ["806866bd2b", "3f1db8cf98", last]);
+                held
+            })
+        };
+        let held = || Ok(merged.map(str::to_owned).into());
+        assert_eq!(findings("7f776f34e8", "", held()), []);
+
+        // The branch moves on: a next release is being staged.
+        assert_eq!(
+            texts(&findings("0123456789", "", held())),
+            [(
+                State::Announced,
+                "QA branch `2026-Q4-QA2` (0123456) stages a release: announced, not released"
+            )]
         );
+
+        // An unreadable history must not hide a newer release tag.
+        let unread = (
+            State::Unknown,
+            "whether the pin holds the QA branches: no network",
+        );
+        let no_network = || Err("no network".to_owned());
+        assert_eq!(texts(&findings("7f776f34e8", "", no_network())), [unread]);
+        assert_eq!(
+            texts(&findings(
+                "7f776f34e8",
+                "4567890123 refs/tags/3.1.1\n",
+                no_network()
+            )),
+            [(State::Released, "release tag `3.1.1` (4567890)"), unread]
+        );
+    }
+
+    /// A branch merged into the pin is held by it, and so is the pin itself; one
+    /// with a commit of its own is not. What cannot be read is an error.
+    #[test]
+    fn the_pin_holds_a_branch_merged_into_it() {
+        let dir = std::env::temp_dir().join(format!("en16931-held-by-{}", std::process::id()));
+        std::fs::create_dir(&dir).expect("scratch repository");
+        let git = |args: &[&str]| {
+            let as_nobody = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+            let unsigned = ["-c", "commit.gpgsign=false"];
+            scratch_git(&dir, &[&as_nobody[..], &unsigned, args].concat()).expect("git")
+        };
+        let commit = |message: &str| {
+            git(&["commit", "--quiet", "--allow-empty", "-m", message]);
+            git(&["rev-parse", "HEAD"])
+        };
+        git(&["init", "--quiet"]);
+        commit("base");
+        git(&["branch", "-M", "main"]);
+        git(&["checkout", "--quiet", "-b", "qa1"]);
+        let merged = commit("staged");
+        git(&["checkout", "--quiet", "main"]);
+        git(&["merge", "--quiet", "--no-ff", "-m", "release", "qa1"]);
+        let pin = git(&["rev-parse", "HEAD"]);
+        git(&["checkout", "--quiet", "-b", "qa2"]);
+        let ahead = commit("next");
+
+        let url = dir.to_str().expect("UTF-8 path");
+        let held = held_by(url, &pin, &[&merged, &pin, &ahead]).expect("read");
+        assert_eq!(held, BTreeSet::from([merged, pin.clone()]));
+        assert!(held_by(url, &pin, &["0123456789012345678901234567890123456789"]).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A tag that names another commit than the pin is reported as
