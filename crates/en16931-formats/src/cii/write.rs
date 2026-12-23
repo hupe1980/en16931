@@ -689,8 +689,7 @@ fn settlement(x: &mut Xml, inv: &Invoice, ccy: &str, flavour: Flavour) {
             Flavour::D16b => inv.preceding_invoices.len().min(1),
             Flavour::FacturX => inv.preceding_invoices.len(),
         };
-        let (kept, rest) = inv.preceding_invoices.split_at(written);
-        for p in kept {
+        for p in &inv.preceding_invoices[..written] {
             x.group("ram:InvoiceReferencedDocument", |x| {
                 x.leaf("ram:IssuerAssignedID", &[], p.reference.as_str());
                 if let Some(d) = p.issue_date {
@@ -698,7 +697,7 @@ fn settlement(x: &mut Xml, inv: &Invoice, ccy: &str, flavour: Flavour) {
                 }
             });
         }
-        for (i, r) in rest.iter().enumerate() {
+        for (i, r) in inv.preceding_invoices.iter().enumerate().skip(written) {
             x.note(
                 Entry::new(
                     Kind::Dropped,
@@ -1150,10 +1149,18 @@ mod tests {
         let lost: Vec<_> = out
             .entries
             .iter()
-            .filter(|d| d.term.as_deref().is_some_and(|t| t.starts_with("BG-3")))
-            .map(|d| d.value.as_deref().unwrap_or_default())
+            .filter_map(|d| {
+                let term = d.term.as_deref().filter(|t| t.starts_with("BG-3"))?;
+                Some((term, d.value.as_deref().unwrap_or_default()))
+            })
             .collect();
-        assert_eq!(lost, ["INV-2", "INV-3"], "{:?}", out.entries);
+        // Each by its own index in the model, from zero: `BG-3[0]` is the one written.
+        assert_eq!(
+            lost,
+            [("BG-3[1]", "INV-2"), ("BG-3[2]", "INV-3")],
+            "{:?}",
+            out.entries
+        );
     }
 
     /// BT-7 sits in a `udt:DateType`, whose child is `udt:DateString`.
