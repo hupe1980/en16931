@@ -14,6 +14,11 @@ Before 1.0, a minor release may break; every break is listed here.
 
 ## [Unreleased]
 
+### Tests
+
+- Split schema validation into smaller `xmllint` commands to respect the Windows
+  command-line limit.
+
 ## [0.15.0] — 2026-12-23
 
 The authorities' own validators decide: the test suite runs KoSIT's validator and
