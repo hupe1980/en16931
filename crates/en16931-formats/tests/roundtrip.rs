@@ -1372,3 +1372,40 @@ fn the_vat_total_currency_is_compared_trimmed() {
         assert_eq!(back.invoice.totals.vat_total_accounting, None, "{syntax:?}");
     }
 }
+
+/// An item attribute's entry names its line, as `BR-54`'s finding does.
+#[cfg(all(feature = "ubl", feature = "cii"))]
+#[test]
+fn an_incomplete_item_attribute_names_its_line() {
+    use en16931_formats::Syntax;
+    let mut inv = common::maximal();
+    let mut second = inv.lines[0].clone();
+    second.item.attributes = vec![
+        en16931::invoice::ItemAttribute {
+            name: None,
+            value: Some("rot".to_owned()),
+        },
+        en16931::invoice::ItemAttribute {
+            name: Some("Gewicht".to_owned()),
+            value: None,
+        },
+    ];
+    inv.lines.push(second);
+    let line = inv.lines.len() - 1;
+    for syntax in [Syntax::Ubl, Syntax::Cii] {
+        let terms: Vec<_> = write(&inv, syntax)
+            .entries
+            .iter()
+            .filter_map(|e| e.term.clone())
+            .filter(|t| t.contains("BT-160") || t.contains("BT-161"))
+            .collect();
+        assert_eq!(
+            terms,
+            [
+                format!("BG-25[{line}]/BG-32[0]/BT-160"),
+                format!("BG-25[{line}]/BG-32[1]/BT-161")
+            ],
+            "{syntax}"
+        );
+    }
+}

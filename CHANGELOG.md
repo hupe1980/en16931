@@ -14,6 +14,11 @@ Before 1.0, a minor release may break; every break is listed here.
 
 ## [Unreleased]
 
+### Fixed
+
+- A writer's entry for an incomplete item attribute names its line:
+  `BG-25[1]/BG-32[0]/BT-161`, where it said `BG-32[0]/BT-161`.
+
 ## [0.15.0] — 2026-12-23
 
 The authorities' own validators decide: the test suite runs KoSIT's validator and
