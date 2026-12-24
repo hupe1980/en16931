@@ -29,7 +29,8 @@ const ERROR: u8 = 2;
 
 const EXIT_STATUS: &str = "\
 0  yes: every document is accepted; the two are identical; the command did its work
-1  no: a document is rejected or undefined; the two differ; not converted or embedded
+1  no: a document is rejected or undefined; the two differ; not converted or embedded;
+   the categories may not share an invoice
 2  a file could not be read (the others are still reported), or the command was misused";
 
 #[derive(Parser)]
@@ -578,6 +579,11 @@ fn unknown_rule(query: &str) -> String {
             "no rule called {query:?}: since CEN 1.3.17 the IGIC rules are BR-IG-*, the IPSI \
              rules BR-IP-*"
         );
+    }
+    // The ids searched are the profiles'. A syntax rule's typo would be answered
+    // with an unrelated one.
+    if ["UBL", "CII", "PEPPOL"].iter().any(|p| old.starts_with(p)) {
+        return format!("no rule or restriction called {query:?}");
     }
     // clap's own did-you-mean, over the ids instead of a flag's values.
     let ids = output::every_profile().flat_map(Profile::check_ids);

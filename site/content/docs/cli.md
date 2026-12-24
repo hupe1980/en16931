@@ -155,7 +155,8 @@ declaration, the recommendation and its reasons, the findings, and the report
 as required nested in `required`; read it with `en16931::report::Report`.
 **SVRL** is one XML document: an `svrl:schematron-output`, or for several
 reports a `<reports>` root with one per report, whose `file` and `role`
-(`as declared`, `as required`) say which. A fatal or warning layer entry is an `svrl:failed-assert` with an id in this crate's namespace
+(`as declared`, `as required`) say which. A fatal or warning layer entry is an
+`svrl:failed-assert` with an id in this crate's namespace
 (`en16931:schema:duplicate`), an unmapped element an `svrl:successful-report`,
 and the findings follow unchanged.
 
@@ -357,7 +358,8 @@ en16931 rules --format json > new.json && diff old.json new.json
 nine, at its severities; its total equals the CHECKS column of `profiles` and a
 report's `rule(s) checked`, restrictions included, such as the twelve `BR-DE-*`
 narrowings. A restriction is marked `profile` in the SOURCE column and
-carries `"restriction": "mandatory" | "not-used" | "code-values"` in the JSON.
+carries `"restriction": "mandatory" | "not-used" | "code-values"` in the JSON, and
+`"restricts"`, the term or group it narrows.
 
 The same rule at two severities:
 

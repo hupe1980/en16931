@@ -689,6 +689,7 @@ pub fn catalogue(
                     });
                     if let Err(restriction) = r.of {
                         row["restriction"] = restriction_kind(restriction).into();
+                        row["restricts"] = restriction.term().label().into();
                     }
                     row
                 })

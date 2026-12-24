@@ -29,8 +29,12 @@ fn cited() -> BTreeSet<String> {
     out
 }
 
-/// `UBL-SR-01`, `BR-FXEXT-BR-54-1` — and not the prefix `CII-DT-`.
+/// `UBL-SR-01`, `BR-DE-25-b` — and not the prefix `CII-DT-`.
 fn is_id(s: &str) -> bool {
+    let s = s
+        .strip_suffix("-a")
+        .or_else(|| s.strip_suffix("-b"))
+        .unwrap_or(s);
     ["BR-", "UBL-", "CII-", "PEPPOL-", "FX-", "EN-"]
         .iter()
         .any(|p| s.starts_with(p))

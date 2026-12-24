@@ -709,6 +709,13 @@ fn explain_resolves_rules_restrictions_and_every_spelling() {
         .assert()
         .code(2)
         .stderr(contains("no rule or restriction"));
+
+    // The rule exists under another spelling; an unrelated id is no help.
+    cli()
+        .args(["explain", "UBL-CR001"])
+        .assert()
+        .code(2)
+        .stderr(contains("no rule").and(contains("did you mean").not()));
 }
 
 #[test]
