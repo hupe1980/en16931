@@ -95,7 +95,7 @@ en16931 generate zsh                           # shell completions, or `man`
 ```
 
 Exit `0` accepted, `1` rejected or undefined, `2` a file that could not be
-opened. See [the command line](https://hupe1980.github.io/en16931/docs/cli/).
+read. See [the command line](https://hupe1980.github.io/en16931/docs/cli/).
 
 ## Development
 

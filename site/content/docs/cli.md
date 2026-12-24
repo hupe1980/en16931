@@ -46,10 +46,11 @@ cargo install en16931-cli      # the binary is `en16931`
 |---|---|
 | `0` | every document is **accepted** |
 | `1` | a document is **rejected** — invalid, not an invoice at all, or declaring a BT-24 no profile matches — or **undefined**: ZUGFeRD MINIMUM / BASIC WL, lawful and not an EN 16931 invoice |
-| `2` | a file could not be opened, or the command was misused |
+| `2` | a file could not be read, or the command was misused |
 
-Bytes that are not an invoice are a *rejection*, as KoSIT answers; a path that
-does not exist is `2`.
+Bytes that are not an invoice are a *rejection*, as KoSIT answers. A path that
+cannot be read is named on stderr, every other document is still reported, and
+the exit code is `2`, which outranks `1`.
 
 ```sh
 en16931 validate out/*.xml --quiet || exit 1
@@ -139,7 +140,9 @@ the reader set aside is silent.
 
 `--relevel` and `--without` are a receiver's deviations — KoSIT's
 `customLevel`, and a rule not run at all. Both are recorded on the report and
-printed in every output format, and neither can yield a proof.
+printed in every output format, and neither can yield a proof. They take the ids
+`en16931 rules` lists, in any case and padding; another id is refused with the
+closest one.
 
 `--strict` is **off** by default. KoSIT reports `BR-CL-23` at warning because
 CEN's unit-code table lags UN/ECE's, so a strict build fails on invoices Germany
@@ -150,8 +153,9 @@ accepts — see
 per document, carrying the layers and their entries, the identity, the
 declaration, the recommendation and its reasons, the findings, and the report
 as required nested in `required`; read it with `en16931::report::Report`.
-**SVRL** is one `svrl:schematron-output` per report: a fatal or warning layer
-entry is an `svrl:failed-assert` with an id in this crate's namespace
+**SVRL** is one XML document: an `svrl:schematron-output`, or for several
+reports a `<reports>` root with one per report, whose `file` and `role`
+(`as declared`, `as required`) say which. A fatal or warning layer entry is an `svrl:failed-assert` with an id in this crate's namespace
 (`en16931:schema:duplicate`), an unmapped element an `svrl:successful-report`,
 and the findings follow unchanged.
 
@@ -184,7 +188,7 @@ Otherwise an invalid invoice is converted, and stderr says it is invalid.
 ### `diff`
 
 ```sh
-en16931 diff LEFT RIGHT [--format text|json|svrl]
+en16931 diff LEFT RIGHT [--format text|json]
 ```
 
 Compares two documents **as invoices, not as XML**: both are read into the
@@ -258,12 +262,13 @@ printed), the profile has no ZUGFeRD carrier, or the PDF was refused, naming why
 ### `inspect`
 
 ```sh
-en16931 inspect INVOICE... [--format text|json|svrl]
+en16931 inspect INVOICE... [--format text|json]
 ```
 
 Describes the file without a verdict: syntax, declared BT-24 and what it
 classifies as *here*, the parties, the totals, and everything the reader had to
-say. Its JSON is the report shape with no rules run.
+say. Its JSON is the report shape with no rules run. Exit `2` when a file could
+not be read; the others are still described.
 
 ```console
 $ en16931 inspect minimum.pdf
@@ -309,16 +314,15 @@ Codes are case-sensitive; `BR-CL-17` compares them literally.
 ### `explain`, `rules` and `profiles`
 
 ```sh
-en16931 explain BR-CO-14        # or br-co-14, or BR-CO-3
+en16931 explain BR-CO-14        # or br-co-14; UBL-SR-43 and CII-DT-097 too
 en16931 profiles
 en16931 rules [-p <profile>] [--term BT-117] [--format text|json]
 ```
 
-`explain` resolves rule ids up to zero-padding and case. It does not map one
-rule family onto another: the IGIC and IPSI rules are `BR-IG-*` and `BR-IP-*`,
-CEN's ids since 1.3.17 (`BR-AF-*` / `BR-AG-*` before). It also explains
-**profile restrictions**, which are data rather than predicates and appear in
-reports under their own ids.
+`explain` knows every rule id a report can print, up to zero-padding and case:
+business rules, **profile restrictions**, and the syntax rules an entry cites.
+It does not map one rule family onto another: the IGIC and IPSI rules are
+`BR-IG-*` and `BR-IP-*`, CEN's ids since 1.3.17 (`BR-AF-*` / `BR-AG-*` before).
 
 It says which profiles run the check and at what severity — the answer to
 *"why did my validator not object to this?"* — and where an id names two
@@ -341,20 +345,19 @@ against — CEN's, KoSIT's Schematron, KoSIT's validator configuration and
 OpenPeppol's. Every report carries the same list per profile, so `BR-DE-15` is
 attributed to KoSIT's release, not CEN's `validation-1.3.17`.
 
-`rules` prints the whole catalogue, derived from the registry the validator
-runs. Diff it across versions:
+`rules` prints every rule and restriction, from the registry the validator runs.
+The JSON is one object: the edition, the artefact release and the array `rules`.
+Diff it across versions:
 
 ```sh
 en16931 rules --format json > new.json && diff old.json new.json
 ```
 
-`rules --profile <name>` lists **every check that profile declares**, rules and
-§7.3.2 restrictions alike; its total equals the CHECKS column of `profiles` and
-a report's `rule(s) checked` — restrictions included, such as the twelve
-`BR-DE-*` narrowings. A restriction is marked `profile` in the SOURCE column and
-carries `"restriction": "mandatory" | "not-used" | "code-values"` in the JSON;
-its wording is this crate's rendering of a narrowing, not an authority's
-sentence.
+`rules --profile <name>` lists exactly the checks that profile runs — any of the
+nine, at its severities; its total equals the CHECKS column of `profiles` and a
+report's `rule(s) checked`, restrictions included, such as the twelve `BR-DE-*`
+narrowings. A restriction is marked `profile` in the SOURCE column and
+carries `"restriction": "mandatory" | "not-used" | "code-values"` in the JSON.
 
 The same rule at two severities:
 
@@ -374,7 +377,8 @@ en16931 generate man  > /usr/share/man/man1/en16931.1
 ```
 
 `bash`, `zsh`, `fish`, `powershell`, `elvish` and `man`, generated from the
-argument definitions the binary parses.
+argument definitions the binary parses. The man page is one page with every
+command's options and the exit codes.
 
 ## Output formats
 

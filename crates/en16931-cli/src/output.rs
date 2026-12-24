@@ -9,17 +9,25 @@ use std::path::PathBuf;
 
 use en16931::validation::profile::{Profile, Restriction};
 use en16931::validation::{Rule, Source};
-use en16931_formats::{Received, Recommendation};
+use en16931_formats::{Received, Recommendation, SyntaxRule};
 
 use crate::input::Loaded;
-use crate::{CatalogueFormat, Format};
+use crate::{Format, ReportFormat};
+
+/// Every profile a document can be checked under.
+pub fn every_profile() -> impl Iterator<Item = &'static Profile> {
+    en16931::profiles::ALL
+        .iter()
+        .chain(en16931::profiles::ZUGFERD)
+        .copied()
+}
 
 /// Print received documents in the requested shape.
-pub fn validation(o: &mut String, results: &[(PathBuf, Received)], format: Format) {
+pub fn validation(o: &mut String, results: &[(PathBuf, Received)], format: ReportFormat) {
     match format {
-        Format::Text => validation_text(o, results),
-        Format::Json => validation_json(o, results),
-        Format::Svrl => validation_svrl(o, results),
+        ReportFormat::Text => validation_text(o, results),
+        ReportFormat::Json => validation_json(o, results),
+        ReportFormat::Svrl => validation_svrl(o, results),
     }
 }
 
@@ -49,48 +57,32 @@ fn validation_text(o: &mut String, results: &[(PathBuf, Received)]) {
     }
 }
 
-/// The interchange shape of one received document, naming its file.
-fn interchange(source: &std::path::Path, received: &Received) -> en16931::report::Report {
-    let mut report = received.to_interchange();
-    report.source = Some(source.display().to_string());
-    if let Some(required) = report.required.as_deref_mut() {
-        required.source.clone_from(&report.source);
-    }
-    report
+/// The interchange shape of each received document, naming its file.
+fn interchange(results: &[(PathBuf, Received)]) -> Vec<en16931::report::Report> {
+    results
+        .iter()
+        .map(|(source, received)| {
+            let mut report = received.to_interchange();
+            report.source = Some(source.display().to_string());
+            if let Some(required) = report.required.as_deref_mut() {
+                required.source.clone_from(&report.source);
+            }
+            report
+        })
+        .collect()
 }
 
 fn validation_json(o: &mut String, results: &[(PathBuf, Received)]) {
     // Always an array, even for one document.
-    let reports: Vec<_> = results
-        .iter()
-        .map(|(source, received)| interchange(source, received))
-        .collect();
     let _ = writeln!(
         o,
         "{}",
-        serde_json::to_string_pretty(&reports).expect("a report serialises")
+        serde_json::to_string_pretty(&interchange(results)).expect("a report serialises")
     );
 }
 
 fn validation_svrl(o: &mut String, results: &[(PathBuf, Received)]) {
-    // One `schematron-output` per report; with several, each is preceded by
-    // a comment naming it.
-    let reports: Vec<_> = results
-        .iter()
-        .map(|(source, received)| interchange(source, received))
-        .collect();
-    let several = reports.len() > 1 || reports.iter().any(|r| r.required.is_some());
-    for report in &reports {
-        for (r, label) in std::iter::once((report, "as declared"))
-            .chain(report.required.as_deref().map(|r| (r, "as required")))
-        {
-            if several {
-                let name = r.source.as_deref().unwrap_or("-").replace("--", "-");
-                let _ = writeln!(o, "<!-- {name} {label} -->");
-            }
-            let _ = write!(o, "{}", en16931::svrl::to_svrl(r));
-        }
-    }
+    o.push_str(&en16931::svrl::reports_to_svrl(&interchange(results)));
 }
 
 // ── inspect ──────────────────────────────────────────────────────────────────
@@ -173,18 +165,16 @@ pub fn inspect_json(o: &mut String, docs: &[Loaded]) {
 
 // ── explain ──────────────────────────────────────────────────────────────────
 
+/// The profiles that run a check, and at what severity.
+fn run_by(id: &str) -> Vec<(&'static str, en16931::Severity)> {
+    every_profile()
+        .filter_map(|p| Some((p.id, p.severity_of(id)?)))
+        .collect()
+}
+
 /// One rule, with its provenance and the terms it touches.
 pub fn rule(o: &mut String, r: &'static Rule) {
-    // Which profiles run it, and at what severity.
-    let carried: Vec<(&'static str, en16931::Severity)> = en16931::profiles::ALL
-        .iter()
-        .filter_map(|p| {
-            let level = p.severity_of(r.id.as_str())?;
-            p.check_ids()
-                .any(|id| r.id.matches(id))
-                .then_some((p.id, level))
-        })
-        .collect();
+    let carried = run_by(r.id.as_str());
 
     // Severity can differ by profile (`PEPPOL-EN16931-R120` is fatal in Peppol,
     // a warning in XRechnung); then the `run by` line carries each profile's.
@@ -241,20 +231,15 @@ pub fn restriction(o: &mut String, profile: &'static Profile, r: &'static Restri
     let _ = writeln!(o, "{}  [restriction]  {}", r.id(), profile.id);
     let _ = writeln!(o, "\n  {}", r.text());
     let _ = writeln!(o, "\n  {kind}");
-    let _ = writeln!(o, "  term: {:?}", r.term());
+    let _ = writeln!(o, "  term: {}", r.term().label());
     if let Restriction::CodeValues { allowed, .. } = r {
         let _ = writeln!(o, "  allowed: {}", allowed.join(", "));
     }
     // Which profiles run it, and at what severity. A restriction is fatal
     // unless an authority's published `flag` lowers it (`BR-DE-17` is a warning).
-    let carried: Vec<String> = en16931::profiles::ALL
+    let carried: Vec<String> = run_by(r.id())
         .iter()
-        .filter_map(|p| {
-            let level = p.severity_of(r.id())?;
-            p.check_ids()
-                .any(|id| en16931::validation::RuleId::new(id).matches(r.id()))
-                .then(|| format!("{} ({level})", p.id))
-        })
+        .map(|(id, level)| format!("{id} ({level})"))
         .collect();
     if !carried.is_empty() {
         let _ = writeln!(o, "  run by: {}", carried.join(", "));
@@ -263,6 +248,23 @@ pub fn restriction(o: &mut String, profile: &'static Profile, r: &'static Restri
         o,
         "\n  A restriction is data, not code — see EN 16931-1 §7.3.2 and \
          `en16931::validation::profile::Restriction`."
+    );
+}
+
+/// One rule of a syntax binding, which the reader or writer applies.
+pub fn syntax_rule(o: &mut String, r: &SyntaxRule) {
+    let _ = writeln!(
+        o,
+        "{}  [{}]  a rule of the syntax binding",
+        r.id, r.severity
+    );
+    let _ = writeln!(o);
+    for line in wrap(&r.text, 88) {
+        let _ = writeln!(o, "  {line}");
+    }
+    let _ = writeln!(
+        o,
+        "\n  reported in the syntax or schema layer; no profile lists it"
     );
 }
 
@@ -524,7 +526,7 @@ pub fn profiles(o: &mut String) {
 
     // The artefact releases these profiles were verified against, deduplicated.
     let mut seen: Vec<&en16931::validation::profile::ArtefactRef> = Vec::new();
-    for p in (en16931::profiles::ALL.iter()).chain(en16931::profiles::ZUGFERD) {
+    for p in every_profile() {
         for a in p.artefacts {
             if !seen
                 .iter()
@@ -579,108 +581,118 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 
 // ── the rule catalogue ───────────────────────────────────────────────────────
 
-/// Every rule the build ships, optionally narrowed to a profile or a term,
-/// derived from the registry.
+/// One line of the catalogue.
+struct Row {
+    id: &'static str,
+    severity: en16931::Severity,
+    text: &'static str,
+    /// The rule or restriction behind it.
+    of: Result<&'static Rule, &'static Restriction>,
+}
+
+/// The checks `profile` runs, at its severities; without one, every rule at its
+/// own severity and every restriction at its profile's.
 ///
-/// With a profile, its §7.3.2 restrictions (`BR-DE-3`, …) are listed after the
-/// rules: source `profile` in text, a `restriction` kind in JSON.
+/// An id published at two severities (`PEPPOL-EN16931-R120`) has two rows.
+fn rows(profile: Option<&'static Profile>) -> Vec<Row> {
+    let rules: Vec<&'static Rule> = match profile {
+        Some(p) => p.rules().collect(),
+        None => en16931::validation::rules::all().collect(),
+    };
+    let rules = rules.into_iter().map(|r| Row {
+        id: r.id.as_str(),
+        severity: profile
+            .and_then(|p| p.severity_of(r.id.as_str()))
+            .unwrap_or(r.severity),
+        text: r.text,
+        of: Ok(r),
+    });
+    let restrictions = every_profile()
+        .filter(|p| profile.is_none_or(|only| core::ptr::eq(only, *p)))
+        .flat_map(|p| {
+            p.restrictions.iter().map(|r| Row {
+                id: r.id(),
+                severity: p.severity_of(r.id()).unwrap_or(en16931::Severity::Fatal),
+                text: r.text(),
+                of: Err(r),
+            })
+        });
+    let mut seen = std::collections::BTreeSet::new();
+    rules
+        .chain(restrictions)
+        .filter(|r| seen.insert((r.id, r.severity, r.text)))
+        .collect()
+}
+
+/// The rules and restrictions the build ships, optionally narrowed to a profile
+/// or a term.
 pub fn catalogue(
     o: &mut String,
     profile: Option<&'static Profile>,
     term: Option<en16931::BtId>,
-    format: CatalogueFormat,
+    format: Format,
 ) {
-    // Without a profile: the union across profiles, deduplicated on
-    // `(id, severity, text)` so both `PEPPOL-EN16931-R120` variants (fatal in
-    // Peppol, warning in XRechnung) are kept.
-    let candidates: Vec<&'static Rule> = match profile {
-        Some(p) => en16931::validation::rules::CORE
-            .iter()
-            .copied()
-            .chain(p.extra_rules.iter().copied())
-            .collect(),
-        None => en16931::validation::rules::all().collect(),
-    };
-    let mut seen = std::collections::BTreeSet::new();
-    let rules: Vec<&'static Rule> = candidates
-        .into_iter()
-        .filter(|r| term.is_none_or(|t| r.terms.contains(&t)))
-        .filter(|r| seen.insert((r.id.as_str(), r.severity, r.text)))
-        .collect();
-    // The profile's narrowings, filtered by the same `--term` as the rules.
-    let restrictions: Vec<&'static Restriction> = profile
-        .into_iter()
-        .flat_map(|p| p.restrictions.iter())
-        .filter(|r| term.is_none_or(|t| r.term().term == t))
-        .collect();
-
+    let mut rows = rows(profile);
+    rows.retain(|row| {
+        term.is_none_or(|t| match row.of {
+            Ok(rule) => rule.terms.contains(&t),
+            Err(restriction) => restriction.term().term == t,
+        })
+    });
     match format {
-        CatalogueFormat::Text => {
+        Format::Text => {
             let _ = writeln!(o, "{:<26} {:<12} {:<18} TEXT", "RULE", "SEVERITY", "SOURCE");
-            for r in &rules {
-                let severity = profile
-                    .and_then(|p| p.severity_of(r.id.as_str()))
-                    .unwrap_or(r.severity);
-                let _ = writeln!(
-                    o,
-                    "{:<26} {severity:<12} {:<18} {}",
-                    r.id.as_str(),
-                    short_source(r.source),
-                    first_sentence(r.text),
-                );
+            for r in &rows {
+                let (source, text) = match r.of {
+                    Ok(rule) => (short_source(rule.source), first_sentence(r.text)),
+                    Err(_) => ("profile", r.text.to_owned()),
+                };
+                let _ = writeln!(o, "{:<26} {:<12} {source:<18} {text}", r.id, r.severity);
             }
-            for r in &restrictions {
-                let _ = writeln!(
-                    o,
-                    "{:<26} {:<12} {:<18} {}",
-                    r.id(),
-                    restriction_severity(profile, r).to_string(),
-                    "profile",
-                    r.text().to_owned(),
-                );
-            }
+            // Ids, not rows: what `profiles`, a report and the documentation count.
+            let count = |rule: bool| {
+                rows.iter()
+                    .filter(|r| r.of.is_ok() == rule)
+                    .map(|r| r.id)
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+            };
+            let (rules, restrictions) = (count(true), count(false));
             let _ = writeln!(
                 o,
-                "\n{} check(s): {} rule(s) and {} restriction(s)",
-                rules.len() + restrictions.len(),
-                rules.len(),
-                restrictions.len()
+                "\n{} check(s): {rules} rule(s) and {restrictions} restriction(s)",
+                rules + restrictions,
             );
             if let Some(p) = profile {
-                let _ = writeln!(
-                    o,
-                    "as {p} runs them. A restriction is data rather than a predicate \
-                     (§7.3.2) — `en16931 explain BR-DE-3` says which kind.",
-                    p = p.id
-                );
+                let _ = writeln!(o, "as {} runs them", p.id);
             }
         }
-        CatalogueFormat::Json => {
-            let mut out: Vec<_> = rules
+        Format::Json => {
+            let rules: Vec<_> = rows
                 .iter()
                 .map(|r| {
-                    let severity = profile
-                        .and_then(|p| p.severity_of(r.id.as_str()))
-                        .unwrap_or(r.severity);
-                    serde_json::json!({
-                        "rule": r.id.as_str(),
-                        "severity": severity.to_string(),
-                        "source": provenance(r.source),
-                        "terms": r.terms.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                    let (source, terms) = match r.of {
+                        Ok(rule) => (provenance(rule.source), rule.terms.to_vec()),
+                        Err(restriction) => (
+                            "a profile narrowing (EN 16931-1 §7.3.2), not a rule",
+                            vec![restriction.term().term],
+                        ),
+                    };
+                    let mut row = serde_json::json!({
+                        "rule": r.id,
+                        "severity": r.severity.to_string(),
+                        "source": source,
+                        // `BtId(0)` stands for a whole group.
+                        "terms": terms.iter().filter(|t| t.0 != 0)
+                            .map(ToString::to_string).collect::<Vec<_>>(),
                         "text": r.text,
-                    })
+                    });
+                    if let Err(restriction) = r.of {
+                        row["restriction"] = restriction_kind(restriction).into();
+                    }
+                    row
                 })
                 .collect();
-            out.extend(restrictions.iter().map(|r| {
-                serde_json::json!({
-                    "rule": r.id(),
-                    "severity": restriction_severity(profile, r).to_string(),
-                    "source": "a profile narrowing (EN 16931-1 §7.3.2), not a rule",
-                    "terms": [r.term().term.to_string()],
-                    "text": r.text().to_owned(),
-                    "restriction": restriction_kind(r),
-                })
-            }));
             let _ = writeln!(
                 o,
                 "{}",
@@ -689,19 +701,12 @@ pub fn catalogue(
                     "artefacts": en16931::ARTEFACT_VERSION,
                     "profile": profile.map(|p| p.id),
                     "attribution": en16931::ATTRIBUTION,
-                    "rules": out,
+                    "rules": rules,
                 }))
                 .expect("the value was just built")
             );
         }
     }
-}
-
-/// The severity `profile` runs a narrowing at. Fatal, unless the profile says otherwise.
-fn restriction_severity(profile: Option<&Profile>, r: &Restriction) -> en16931::Severity {
-    profile
-        .and_then(|p| p.severity_of(r.id()))
-        .unwrap_or(en16931::Severity::Fatal)
 }
 
 /// Which of §7.3.2's narrowings this is, as one stable token.
