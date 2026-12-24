@@ -342,6 +342,37 @@ fn a_lossy_conversion_is_refused_unless_allowed() {
         .stderr(contains("dropped"));
 }
 
+/// The catalogue states a narrowing at the severity its profile runs it at, as
+/// `explain` and a report do: KoSIT flags `BR-DE-17` a warning, `BR-DE-3` fatal.
+#[test]
+fn the_catalogue_states_a_restrictions_severity_in_the_profile() {
+    let text = stdout(&["rules", "--profile", "xrechnung"]);
+    let json: serde_json::Value = serde_json::from_str(&stdout(&[
+        "rules",
+        "--profile",
+        "xrechnung",
+        "--format",
+        "json",
+    ]))
+    .expect("JSON");
+    for (rule, severity) in [
+        ("BR-DE-17", "warning"),
+        ("BR-DE-21", "warning"),
+        ("BR-DE-3", "fatal"),
+    ] {
+        let line = text
+            .lines()
+            .find(|l| l.split_whitespace().next() == Some(rule))
+            .unwrap_or_else(|| panic!("{rule}"));
+        assert_eq!(line.split_whitespace().nth(1), Some(severity), "{line}");
+        let entry = json["rules"]
+            .as_array()
+            .and_then(|rules| rules.iter().find(|r| r["rule"] == rule))
+            .unwrap_or_else(|| panic!("{rule}"));
+        assert_eq!(entry["severity"], severity, "{rule}");
+    }
+}
+
 /// `--relevel` lowers a rule's severity, and the report says so.
 #[test]
 fn a_relevelled_rule_is_recorded() {

@@ -16,6 +16,8 @@ Before 1.0, a minor release may break; every break is listed here.
 
 ### Fixed
 
+- `en16931 rules --profile xrechnung` states `BR-DE-17` and `BR-DE-21` as the
+  warnings they are; it said `fatal` for every restriction.
 - A writer's entry for an incomplete item attribute names its line:
   `BG-25[1]/BG-32[0]/BT-161`, where it said `BG-32[0]/BT-161`.
 - The item classification's list version (BT-158 `@listVersionID`) is read in

@@ -634,8 +634,7 @@ pub fn catalogue(
                     o,
                     "{:<26} {:<12} {:<18} {}",
                     r.id(),
-                    // `Restriction::check` always writes `Fatal`.
-                    "fatal",
+                    restriction_severity(profile, r).to_string(),
                     "profile",
                     r.text().to_owned(),
                 );
@@ -675,7 +674,7 @@ pub fn catalogue(
             out.extend(restrictions.iter().map(|r| {
                 serde_json::json!({
                     "rule": r.id(),
-                    "severity": "fatal",
+                    "severity": restriction_severity(profile, r).to_string(),
                     "source": "a profile narrowing (EN 16931-1 §7.3.2), not a rule",
                     "terms": [r.term().term.to_string()],
                     "text": r.text().to_owned(),
@@ -696,6 +695,13 @@ pub fn catalogue(
             );
         }
     }
+}
+
+/// The severity `profile` runs a narrowing at. Fatal, unless the profile says otherwise.
+fn restriction_severity(profile: Option<&Profile>, r: &Restriction) -> en16931::Severity {
+    profile
+        .and_then(|p| p.severity_of(r.id()))
+        .unwrap_or(en16931::Severity::Fatal)
 }
 
 /// Which of §7.3.2's narrowings this is, as one stable token.
