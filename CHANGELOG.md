@@ -14,6 +14,11 @@ Before 1.0, a minor release may break; every break is listed here.
 
 ## [Unreleased]
 
+### Fixed
+
+- `en16931 rules --profile xrechnung` states `BR-DE-17` and `BR-DE-21` as the
+  warnings they are; it said `fatal` for every restriction.
+
 ## [0.15.0] — 2026-12-23
 
 The authorities' own validators decide: the test suite runs KoSIT's validator and
