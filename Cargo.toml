@@ -30,7 +30,7 @@ en16931-formats = { version = "0.15.0", path = "crates/en16931-formats" }
 
 # Pinned once: two `rust_decimal` versions would mean two incompatible `Decimal` types.
 rust_decimal = { version = "1.43", default-features = false, features = ["std"] }
-roxmltree    = "0.21"
+roxmltree    = "0.21.3"
 thiserror    = "2"
 serde        = { version = "1", features = ["derive"] }
 
