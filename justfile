@@ -66,6 +66,9 @@ features:
     run -p en16931-formats --all-targets
     run -p en16931-formats --all-targets --no-default-features --features cii
     run -p en16931-formats --all-targets --no-default-features
+    run -p en16931-formats --all-targets --features zugferd
+    # en16931-cli — no features of its own.
+    run -p en16931-cli --all-targets
     echo "  every feature combination is clean ✓"
 
 # ── Testing ───────────────────────────────────────────────────────────────────
@@ -86,6 +89,10 @@ test-all:
 [doc("As test-all, but a missing the reference corpus is a failure rather than a skip.")]
 test-artefacts:
     EN16931_REQUIRE_SPEC=1 cargo test --workspace --all-targets --all-features
+
+# The doc tests, every feature enabled. `--all-targets` leaves them out.
+test-doc:
+    cargo test --workspace --doc --all-features
 
 # No default features.
 test-no-features:
@@ -109,6 +116,19 @@ bench:
     cargo bench -p en16931 --all-features
     cargo bench -p en16931-formats --all-features
 
+# Build the benchmarks without running them.
+bench-build:
+    cargo bench -p en16931 -p en16931-formats --no-run --all-features
+
+# Build with the minimum supported Rust version, `rust-version` in Cargo.toml.
+msrv:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    v=$(sed -n 's/^rust-version *= *"\(.*\)"/\1/p' Cargo.toml)
+    rustup toolchain install "$v" --profile minimal --no-self-update
+    cargo "+$v" build --workspace --all-features
+    cargo "+$v" build --workspace --no-default-features
+
 # ── Per-crate guarantees ──────────────────────────────────────────────────────
 #
 # These are the claims a workspace-wide command would quietly destroy. Running
@@ -116,13 +136,13 @@ bench:
 
 # `en16931` must keep building for wasm32 — no I/O, no XML, no PDF.
 #
-# `-p en16931`, never `--workspace`: `en16931-formats` pulls `lopdf`, which does
-# not build for this target and is not meant to. A workspace-wide wasm build
-# would fail for a reason that says nothing about the model crate.
+# `-p`, never `--workspace`: with `zugferd`, `en16931-formats` pulls `lopdf`,
+# which does not build for this target. The syntax bindings alone do.
 [doc("en16931 must keep building for wasm32 — no I/O, no XML, no PDF.")]
 wasm:
     rustup target add wasm32-unknown-unknown
     cargo build -p en16931 --target wasm32-unknown-unknown --no-default-features --features svrl,serde
+    cargo build -p en16931-formats --target wasm32-unknown-unknown --features cii
 
 # Every dependency-graph size the documentation claims, measured. A number
 # repeated in five files is a number nobody rechecks.
@@ -305,9 +325,8 @@ doc-open:
 # reference is rustdoc's job and lives on docs.rs; this is the part that explains
 # *why*, which rustdoc is the wrong shape for.
 #
-# Not part of `just ci`: it needs Zola installed, and a prose change should not
-# have to run the conformance suites to land. `.github/workflows/site.yml` builds
-# and deploys it on its own.
+# `just ci` builds and checks it; `.github/workflows/site.yml` deploys it on its
+# own, so a prose change does not wait for the conformance suites.
 
 # Build the site into site/public.
 site:
@@ -352,6 +371,10 @@ audit:
 deny:
     cargo deny --all-features check
     cargo deny --manifest-path fuzz/Cargo.toml --locked check advisories
+
+# API changes the version number does not announce (needs cargo-semver-checks).
+semver:
+    cargo semver-checks -p en16931 -p en16931-formats
 
 # ── Fuzzing (cargo-fuzz, nightly; `fuzz/` is its own unpublished workspace) ───
 #
@@ -454,6 +477,10 @@ _mutants-check OUTDIR MODE STATUS:
 publish-dry:
     cargo publish --workspace --dry-run
 
-# ── Everything CI runs, locally ───────────────────────────────────────────────
-ci: fmt-check lint features doc test-artefacts test-no-features codegen-check wasm deps tracked pins site-check concepts-check
+# ── What CI runs, locally ─────────────────────────────────────────────────────
+
+# What CI runs, except the fuzz targets (`just fuzz`) and its other platforms and
+# toolchains; `deps`, `tracked` and `concepts-check` run only here.
+[doc("What CI runs, except the fuzz targets.")]
+ci: fmt-check lint features doc test test-artefacts test-doc test-no-features bench-build msrv codegen-check wasm deps audit deny semver tracked pins site-check concepts-check
     @echo "✓ all green"
