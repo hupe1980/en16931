@@ -130,6 +130,10 @@ wasm:
 # `--edges normal` excludes dev and build edges: this is the graph a *consumer*
 # gets. Counts include the crate itself. Raising a limit is a decision — the
 # small graph is why `en16931` reaches `wasm32`.
+#
+# One target, whatever the host: the `zugferd` graph has no `libc` on Windows, so
+# the host's own graph is one crate smaller there. Nothing is built, so the target
+# need not be installed.
 [doc("Every dependency-graph size the documentation claims, measured.")]
 deps:
     #!/usr/bin/env bash
@@ -138,7 +142,8 @@ deps:
     check() {                       # check <label> <expected> <pkg> [flags…]
       local label="$1" want="$2" pkg="$3"; shift 3
       local n
-      n=$(cargo tree -p "$pkg" --edges normal --prefix none "$@" \
+      n=$(cargo tree -p "$pkg" --target x86_64-unknown-linux-gnu \
+              --edges normal --prefix none "$@" \
           | sed 's/ (\*)$//' | sort -u | grep -vc '^$')
       if [ "$n" = "$want" ]; then
         printf '  %-34s %3s ✓\n' "$label" "$n"
