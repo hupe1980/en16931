@@ -1778,12 +1778,8 @@ fn every_case_isolates_its_rule() {
 #[test]
 fn every_finding_is_on_its_rules_terms() {
     let mut wrong = BTreeSet::new();
-    let mut exempt_hit = BTreeSet::new();
     let mut note = |report: &en16931::ValidationReport| {
         for f in report.findings() {
-            if let Some((id, _)) = on_terms::EXEMPT.iter().find(|(id, _)| *id == f.rule) {
-                exempt_hit.insert(*id);
-            }
             if let Some(why) = on_terms::violation(f) {
                 wrong.insert(why);
             }
@@ -1800,11 +1796,6 @@ fn every_finding_is_on_its_rules_terms() {
     for (_, inv) in vatex_cases() {
         note(&profiles::PEPPOL_BIS_3.validate(&inv));
     }
-    let exempt: BTreeSet<&str> = on_terms::EXEMPT.iter().map(|(id, _)| *id).collect();
-    assert_eq!(
-        exempt_hit, exempt,
-        "an exemption no case exercises is stale"
-    );
     assert!(
         wrong.is_empty(),
         "{} findings are off their rule's terms:\n{}",

@@ -71,8 +71,9 @@ represent it:
 
 ```text
 EN 16931 validation (EN 16931-1:2017+A1:2019) — 227 rule(s) checked, 1 finding(s), valid
-  warning      [EN-EXT-01] BT-113 — This invoice carries extension data that the
-  target profile cannot represent. […] In Germany that is a §14c Abs. 1 UStG liability.
+  warning      [EN-EXT-01] BG-X-45 — This invoice carries an extension group that the
+  target profile cannot represent; a document written for that profile leaves it out.
+  [hint: … in Germany that tax is then owed a second time (§14c Abs. 1 UStG) …]
 ```
 
 A warning, because the invoice is lawful. Set an advance's reference and dates

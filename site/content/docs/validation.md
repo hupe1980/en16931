@@ -53,8 +53,10 @@ says which.
 
 - **`EN-CURRENCY-01`** — BT-5 is `XXX`, ISO 4217 for *no currency*. `BR-CL-04`
   accepts it, so without this rule an invoice denominated in nothing validates.
-- **`EN-EXT-01`** — the §14c Abs. 1 UStG hazard: the profile in hand cannot
-  represent extension data the invoice carries, so writing it out would lose it.
+- **`EN-EXT-01`** — the invoice carries an extension group the profile in hand
+  cannot represent, so writing it out would lose it. One warning per group, at
+  the group (`BG-DEX-01`); for advance payments (`BG-X-45`) a hint adds the
+  German [§14c consequence](@/docs/billing.md#advance-payments-and-ss14c-ustg).
 - **`EN-EXT-02`** — a sub-line group keyed to a BG-25 line that does not exist.
 - **`EN-SEPA-01`** — BT-90 is not a SEPA Creditor Identifier (EPC AT-02): its
   length, characters, country or EPC262-08 check digits are wrong. A warning in

@@ -66,6 +66,15 @@ pub enum Group {
     /// ZUGFeRD / Factur-X EXTENDED's lines that group or inform, marked by
     /// BT-X-8 ([`crate::extensions::GroupingLine`]).
     GroupingLine,
+    /// ZUGFeRD / Factur-X EXTENDED's BG-X-45
+    /// ([`crate::extensions::AdvancePayment`]).
+    AdvancePayment,
+    /// The XRechnung Extension's BG-DEX-01
+    /// ([`crate::extensions::SubInvoiceLine`]).
+    SubInvoiceLine,
+    /// The XRechnung Extension's BG-DEX-09
+    /// ([`crate::extensions::ThirdPartyPayment`]).
+    ThirdPartyPayment,
 }
 
 impl Group {
@@ -85,13 +94,33 @@ impl Group {
         Self::Attachment,
         Self::Line,
         Self::GroupingLine,
+        Self::AdvancePayment,
+        Self::SubInvoiceLine,
+        Self::ThirdPartyPayment,
     ];
+
+    /// The name of an extension group, as [`crate::Profile::extensions`] lists
+    /// it; `None` for a group of the core model.
+    #[must_use]
+    pub const fn extension(self) -> Option<&'static str> {
+        match self {
+            Self::GroupingLine => Some(crate::extensions::GROUPING_LINES),
+            Self::AdvancePayment => Some(crate::extensions::ADVANCE_PAYMENTS),
+            Self::SubInvoiceLine => Some(crate::extensions::SUB_INVOICE_LINES),
+            Self::ThirdPartyPayment => Some(crate::extensions::THIRD_PARTY_PAYMENTS),
+            _ => None,
+        }
+    }
 
     /// The BG number, where the group has one.
     #[must_use]
     pub const fn bg(self) -> Option<BgId> {
         Some(match self {
-            Self::Document | Self::GroupingLine => return None,
+            Self::Document
+            | Self::GroupingLine
+            | Self::AdvancePayment
+            | Self::SubInvoiceLine
+            | Self::ThirdPartyPayment => return None,
             Self::Seller => BgId(4),
             Self::Buyer => BgId(7),
             Self::Payee => BgId(10),
@@ -119,6 +148,9 @@ impl Group {
                 | Self::Attachment
                 | Self::Line
                 | Self::GroupingLine
+                | Self::AdvancePayment
+                | Self::SubInvoiceLine
+                | Self::ThirdPartyPayment
         )
     }
 }
@@ -127,7 +159,8 @@ impl Group {
 ///
 /// Renders as `BG-25[2]/BT-151` — group, occurrence, term. Any part may be
 /// absent: a rule about a missing group has no term, and a rule about the header
-/// has no group or index. A grouping line renders as `BT-X-8[0]`.
+/// has no group or index. An extension group renders by its own name: `BT-X-8[0]`,
+/// `BG-X-45`.
 ///
 /// ```
 /// use en16931::bt::{BtId, Group, Path};
@@ -213,9 +246,9 @@ impl Path {
 impl fmt::Display for Path {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut s = String::new();
-        let group = match self.group {
-            Group::GroupingLine => Some("BT-X-8".to_owned()),
-            g => g.bg().map(|bg| bg.to_string()),
+        let group = match self.group.extension() {
+            Some(name) => Some(name.to_owned()),
+            None => self.group.bg().map(|bg| bg.to_string()),
         };
         if let Some(group) = group {
             s.push_str(&group);
@@ -258,6 +291,7 @@ mod tests {
             Path::at_term(Group::GroupingLine, 0, BtId(131)).to_string(),
             "BT-X-8[0]/BT-131"
         );
+        assert_eq!(Path::group(Group::AdvancePayment).to_string(), "BG-X-45");
     }
 
     /// `Group::ALL` lists every variant; the exhaustive `match` breaks the
@@ -279,10 +313,13 @@ mod tests {
                 | Group::VatBreakdown
                 | Group::Attachment
                 | Group::Line
-                | Group::GroupingLine => (),
+                | Group::GroupingLine
+                | Group::AdvancePayment
+                | Group::SubInvoiceLine
+                | Group::ThirdPartyPayment => (),
             }
         }
-        assert_eq!(Group::ALL.len(), 14);
+        assert_eq!(Group::ALL.len(), 17);
         // BG numbers ascend, so the derived `Ord` on `Path` follows the standard.
         let bgs: Vec<_> = Group::ALL.iter().filter_map(|g| g.bg()).collect();
         assert!(bgs.windows(2).all(|w| w[0] < w[1]), "{bgs:?}");
@@ -297,6 +334,9 @@ mod tests {
             Group::Attachment,
             Group::Line,
             Group::GroupingLine,
+            Group::AdvancePayment,
+            Group::SubInvoiceLine,
+            Group::ThirdPartyPayment,
         ];
         for g in Group::ALL {
             assert_eq!(g.repeats(), REPEATING.contains(g), "{g:?}");

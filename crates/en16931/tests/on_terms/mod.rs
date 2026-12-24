@@ -10,20 +10,8 @@
 use en16931::validation::Finding;
 use en16931::validation::rules::{explain, explain_restriction};
 
-/// Rules whose path is deliberately not among their terms, with why.
-pub const EXEMPT: &[(&str, &str)] = &[
-    // `Path` has no form for BG-DEX-09; BG-22 is the group whose BT-115 a
-    // third-party payment adjusts (`BR-DEX-09`).
-    ("BR-DEX-10", "BG-DEX-09 has no path; reported at BG-22"),
-    ("BR-DEX-11", "BG-DEX-09 has no path; reported at BG-22"),
-    ("BR-DEX-12", "BG-DEX-09 has no path; reported at BG-22"),
-];
-
 /// `None` when `f` is on its rule's terms, else what is wrong.
 pub fn violation(f: &Finding) -> Option<String> {
-    if EXEMPT.iter().any(|(id, _)| *id == f.rule) {
-        return None;
-    }
     let Some(rule) = explain(&f.rule) else {
         return explain_restriction(&f.rule)
             .is_none()
@@ -34,7 +22,8 @@ pub fn violation(f: &Finding) -> Option<String> {
             "{} reports {} but declares {:?}",
             f.rule, f.path, rule.terms
         )),
-        None if rule.terms.is_empty() => Some(format!(
+        // An extension group has no `BT-*` term to declare.
+        None if rule.terms.is_empty() && f.path.group.extension().is_none() => Some(format!(
             "{} reports {} and declares no terms",
             f.rule, f.path
         )),
