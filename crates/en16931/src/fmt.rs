@@ -8,8 +8,65 @@
 //! * [`number`] reads precision as a minimum number of fraction digits:
 //!   `{:.4}` on `1190.00` is `1190.0000`, `{:.0}` is still `1190.00`. Round
 //!   with [`rust_decimal::Decimal::round_dp`] if you need to.
+//!
+//! [`Escaped`] is for text that came from a document, in a rendering a person
+//! reads.
 
-use core::fmt;
+use core::fmt::{self, Write as _};
+
+/// Text from outside, safe inside a line of a report: a line feed is written
+/// `\n`, every other control character, line or paragraph separator and
+/// bidirectional control `\u{…}`. Everything else is unchanged.
+///
+/// Without it a document's own text could add a line to the report about it, or
+/// send the terminal a control sequence. JSON and SVRL carry values verbatim.
+///
+/// ```
+/// use en16931::fmt::Escaped;
+///
+/// assert_eq!(Escaped("INV-1\naccept").to_string(), r"INV-1\naccept");
+/// assert_eq!(Escaped("a\u{9b}2J\u{202e}b").to_string(), r"a\u{9b}2J\u{202e}b");
+/// assert_eq!(Escaped("Müller & Söhne").to_string(), "Müller & Söhne");
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct Escaped<T>(pub T);
+
+impl<T: fmt::Display> fmt::Display for Escaped<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(Escaper(f), "{}", self.0)
+    }
+}
+
+struct Escaper<'a, 'b>(&'a mut fmt::Formatter<'b>);
+
+impl fmt::Write for Escaper<'_, '_> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        for part in s.split_inclusive(is_unsafe) {
+            match part.char_indices().next_back() {
+                Some((at, c)) if is_unsafe(c) => {
+                    self.0.write_str(&part[..at])?;
+                    if c == '\n' {
+                        self.0.write_str("\\n")?;
+                    } else {
+                        write!(self.0, "{}", c.escape_unicode())?;
+                    }
+                }
+                _ => self.0.write_str(part)?,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// C0, DEL and C1; U+2028 and U+2029; the characters with Unicode's
+/// `Bidi_Control` property.
+fn is_unsafe(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
+}
 
 /// Write `s` honouring width, fill and alignment, ignoring precision.
 pub fn padded(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
@@ -63,8 +120,37 @@ pub fn number(f: &mut fmt::Formatter<'_>, value: &str) -> fmt::Result {
 
 #[cfg(test)]
 mod tests {
+    use super::Escaped;
     use crate::{Date, InvoiceAmount, Percentage, Quantity, UnitPriceAmount};
     use rust_decimal::dec;
+
+    /// Every class is escaped, up to its edges, and nothing beside them.
+    #[test]
+    fn escaping_covers_controls_separators_and_bidi() {
+        let unsafe_chars = ('\0'..='\u{1f}')
+            .chain('\u{7f}'..='\u{9f}')
+            .chain(['\u{61c}', '\u{200e}', '\u{200f}'])
+            .chain('\u{2028}'..='\u{202e}')
+            .chain('\u{2066}'..='\u{2069}');
+        for c in unsafe_chars {
+            let want = match c {
+                '\n' => r"a\nb".to_owned(),
+                c => format!("a\\u{{{:x}}}b", c as u32),
+            };
+            assert_eq!(Escaped(format!("a{c}b")).to_string(), want);
+        }
+        for clean in [
+            " ",
+            "~",
+            "\u{a0}",
+            "\u{200d}",
+            "\u{2027}",
+            "\u{202f}",
+            "Größe — 1 €",
+        ] {
+            assert_eq!(Escaped(clean).to_string(), clean);
+        }
+    }
 
     /// `{:.n}` is a minimum scale, never a truncation.
     #[test]

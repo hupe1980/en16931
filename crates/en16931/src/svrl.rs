@@ -32,7 +32,7 @@
 
 use core::fmt::Write as _;
 
-use crate::report::{Layer, Report};
+use crate::report::{Layer, Omitted, Report};
 
 /// The SVRL namespace, as every Schematron implementation writes it.
 pub const SVRL_NS: &str = "http://purl.oclc.org/dsdl/svrl";
@@ -96,7 +96,8 @@ fn comment(body: &str, out: &mut String) {
 /// * a layer entry at `fatal` or `warning` is an `svrl:failed-assert` with an
 ///   `@id` like `en16931:schema:duplicate` and the entry's level as `@flag`;
 /// * an entry at `information` is an `svrl:successful-report`;
-/// * a skipped layer is a comment saying why.
+/// * a skipped layer is a comment saying why, and so is what the report leaves
+///   out ([`Report::omitted`]), with its count.
 ///
 /// An entry's term, value and cited rule are `svrl:property-reference`
 /// elements, its hint a `svrl:diagnostic-reference`.
@@ -220,8 +221,19 @@ pub fn to_svrl(report: &Report) -> String {
         }
         out.push_str("</svrl:text>\n  </svrl:failed-assert>\n");
     }
+    omitted_comments(&report.omitted, &mut out);
     out.push_str("</svrl:schematron-output>\n");
     out
+}
+
+/// One comment per group left out: SVRL has no element for it.
+fn omitted_comments(omitted: &[Omitted], out: &mut String) {
+    for o in omitted {
+        let what = [&o.kind, &o.rule, &o.path];
+        let what: Vec<&str> = what.into_iter().flatten().map(String::as_str).collect();
+        let body = format!("omitted: {} more, {} {}", o.count, o.level, what.join(" "));
+        line_comment(&body, out);
+    }
 }
 
 /// `  <!-- body -->\n`.
@@ -284,6 +296,7 @@ fn layer_svrl(layer: &Layer, out: &mut String) {
         escape(&e.message, out);
         let _ = writeln!(out, "</svrl:text>\n  </svrl:{element}>");
     }
+    omitted_comments(&layer.omitted, out);
 }
 
 /// The `@property` of the element carrying a layer entry's business term.
@@ -427,18 +440,27 @@ mod tests {
                 validity: "skipped".into(),
                 reason: Some(text.to_owned()),
                 entries: Vec::new(),
+                omitted: Vec::new(),
             },
             Layer {
                 name: "syntax".into(),
                 validity: "valid".into(),
                 reason: None,
                 entries: vec![entry("unmapped", "information")],
+                omitted: Vec::new(),
             },
             Layer {
                 name: "schema".into(),
                 validity: "invalid".into(),
                 reason: None,
                 entries: vec![entry("duplicate", "fatal"), entry("repeated", "warning")],
+                omitted: vec![Omitted {
+                    kind: Some("duplicate".into()),
+                    level: "fatal".into(),
+                    rule: Some("UBL-SR-01".into()),
+                    path: None,
+                    count: 7,
+                }],
             },
         ];
         r
@@ -496,6 +518,7 @@ mod tests {
         );
         assert!(xml.contains("container layer skipped: x"));
         assert!(xml.contains("recommendation: reject"));
+        assert!(xml.contains("<!-- omitted: 7 more, fatal duplicate UBL-SR-01 -->"));
     }
 
     /// Adversarial strings in every layer field stay well-formed.

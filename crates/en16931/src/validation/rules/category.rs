@@ -1026,8 +1026,7 @@ mod tests {
             l.vat.category = crate::invoice::Code::new(cat);
         }
         edit(&mut inv);
-        let mut out = Vec::new();
-        (rule.eval)(&inv, &mut Findings::for_test(&mut out, rule));
+        let out = crate::validation::raised(rule, &inv);
         out.iter().map(|f| f.path.to_string()).collect()
     }
 

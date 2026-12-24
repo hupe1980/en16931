@@ -673,9 +673,7 @@ mod tests {
         // The first level adds up (100 = 100); the second does not (100 ≠ 50).
         inv.extensions.sub_invoice_lines =
             vec![(0, vec![sub("100.00", vec![sub("50.00", vec![])])])];
-        let mut out = Vec::new();
-        let mut sink = crate::validation::Findings::for_test(&mut out, &extension::BR_DEX_02);
-        (extension::BR_DEX_02.eval)(&inv, &mut sink);
+        let out = crate::validation::raised(&extension::BR_DEX_02, &inv);
         assert_eq!(out.len(), 1, "{out:?}");
     }
 
@@ -698,9 +696,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        let mut out = Vec::new();
-        let mut sink = crate::validation::Findings::for_test(&mut out, &EN_SEPA_01);
-        (EN_SEPA_01.eval)(&inv, &mut sink);
+        let out = crate::validation::raised(&EN_SEPA_01, &inv);
         assert!(out.is_empty(), "{out:?}");
     }
 
@@ -1530,9 +1526,7 @@ mod sepa_tests {
             }),
             ..Default::default()
         };
-        let mut out = Vec::new();
-        let mut sink = crate::validation::Findings::for_test(&mut out, &EN_SEPA_01);
-        (EN_SEPA_01.eval)(&inv, &mut sink);
+        let out = crate::validation::raised(&EN_SEPA_01, &inv);
         out
     }
 
@@ -1676,9 +1670,7 @@ mod sepa_tests {
             )),
             ..Default::default()
         };
-        let mut out = Vec::new();
-        let mut sink = crate::validation::Findings::for_test(&mut out, &BR_DE_19);
-        (BR_DE_19.eval)(&inv, &mut sink);
+        let out = crate::validation::raised(&BR_DE_19, &inv);
         assert_eq!(out.len(), 1, "{out:?}");
         assert_eq!(
             out[0].hint.as_deref(),
