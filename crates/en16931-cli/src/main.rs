@@ -22,9 +22,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use en16931::fmt::Escaped;
 use en16931::validation::profile::Profile;
 use en16931::{Severity, profiles};
 use en16931_formats::{Loss, Policy, Recommendation, Syntax, zugferd};
+
+use input::shown;
 
 /// Exit code for "rejected", "undefined" or "differs".
 const INVALID: u8 = 1;
@@ -544,7 +547,7 @@ fn convert(
         };
         let received = en16931_formats::receive(&bytes, &policy);
         if received.recommendation != Recommendation::Accept {
-            eprintln!("en16931: not converted: {}\n{received}", path.display());
+            eprintln!("en16931: not converted: {}\n{received}", shown(path));
             return Ok(ExitCode::from(INVALID));
         }
     }
@@ -561,24 +564,30 @@ fn convert(
     let converted = match en16931_formats::convert(&bytes, syntax, loss) {
         Ok(c) => c,
         Err(en16931_formats::ConvertError::Read(e)) => {
-            return Err(format!("{}: {e}", path.display()));
+            return Err(format!("{}: {e}", shown(path)));
         }
         Err(en16931_formats::ConvertError::Lossy { lost }) => {
             eprintln!(
                 "en16931: {}: not converted — {} item(s) would be lost; \
                  --allow-loss converts and lists them",
-                path.display(),
-                lost.len()
+                shown(path),
+                lost.total()
             );
             for e in &lost {
                 eprintln!("  {e}");
             }
+            for o in lost.omitted() {
+                eprintln!("  {o}");
+            }
             return Ok(ExitCode::from(INVALID));
         }
         Err(en16931_formats::ConvertError::Unwritable(u)) => {
-            eprintln!("en16931: {}: {u}", path.display());
+            eprintln!("en16931: {}: {u}", shown(path));
             for e in &u.entries {
                 eprintln!("  {e}");
+            }
+            for o in u.entries.omitted() {
+                eprintln!("  {o}");
             }
             return Ok(ExitCode::from(INVALID));
         }
@@ -587,6 +596,9 @@ fn convert(
     // Reader and writer entries go to stderr; stdout is only the document.
     for e in converted.report.entries().chain(&converted.written) {
         eprintln!("en16931: {e}");
+    }
+    for o in (converted.report.omitted()).chain(converted.written.omitted()) {
+        eprintln!("en16931: {o}");
     }
     if !converted.report.is_valid() {
         eprintln!(
@@ -602,7 +614,7 @@ fn convert(
 
 fn extract(path: &Path, out: Option<&Path>, limits: &zugferd::Limits) -> Result<ExitCode, String> {
     let bytes = input::bytes(path)?;
-    let got = zugferd::extract(&bytes, limits).map_err(|e| format!("{}: {e}", path.display()))?;
+    let got = zugferd::extract(&bytes, limits).map_err(|e| format!("{}: {e}", shown(path)))?;
     for d in &got.divergence {
         eprintln!("en16931: {d}");
     }
@@ -626,10 +638,10 @@ fn embed(
     let bytes = input::bytes(invoice)?;
     let model = if bytes.trim_ascii_start().starts_with(b"{") {
         serde_json::from_slice::<en16931::Invoice>(&bytes)
-            .map_err(|e| format!("{}: {e}", invoice.display()))?
+            .map_err(|e| format!("{}: {}", shown(invoice), Escaped(e)))?
     } else {
         en16931_formats::read(&bytes)
-            .map_err(|e| format!("{}: {e}", invoice.display()))?
+            .map_err(|e| format!("{}: {e}", shown(invoice)))?
             .invoice
     };
     let target = match profile {
@@ -639,7 +651,7 @@ fn embed(
             None => {
                 eprintln!(
                     "en16931: {}: BT-24 names no profile this build knows; pass --profile en16931 or xrechnung",
-                    invoice.display()
+                    shown(invoice)
                 );
                 return Ok(ExitCode::from(INVALID));
             }
@@ -665,7 +677,7 @@ fn embed(
     } else {
         eprintln!(
             "en16931: {}: {} has no ZUGFeRD / Factur-X carrier; embed writes EN 16931 and XRechnung",
-            invoice.display(),
+            shown(invoice),
             target.id
         );
         return Ok(ExitCode::from(INVALID));
@@ -676,7 +688,7 @@ fn embed(
             Ok(ExitCode::SUCCESS)
         }
         Err(e) => {
-            eprintln!("en16931: {}: not embedded: {e}", pdf.display());
+            eprintln!("en16931: {}: not embedded: {e}", shown(pdf));
             Ok(ExitCode::from(INVALID))
         }
     }
@@ -686,7 +698,7 @@ fn embed(
 fn not_valid(path: &Path, report: &en16931::ValidationReport) -> ExitCode {
     eprintln!(
         "en16931: {}: not embedded — the invoice is not valid\n{report}",
-        path.display()
+        shown(path)
     );
     ExitCode::from(INVALID)
 }
@@ -798,7 +810,7 @@ fn categories(codes: &[String]) -> Result<ExitCode, String> {
 /// Not `println!`, which panics on a closed pipe; a broken pipe is silent here.
 fn write_out(path: Option<&std::path::Path>, bytes: &[u8]) -> Result<(), String> {
     match path {
-        Some(p) => std::fs::write(p, bytes).map_err(|e| format!("{}: {e}", p.display())),
+        Some(p) => std::fs::write(p, bytes).map_err(|e| format!("{}: {e}", shown(p))),
         None => {
             use std::io::Write as _;
             match std::io::stdout().write_all(bytes) {
