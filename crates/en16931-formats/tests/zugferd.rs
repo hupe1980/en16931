@@ -679,6 +679,27 @@ fn broken_xmp_does_not_prevent_extraction() {
     );
 }
 
+/// Nor one the limits on an invoice's nesting and attributes refuse: it is as
+/// hostile, and read as if it were not there.
+#[test]
+fn a_hostile_xmp_packet_does_not_prevent_extraction() {
+    common::watchdog::isolated("a_hostile_xmp_packet_does_not_prevent_extraction", || {
+        let lawful = xmp("EN 16931", "factur-x.xml");
+        for hostile in common::hostile_elements() {
+            let packet = lawful.replacen("</x:xmpmeta>", &format!("{hostile}</x:xmpmeta>"), 1);
+            assert_ne!(packet, lawful);
+            let pdf = build(&[("factur-x.xml", INVOICE.as_bytes())], Some(&packet));
+            let got = en16931_formats::zugferd::extract(&pdf, &Limits::default())
+                .expect("the invoice is still readable");
+            assert_eq!(got.xml, INVOICE.as_bytes());
+            assert_eq!(
+                got.divergence,
+                vec![en16931_formats::zugferd::Divergence::NoXmp]
+            );
+        }
+    });
+}
+
 // ── The payload as a model ─────────────────────────────────────────────────────
 
 /// `read` returns the `Invoice` for a PDF, with the container beside it.

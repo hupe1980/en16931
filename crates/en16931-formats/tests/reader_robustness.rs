@@ -451,13 +451,14 @@ fn a_doctype_is_always_refused() {
     }
 }
 
-/// Ten thousand grouping lines whose parents form one cycle are read, validated
-/// and rendered within the watchdog's bounds.
+/// Grouping lines whose parents form one cycle are read, validated and rendered.
+/// Following the cycle never ends, so their number only has to be more than a
+/// fixed bound on depth would let through; it is small, for a slow machine.
 #[cfg(feature = "cii")]
 #[test]
 fn a_cycle_of_grouping_lines_is_bounded() {
     common::watchdog::isolated("a_cycle_of_grouping_lines_is_bounded", || {
-        const LINES: usize = 10_000;
+        const LINES: usize = 2_500;
         let ids: Vec<String> = (0..LINES).map(|i| format!("G{i}")).collect();
         let mut inv = common::maximal();
         let line = &mut inv.lines[0];
@@ -479,5 +480,144 @@ fn a_cycle_of_grouping_lines_is_bounded() {
         let _ = received.to_string();
         let invoice = received.invoice.expect("readable");
         assert_eq!(invoice.extensions.grouping_lines.len(), LINES);
+    });
+}
+
+/// `xml` with `more` as the last children of its document element.
+#[cfg(feature = "serde")]
+fn with_last(xml: &str, more: &str) -> String {
+    let at = xml.rfind("</").expect("a document element");
+    format!("{}{more}{}", &xml[..at], &xml[at..])
+}
+
+/// Everything a caller does with a document: receive it, render the report as
+/// text and as JSON, and write what was read in both syntaxes.
+#[cfg(feature = "serde")]
+fn through_everything(xml: &str) -> (en16931_formats::Received, String) {
+    let received = en16931_formats::receive(xml.as_bytes(), &Default::default());
+    let _ = received.to_string();
+    let json = serde_json::to_string(&received.to_interchange()).expect("JSON");
+    if let Some(invoice) = &received.invoice {
+        for syntax in syntaxes() {
+            let _ = en16931_formats::write_unchecked(invoice, syntax);
+        }
+    }
+    (received, json)
+}
+
+/// A tag with many attributes, or many declarations in scope of many elements, is
+/// refused before the parser compares or copies them.
+#[test]
+fn a_tag_with_many_attributes_is_refused_unparsed() {
+    common::watchdog::isolated("a_tag_with_many_attributes_is_refused_unparsed", || {
+        let many = |n: usize, name: &str| -> String {
+            (0..n).map(|i| format!(" {name}{i}=\"u{i}\"")).collect()
+        };
+        let one = format!("<Invoice{}/>", many(200_000, "a"));
+        let scope = format!(
+            "<Invoice{}>{}</Invoice>",
+            many(10_000, "xmlns:a"),
+            "<b xmlns:c=\"d\"/>".repeat(20_000)
+        );
+        for xml in [one, scope] {
+            let read = en16931_formats::read(xml.as_bytes());
+            assert!(
+                matches!(read, Err(en16931_formats::Error::TooManyAttributes { .. })),
+                "{read:?}"
+            );
+        }
+    });
+}
+
+/// One element repeated: read, reported and written in time linear in the
+/// document. Quadratic, any of these takes many times the watchdog's cap.
+#[cfg(feature = "serde")]
+#[test]
+fn a_repeated_element_costs_what_it_weighs() {
+    common::watchdog::isolated("a_repeated_element_costs_what_it_weighs", || {
+        const TIMES: usize = 20_000;
+        for (syntax, seed) in seeds() {
+            let (duplicate, tax, total) = match syntax {
+                en16931_formats::Syntax::Ubl => (
+                    "<cbc:ID>x</cbc:ID>".to_owned(),
+                    format!(
+                        "<cac:AllowanceCharge>{}</cac:AllowanceCharge>",
+                        "<cac:TaxCategory/>".repeat(TIMES)
+                    ),
+                    String::new(),
+                ),
+                _ => (
+                    "<rsm:ExchangedDocument/>".to_owned(),
+                    format!(
+                        "<ram:SpecifiedTradeAllowanceCharge>{}</ram:SpecifiedTradeAllowanceCharge>",
+                        "<ram:CategoryTradeTax/>".repeat(TIMES)
+                    ),
+                    format!(
+                        "<ram:ApplicableHeaderTradeSettlement>\
+                         <ram:SpecifiedTradeSettlementHeaderMonetarySummation>{}\
+                         </ram:SpecifiedTradeSettlementHeaderMonetarySummation>\
+                         </ram:ApplicableHeaderTradeSettlement>",
+                        "<ram:TaxTotalAmount/>".repeat(TIMES)
+                    ),
+                ),
+            };
+            let (received, _) = through_everything(&with_last(&seed, &duplicate.repeat(TIMES)));
+            let schema = &received.report_declared.schema;
+            let duplicates: usize = (schema.entries.iter())
+                .filter(|e| e.kind == Kind::Duplicate)
+                .map(|_| 1)
+                .chain(
+                    (schema.entries.omitted().iter())
+                        .filter(|o| o.kind == Kind::Duplicate)
+                        .map(|o| o.count),
+                )
+                .sum();
+            assert_eq!(duplicates, TIMES, "{syntax}: every one is counted");
+            for more in [tax, total] {
+                through_everything(&with_last(&seed, &more));
+            }
+        }
+    });
+}
+
+/// A small document cannot make a large report: a long name stands in the path
+/// of every entry below it, a long BT-5 in what is said of every amount.
+#[cfg(all(feature = "serde", feature = "ubl"))]
+#[test]
+fn a_report_is_bounded_and_counts_what_it_leaves_out() {
+    common::watchdog::isolated("a_report_is_bounded_and_counts_what_it_leaves_out", || {
+        const CHILDREN: usize = 10_000;
+        let long = "n".repeat(20_000);
+        let (_, seed) = seeds().swap_remove(0);
+        let xml = with_last(
+            &seed,
+            &format!("<{long}>{}</{long}>", "<cbc:Amount/>".repeat(CHILDREN)),
+        );
+        let (received, json) = through_everything(&xml);
+        assert!(json.len() < 1_000_000, "{} bytes of JSON", json.len());
+        let schema = &received.report_declared.schema.entries;
+        let at = format!("Invoice/{}/Amount/@currencyID", &long[..64]);
+        let kept = schema.iter().filter(|e| e.path == at).count();
+        let omitted: usize = (schema.omitted().iter())
+            .filter(|o| o.path.as_deref() == Some(&at))
+            .map(|o| o.count)
+            .sum();
+        assert_eq!(kept, en16931_formats::report::MAX_PER_GROUP);
+        assert_eq!(kept + omitted, CHILDREN);
+
+        let code = "<cbc:DocumentCurrencyCode>EUR";
+        assert!(seed.contains(code), "the seed states BT-5");
+        let line = seed.find("<cac:InvoiceLine>").expect("a line");
+        let end = seed.rfind("</cac:InvoiceLine>").expect("its end") + "</cac:InvoiceLine>".len();
+        let xml = format!(
+            "{}{}{}",
+            &seed[..line],
+            seed[line..end].repeat(500),
+            &seed[end..]
+        )
+        .replace(code, &format!("{code}{}", "X".repeat(2_000_000)));
+        // Once the value of BT-5, and once more where the finding quotes it.
+        let (_, json) = through_everything(&xml);
+        assert!(json.len() < 9_000_000, "{} bytes of JSON", json.len());
     });
 }

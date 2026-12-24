@@ -17,6 +17,16 @@ use en16931::{
 };
 use rust_decimal::dec;
 
+/// Two well-formed elements no reader may take: one nested too deep, one with too
+/// many attributes.
+pub fn hostile_elements() -> [String; 2] {
+    let attributes: String = (0..60_000).map(|i| format!(" a{i}=\"\"")).collect();
+    [
+        format!("{}{}", "<a>".repeat(20_000), "</a>".repeat(20_000)),
+        format!("<a{attributes}/>"),
+    ]
+}
+
 fn a(s: &str) -> InvoiceAmount {
     InvoiceAmount::parse(s).expect("fixture amount")
 }

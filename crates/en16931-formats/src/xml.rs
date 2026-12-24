@@ -16,7 +16,7 @@
 use core::fmt::Write as _;
 use std::borrow::Cow;
 
-use crate::report::{Entry, Kind};
+use crate::report::{Collector, Entries, Entry, Kind};
 
 // ── Decoding ──────────────────────────────────────────────────────────────────
 
@@ -95,13 +95,21 @@ fn declared_encoding(text: &str) -> Option<&str> {
 
 // ── Parsing ───────────────────────────────────────────────────────────────────
 
-/// Parse, refusing nesting past [`MAX_DEPTH`] before the parser recurses.
+/// Parse, refusing nesting past [`MAX_DEPTH`] and tags past [`MAX_ATTRIBUTES`]
+/// first. The only call of the parser: an XMP packet is as hostile as an invoice.
+#[expect(clippy::disallowed_methods, reason = "the guarded parse")]
 pub(crate) fn parse(text: &str) -> Result<roxmltree::Document<'_>, crate::Error> {
-    let depth = max_depth(text);
-    if depth > MAX_DEPTH {
+    let shape = shape(text);
+    if shape.depth > MAX_DEPTH {
         return Err(crate::Error::TooDeep {
-            depth,
+            depth: shape.depth,
             limit: MAX_DEPTH,
+        });
+    }
+    if shape.attributes > MAX_ATTRIBUTES {
+        return Err(crate::Error::TooManyAttributes {
+            count: shape.attributes,
+            limit: MAX_ATTRIBUTES,
         });
     }
     roxmltree::Document::parse(text).map_err(|e| {
@@ -125,9 +133,19 @@ pub(crate) fn parse(text: &str) -> Result<roxmltree::Document<'_>, crate::Error>
 /// A parsed element.
 pub(crate) type Node<'a, 'i> = roxmltree::Node<'a, 'i>;
 
-/// Local name, namespace-independent.
+/// The longest local name kept whole, in bytes. No element of either syntax has
+/// one as long, so a longer one matches nothing and is only reported: cut, or
+/// one name repeated in the path of every entry below it would multiply.
+const MAX_NAME: usize = 64;
+
+/// Local name, namespace-independent, cut at [`MAX_NAME`].
 pub(crate) fn name<'i>(n: Node<'_, 'i>) -> &'i str {
-    n.tag_name().name()
+    let name = n.tag_name().name();
+    let mut end = name.len().min(MAX_NAME);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    &name[..end]
 }
 
 /// Direct element children.
@@ -433,17 +451,19 @@ pub(crate) fn duplicates<'a, 'i>(
     // A node two rows report keeps the stricter reading: fatal before warning.
     found.sort_by_key(|d| (d.node.range().start, d.warning));
     found.dedup_by_key(|d| d.node.id());
-    // Outermost only: a duplicated group's own duplicates go with it.
-    let mut out: Vec<Duplicate<'a, 'i>> = Vec::new();
-    for d in found {
-        if !out
-            .iter()
-            .any(|o| d.node.ancestors().any(|a| a.id() == o.node.id()))
-        {
-            out.push(d);
+    // Outermost only: a duplicated group's own duplicates go with it. Elements
+    // nest, so in document order one lies in an earlier duplicate exactly when it
+    // starts before the end of the last one kept.
+    let mut end = 0;
+    found.retain(|d| {
+        let range = d.node.range();
+        let outermost = range.start >= end;
+        if outermost {
+            end = range.end;
         }
-    }
-    (out, absent)
+        outermost
+    });
+    (found, absent)
 }
 
 fn walk<'a, 'i>(
@@ -642,25 +662,6 @@ pub(crate) fn left_out_entry(path: &str, i: usize) -> Entry {
     .term(format!("BG-23[{i}]"))
 }
 
-/// Add the breaches of `rules` that no fatal entry already names: one fault, one
-/// entry. Paths are compared by their last two segments, the reader's own form.
-pub(crate) fn extend_unsaid(entries: &mut Vec<Entry>, rules: Vec<Entry>) {
-    if rules.is_empty() {
-        return;
-    }
-    let tail = |path: &str| {
-        let path = path.split_once("/@").map_or(path, |(element, _)| element);
-        let cut = path.rmatch_indices('/').nth(1).map_or(0, |(i, _)| i + 1);
-        path[cut..].to_owned()
-    };
-    let said: std::collections::HashSet<String> = entries
-        .iter()
-        .filter(|e| e.level() == en16931::Severity::Fatal)
-        .map(|e| tail(&e.path))
-        .collect();
-    entries.extend(rules.into_iter().filter(|e| !said.contains(&tail(&e.path))));
-}
-
 /// Who publishes a single-occurrence rule.
 fn authority(rule: &str) -> &'static str {
     if rule.starts_with("PEPPOL-") {
@@ -684,16 +685,24 @@ pub(crate) fn absent_entry(a: &Absent<'_, '_>) -> Entry {
     .rule(a.rule)
 }
 
-// ── Depth guard ───────────────────────────────────────────────────────────────
+// ── Guard ─────────────────────────────────────────────────────────────────────
 
 /// The deepest element nesting either reader will accept.
 ///
-/// A security limit: the parser recurses per level and a stack overflow aborts
+/// A security limit: the readers recurse per level and a stack overflow aborts
 /// the process, so deeper documents are refused by a linear byte scan before
 /// parsing. Real UBL and CII instances nest about a dozen deep
-/// (`tests/corpus.rs` checks the reference corpus); a debug build uses about
-/// 16 KB of stack per level, so 64 fits a 2 MB worker-thread stack.
+/// (`tests/corpus.rs` checks the reference corpus); a debug build uses up to
+/// 4 KB of stack per level, so 64 fits a 2 MB worker-thread stack many times.
 pub const MAX_DEPTH: usize = 64;
+
+/// The most attributes, namespace declarations included, either reader will
+/// accept on one element; and the most namespaces it will accept in scope.
+///
+/// A security limit: the parser compares the attributes of an element pairwise,
+/// and copies the namespaces in scope for every element that declares one. Real
+/// documents have a few dozen at most (`tests/corpus.rs` checks the reference corpus).
+pub const MAX_ATTRIBUTES: usize = 256;
 
 /// The bounds on [`MAX_DEPTH`], checked at compile time.
 const _: () = {
@@ -703,18 +712,31 @@ const _: () = {
     );
     assert!(
         MAX_DEPTH <= 100,
-        "the parser overflows a 2 MB worker-thread stack around 125 levels"
+        "a limit this high is not one: nothing real is deeper, and stack is spent per level"
     );
 };
 
-/// The deepest element nesting in `xml`, without parsing it.
+/// What [`parse`] guards against, measured without parsing.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Shape {
+    /// The deepest element nesting.
+    depth: usize,
+    /// The most attributes on one element, or namespaces declared on one and its
+    /// ancestors.
+    attributes: usize,
+}
+
+/// The [`Shape`] of `xml`.
 ///
 /// A scanner, so it answers before anything recurses. It must never
 /// over-report: comments, CDATA, processing instructions and quoted attribute
 /// values are skipped.
-pub(crate) fn max_depth(xml: &str) -> usize {
+fn shape(xml: &str) -> Shape {
     let b = xml.as_bytes();
-    let (mut i, mut depth, mut max) = (0usize, 0usize, 0usize);
+    let mut max = Shape::default();
+    // Per open element, the namespaces it and its ancestors declare.
+    let mut open: Vec<usize> = Vec::new();
+    let mut i = 0usize;
     let after = |from: usize, needle: &[u8]| -> usize {
         b[from..]
             .windows(needle.len())
@@ -738,41 +760,80 @@ pub(crate) fn max_depth(xml: &str) -> usize {
             // billion laughs); skipped here so the count stays right.
             i = after(i + 2, b">");
         } else if rest.starts_with(b"/") {
-            depth = depth.saturating_sub(1);
+            open.pop();
             i = after(i + 2, b">");
         } else {
             // A start tag. `>` inside a quoted attribute value is legal, so the
             // end of the tag is found with the quoting respected.
-            let (end, self_closing) = end_of_tag(b, i + 1);
-            if !self_closing {
-                depth += 1;
-                max = max.max(depth);
+            let tag = start_tag(b, i + 1);
+            let namespaces = open.last().copied().unwrap_or(0) + tag.namespaces;
+            max.attributes = max.attributes.max(tag.attributes).max(namespaces);
+            if !tag.self_closing {
+                open.push(namespaces);
+                max.depth = max.depth.max(open.len());
             }
-            i = end;
+            i = tag.end;
         }
     }
     max
 }
 
-/// `(index just past `>`, whether the tag closed itself)`.
-fn end_of_tag(b: &[u8], mut i: usize) -> (usize, bool) {
+struct StartTag {
+    /// Just past the `>`.
+    end: usize,
+    self_closing: bool,
+    attributes: usize,
+    /// Those of the attributes that declare a namespace.
+    namespaces: usize,
+}
+
+/// Scan the start tag whose name begins at `i`.
+fn start_tag(b: &[u8], mut i: usize) -> StartTag {
+    let mut tag = StartTag {
+        end: b.len(),
+        self_closing: false,
+        attributes: 0,
+        namespaces: 0,
+    };
     let mut quote = None::<u8>;
     let mut last = b'<';
+    // Where the latest name begins; one `=` outside quotes follows each
+    // attribute's.
+    let mut name = i;
     while i < b.len() {
         let c = b[i];
         if let Some(q) = quote {
             if c == q {
                 quote = None;
             }
-        } else if c == b'"' || c == b'\'' {
-            quote = Some(c);
-        } else if c == b'>' {
-            return (i + 1, last == b'/');
+        } else {
+            match c {
+                b'"' | b'\'' => quote = Some(c),
+                b'>' => {
+                    tag.end = i + 1;
+                    tag.self_closing = last == b'/';
+                    break;
+                }
+                b'=' => {
+                    tag.attributes += 1;
+                    let declares = b[name..i].strip_prefix(b"xmlns").is_some_and(|rest| {
+                        rest.first()
+                            .is_none_or(|c| *c == b':' || c.is_ascii_whitespace())
+                    });
+                    tag.namespaces += usize::from(declares);
+                }
+                _ if !c.is_ascii_whitespace()
+                    && (last.is_ascii_whitespace() || matches!(last, b'"' | b'\'')) =>
+                {
+                    name = i;
+                }
+                _ => {}
+            }
         }
         last = c;
         i += 1;
     }
-    (b.len(), false)
+    tag
 }
 
 /// How a syntax answers the serialiser's two questions.
@@ -806,7 +867,7 @@ pub(crate) struct Xml {
     ///
     /// E.g. CII nests BT-147 inside the gross-price aggregate, so a discount
     /// without a gross price cannot be written.
-    notes: Vec<Entry>,
+    notes: Collector,
     /// Prohibition ids this document is permitted to violate.
     ///
     /// A profile declaring an extension group (§4.3) waives the matching core
@@ -827,7 +888,7 @@ impl Xml {
                 term: None,
             }],
             rules,
-            notes: Vec::new(),
+            notes: Collector::default(),
             waived: &[],
         }
     }
@@ -933,7 +994,7 @@ impl Xml {
     /// Serialise, ordering every level and enforcing the prohibitions.
     ///
     /// Returns the document and everything the syntax could not carry.
-    pub fn finish(mut self) -> (String, Vec<Entry>) {
+    pub fn finish(mut self) -> (String, Entries) {
         let mut root = self.stack.pop().expect("the root");
         debug_assert!(self.stack.is_empty(), "unbalanced group()");
         let mut out = String::with_capacity(4096);
@@ -949,7 +1010,7 @@ impl Xml {
             self.rules,
             self.waived,
         );
-        (out, dropped)
+        (out, dropped.finish())
     }
 }
 
@@ -1043,7 +1104,7 @@ fn local(name: &str) -> &str {
 /// Sort `children` into sequence order, reporting any the sequence cannot place.
 ///
 /// Stable: repeated elements keep the order they were written in.
-fn order_children(parent: &str, children: &mut Vec<XNode>, dropped: &mut Vec<Entry>, r: &Rules) {
+fn order_children(parent: &str, children: &mut Vec<XNode>, dropped: &mut Collector, r: &Rules) {
     let Some(seq) = (r.order)(local(parent)) else {
         return; // no evidence for this parent; leave the writer's order alone
     };
@@ -1079,7 +1140,7 @@ fn render(
     path: &str,
     depth: usize,
     out: &mut String,
-    dropped: &mut Vec<Entry>,
+    dropped: &mut Collector,
     r: &Rules,
     waived: &[&str],
 ) {
@@ -1297,7 +1358,7 @@ mod tests {
     /// or whitespace-only element is absent.
     #[test]
     fn text_is_the_whole_value_and_blank_is_absent() {
-        let doc = roxmltree::Document::parse(
+        let doc = parse(
             "<r><a> 12<!-- note -->34 </a><b>   </b><c/><d><![CDATA[x<y]]></d><e>\n7\n</e></r>",
         )
         .expect("well-formed");
@@ -1353,24 +1414,122 @@ mod tests {
     /// not a tag.
     #[test]
     fn depth_counts_elements_and_nothing_that_merely_looks_like_one() {
-        assert_eq!(max_depth(""), 0);
-        assert_eq!(max_depth("<a/>"), 0, "a self-closing element opens nothing");
-        assert_eq!(max_depth("<a></a>"), 1);
-        assert_eq!(max_depth("<a><b><c/></b></a>"), 2);
+        assert_eq!(shape("").depth, 0);
+        assert_eq!(
+            shape("<a/>").depth,
+            0,
+            "a self-closing element opens nothing"
+        );
+        assert_eq!(shape("<a></a>").depth, 1);
+        assert_eq!(shape("<a><b><c/></b></a>").depth, 2);
         // Siblings are not depth.
-        assert_eq!(max_depth("<a><b/><b/><b/></a>"), 1);
+        assert_eq!(shape("<a><b/><b/><b/></a>").depth, 1);
         // Markup inside a comment or CDATA is text.
-        assert_eq!(max_depth("<a><!-- <b><c><d> --></a>"), 1);
-        assert_eq!(max_depth("<a><![CDATA[<b><c><d>]]></a>"), 1);
-        assert_eq!(max_depth("<?xml version=\"1.0\"?><a></a>"), 1);
-        assert_eq!(max_depth("<!DOCTYPE a><a></a>"), 1);
+        assert_eq!(shape("<a><!-- <b><c><d> --></a>").depth, 1);
+        assert_eq!(shape("<a><![CDATA[<b><c><d>]]></a>").depth, 1);
+        assert_eq!(shape("<?xml version=\"1.0\"?><a></a>").depth, 1);
+        assert_eq!(shape("<!DOCTYPE a><a></a>").depth, 1);
         // `>` inside a quoted attribute value is legal.
-        assert_eq!(max_depth("<a x=\"1>2\"><b/></a>"), 1);
-        assert_eq!(max_depth("<a x='a>b' y=\"c>d\"/>"), 0);
+        assert_eq!(shape("<a x=\"1>2\"><b/></a>").depth, 1);
+        assert_eq!(shape("<a x='a>b' y=\"c>d\"/>").depth, 0);
         // An unterminated construct ends the scan. A truncated start tag may
         // over-report by one; the document is not well-formed anyway.
-        assert_eq!(max_depth("<a><!-- never closed"), 1);
-        assert_eq!(max_depth("<a"), 1);
+        assert_eq!(shape("<a><!-- never closed").depth, 1);
+        assert_eq!(shape("<a").depth, 1);
+    }
+
+    /// Nor the attribute count: `=` in a value, in text, in a comment.
+    #[test]
+    fn attributes_and_namespaces_in_scope_are_counted() {
+        let count = |xml| shape(xml).attributes;
+        assert_eq!(count("<a/>"), 0);
+        assert_eq!(count("<a b='1' c = \"2\"\n\td='='/>"), 3);
+        assert_eq!(count("<a>b=c=d<!-- <x a='' b=''/> --></a>"), 0);
+        assert_eq!(count("<a b=''><c d=''/><e f='' g=''/></a>"), 2);
+        // Declarations add up from the root down, not over siblings.
+        assert_eq!(count("<a xmlns=''><b xmlns:x ='' c=''/></a>"), 2);
+        assert_eq!(count("<a><b xmlns:x=''/><b xmlns:x=''/></a>"), 1);
+        assert_eq!(count("<a><b xmlns:x=''></b><b xmlns:x=''/></a>"), 1);
+        assert_eq!(count("<a xmlnsx=''><b xmlnsx=''/></a>"), 1);
+    }
+
+    /// The limit itself is allowed, one more is refused, whichever kind.
+    #[test]
+    fn a_tag_past_the_attribute_limit_is_refused() {
+        type Tag = fn(usize) -> String;
+        let attributes: Tag = |n| format!("<a{}/>", (0..n).fold(String::new(), push(" a")));
+        let namespaces: Tag = |n| format!("<a{}/>", (0..n).fold(String::new(), push(" xmlns:a")));
+        let nested: Tag = |n| {
+            let half = (0..n / 2).fold(String::new(), push(" xmlns:a"));
+            let rest = (n / 2..n).fold(String::new(), push(" xmlns:a"));
+            format!("<a{half}><b{rest}/></a>")
+        };
+        fn push(name: &'static str) -> impl Fn(String, usize) -> String {
+            move |s, i| s + &format!("{name}{i}='u{i}'")
+        }
+        for tag in [attributes, namespaces, nested] {
+            parse(&tag(MAX_ATTRIBUTES)).expect("the limit is allowed");
+            let refused = parse(&tag(MAX_ATTRIBUTES + 1)).map(|_| ());
+            assert!(
+                matches!(
+                    refused,
+                    Err(crate::Error::TooManyAttributes { count, limit })
+                        if (count, limit) == (MAX_ATTRIBUTES + 1, MAX_ATTRIBUTES)
+                ),
+                "{refused:?}"
+            );
+        }
+    }
+
+    /// Not well-formed, though the parser once let both through: a character
+    /// reference to no character, and one prefix declared twice.
+    #[test]
+    fn what_xml_forbids_is_refused() {
+        for bad in [
+            "<a>&#xD800;</a>",
+            "<a b='&#57343;'/>",
+            "<a xmlns:x='u' xmlns:x='v'/>",
+            "<a xmlns='u' xmlns='u'/>",
+        ] {
+            let refused = parse(bad).map(|_| ());
+            assert!(
+                matches!(refused, Err(crate::Error::Xml { .. })),
+                "{bad}: {refused:?}"
+            );
+        }
+    }
+
+    /// A duplicate inside a duplicate goes with it; one after it does not.
+    #[test]
+    fn only_the_outermost_duplicates_are_reported() {
+        static ROWS: [OnceRow; 2] = [("R1", "fatal", "/R", "A"), ("R2", "fatal", "//A", "B")];
+        let doc = parse("<R><A><B/><B/></A><A><B/><B/></A><A/><C/></R>").expect("well-formed");
+        let (found, _) = duplicates(&doc, &Once::new(&ROWS));
+        let at: Vec<_> = found.iter().map(|d| (d.rule, d.node.range())).collect();
+        let text = doc.input_text();
+        let named: Vec<_> = at.iter().map(|(r, n)| (*r, &text[n.clone()])).collect();
+        assert_eq!(
+            named,
+            [("R2", "<B/>"), ("R1", "<A><B/><B/></A>"), ("R1", "<A/>")]
+        );
+    }
+
+    /// Cutting a long name must not make it one the reader knows.
+    #[test]
+    fn a_name_is_cut_past_every_known_one() {
+        let long = "é".repeat(MAX_NAME);
+        let xml = format!("<{long}/>");
+        let doc = parse(&xml).expect("well-formed");
+        assert_eq!(name(doc.root_element()), "é".repeat(MAX_NAME / 2));
+        for table in [
+            #[cfg(feature = "ubl")]
+            crate::ubl::order::ORDER,
+            #[cfg(feature = "cii")]
+            crate::cii::order::ORDER,
+        ] {
+            let mut names = table.iter().flat_map(|(p, kids)| kids.iter().chain([p]));
+            assert!(names.all(|n| n.len() < MAX_NAME));
+        }
     }
 
     #[test]

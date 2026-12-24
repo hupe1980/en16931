@@ -37,9 +37,11 @@
 //! a typed [`report::Entry`]; the first occurrence is the one read. Input is
 //! UTF-8 or UTF-16 with a byte-order mark; any other encoding is refused
 //! ([`Error::Encoding`]). A DTD is refused, which rules out entity expansion
-//! and external entities, and nesting deeper than [`MAX_DEPTH`] is refused
-//! before parsing ([`Error::TooDeep`]). Input size and time are the caller's
-//! to bound.
+//! and external entities. Nesting deeper than [`MAX_DEPTH`] and more than
+//! [`MAX_ATTRIBUTES`] on one element are refused before parsing
+//! ([`Error::TooDeep`], [`Error::TooManyAttributes`]), and a report keeps the
+//! first entries of a kind and counts the rest ([`report::Entries`]), so the cost
+//! is in proportion to the size. The size is the caller's to bound.
 //!
 //! Writers driven from the model cannot produce the elements CEN's syntax
 //! rules prohibit; the prohibitions extracted from CEN's Schematron are
@@ -80,14 +82,17 @@ mod xml;
 pub mod zugferd;
 
 use en16931::Invoice;
+use en16931::fmt::Escaped;
 #[cfg(any(feature = "ubl", feature = "cii"))]
 use en16931::validation::profile::{ProfileMarker, Validated};
 
 #[cfg(any(feature = "ubl", feature = "cii"))]
 pub use receive::{Policy, Received, Recommendation, receive};
-use report::{Entry, Kind};
 #[cfg(any(feature = "ubl", feature = "cii"))]
-pub use xml::MAX_DEPTH;
+use report::Collector;
+use report::{Entries, Entry, Kind};
+#[cfg(any(feature = "ubl", feature = "cii"))]
+pub use xml::{MAX_ATTRIBUTES, MAX_DEPTH};
 
 /// The CEN attribution notice, as [`en16931`] carries it.
 pub const ATTRIBUTION: &str = en16931::ATTRIBUTION;
@@ -129,7 +134,7 @@ pub struct Read {
     pub syntax: Syntax,
     /// Everything reading had to say: duplicates (in document order), then the
     /// reader's malformed values and schema notes, then each unmapped path once.
-    pub entries: Vec<Entry>,
+    pub entries: Entries,
     /// For a hybrid PDF, the container: the payload's bytes, its filename, the
     /// ZUGFeRD profile, the XMP and every disagreement between them.
     #[cfg(feature = "zugferd")]
@@ -177,7 +182,7 @@ pub struct Written {
     /// What the target syntax could not carry ([`Kind::Dropped`]), what CEN's
     /// syntax rules forbid it to ([`Kind::Prohibited`]), and what the writer
     /// had to derive ([`Kind::Derived`]). Empty for an ordinary invoice.
-    pub entries: Vec<Entry>,
+    pub entries: Entries,
 }
 
 /// A model the target syntax's schema has no form for, so nothing was written.
@@ -198,7 +203,7 @@ pub struct Written {
 )]
 pub struct Unwritable {
     /// Every entry the writer produced, the [`Kind::Schema`] ones among them.
-    pub entries: Vec<Entry>,
+    pub entries: Entries,
 }
 
 /// Whether [`convert`] may lose content.
@@ -219,10 +224,10 @@ pub struct Converted {
     /// conversion of an invalid invoice says so.
     pub report: report::Report,
     /// Everything the writer said, [`Kind::Derived`] included.
-    pub written: Vec<Entry>,
+    pub written: Entries,
     /// What did not reach the target: source content the reader could not map
     /// or hold, and terms the target could not or may not carry.
-    pub lost: Vec<Entry>,
+    pub lost: Entries,
 }
 
 /// Why a conversion produced nothing.
@@ -234,12 +239,12 @@ pub enum ConvertError {
     /// The conversion would lose content, and [`Loss::Refuse`] was asked for.
     #[error(
         "not converted: {} item(s) would be lost — {}",
-        lost.len(),
-        lost.iter().map(|e| e.path.as_str()).collect::<Vec<_>>().join(", ")
+        lost.total(),
+        report::list(lost.total(), ", ", lost.iter().map(|e| Escaped(&e.path).to_string()))
     )]
     Lossy {
         /// What would be lost.
-        lost: Vec<Entry>,
+        lost: Entries,
     },
     /// The target syntax's schema has no form for the model.
     #[error(transparent)]
@@ -254,15 +259,19 @@ pub enum ConvertError {
 pub enum Error {
     /// An encoding an XML reader need not accept, declared or detected — named.
     #[error(
-        "the document is encoded as {found}; EN 16931 XML must be UTF-8, or UTF-16 with a \
-         byte-order mark"
+        "the document is encoded as {}; EN 16931 XML must be UTF-8, or UTF-16 with a \
+         byte-order mark",
+        Escaped(found)
     )]
     Encoding {
         /// The declared encoding, or what the bytes failed to be.
         found: String,
     },
     /// The text is not well-formed XML.
-    #[error("not well-formed XML at line {line}, column {column}: {message}")]
+    #[error(
+        "not well-formed XML at line {line}, column {column}: {}",
+        Escaped(message)
+    )]
     Xml {
         /// The parser's message.
         message: String,
@@ -271,12 +280,12 @@ pub enum Error {
         /// 1-based column.
         column: u32,
     },
-    /// Nested deeper than [`MAX_DEPTH`], refused before parsing: the XML
-    /// parser recurses per level, and a stack overflow aborts the process.
+    /// Nested deeper than [`MAX_DEPTH`], refused before parsing: the readers
+    /// recurse per level, and a stack overflow aborts the process.
     #[error(
         "nested {depth} elements deep, and the limit is {limit}. A document this deep is \
-         not an invoice; it is a denial of service, and the XML parser would abort the \
-         process rather than fail."
+         not an invoice; it is a denial of service: reading it would abort the process \
+         rather than fail."
     )]
     TooDeep {
         /// How deep the document actually goes.
@@ -284,11 +293,21 @@ pub enum Error {
         /// The limit.
         limit: usize,
     },
+    /// More than [`MAX_ATTRIBUTES`] on one element, or as many namespaces in
+    /// scope, refused before parsing: the XML parser compares them pairwise.
+    #[error("{count} attributes on one element or namespaces in scope, and the limit is {limit}")]
+    TooManyAttributes {
+        /// How many the document has.
+        count: usize,
+        /// The limit.
+        limit: usize,
+    },
     /// Well-formed, and not an invoice: the document element is neither UBL's
     /// nor CII's.
     #[error(
         "expected a UBL <Invoice> or <CreditNote>, a CII <CrossIndustryInvoice>, or a PDF; \
-         found <{found}>"
+         found <{}>",
+        Escaped(found)
     )]
     NotAnInvoice {
         /// The document element found.
@@ -532,11 +551,9 @@ fn read_xml(
         Syntax::Cii => (cii::once_table(), "the D16B schema"),
     };
     let (duplicates, absent) = xml::duplicates(&doc, once);
-    let mut entries: Vec<Entry> = duplicates
-        .iter()
-        .map(|d| xml::duplicate_entry(d, schema))
-        .chain(absent.iter().map(xml::absent_entry))
-        .collect();
+    let mut entries = Collector::default();
+    entries.extend(duplicates.iter().map(|d| xml::duplicate_entry(d, schema)));
+    entries.extend(absent.iter().map(xml::absent_entry));
     let cleaned;
     let reparsed;
     let root = if duplicates.is_empty() {
@@ -546,42 +563,46 @@ fn read_xml(
         reparsed = xml::parse(&cleaned)?;
         reparsed.root_element()
     };
-    let (invoice, syntax_rules) = match syntax {
+    let invoice;
+    (invoice, entries) = match syntax {
         #[cfg(feature = "ubl")]
         Syntax::Ubl => {
-            let mut r = ubl::read::Reader::default();
-            let invoice = r.read(root);
-            entries.extend(r.finish());
-            (invoice, ubl::syntax::check(doc.root_element()))
+            let mut r = ubl::read::Reader::new(entries);
+            (r.read(root), r.finish())
         }
         #[cfg(feature = "cii")]
         Syntax::Cii => {
-            let mut r = cii::read::Reader::default();
-            let invoice = r.read(root);
-            entries.extend(r.finish());
-            (invoice, cii::syntax::check(doc.root_element(), extended))
+            let mut r = cii::read::Reader::new(entries);
+            (r.read(root), r.finish())
         }
     };
-    let mut breaches = syntax_rules;
-    #[cfg(feature = "cii")]
-    if factur_x {
-        // Peppol's rules on elements are not Factur-X / ZUGFeRD's.
-        breaches.retain(|e| !e.rule.as_deref().is_some_and(|r| r.starts_with("PEPPOL-")));
-    }
+    let root = doc.root_element();
     match syntax {
         #[cfg(feature = "ubl")]
-        Syntax::Ubl => ubl::SCHEMA.check(doc.root_element(), &mut breaches),
-        // Factur-X / ZUGFeRD has a schema of its own for its payloads.
+        Syntax::Ubl => {
+            let mut say = |e| entries.push_unsaid(e);
+            ubl::syntax::check(root, &mut say);
+            ubl::SCHEMA.check(root, &mut say);
+        }
+        // Factur-X / ZUGFeRD has a schema of its own for its payloads, and
+        // Peppol's rules on elements are not its.
         #[cfg(feature = "cii")]
-        Syntax::Cii if factur_x => {}
+        Syntax::Cii if factur_x => cii::syntax::check(root, extended, &mut |e| {
+            if !e.rule.as_deref().is_some_and(|r| r.starts_with("PEPPOL-")) {
+                entries.push_unsaid(e);
+            }
+        }),
         #[cfg(feature = "cii")]
-        Syntax::Cii => cii::SCHEMA.check(doc.root_element(), &mut breaches),
+        Syntax::Cii => {
+            let mut say = |e| entries.push_unsaid(e);
+            cii::syntax::check(root, extended, &mut say);
+            cii::SCHEMA.check(root, &mut say);
+        }
     }
-    xml::extend_unsaid(&mut entries, breaches);
     Ok(Read {
         invoice,
         syntax,
-        entries,
+        entries: entries.finish(),
         #[cfg(feature = "zugferd")]
         pdf: None,
     })
@@ -691,22 +712,16 @@ fn write_model(invoice: &Invoice, syntax: Syntax, profile: &'static en16931::Pro
 pub fn convert(bytes: &[u8], to: Syntax, loss: Loss) -> Result<Converted, ConvertError> {
     let read = read(bytes)?;
     let written = write_unchecked(&read.invoice, to)?;
-    let lost_entries: Vec<Entry> = read
-        .entries
-        .iter()
-        .chain(&written.entries)
-        .filter(|e| e.is_loss())
-        .cloned()
-        .collect();
-    if loss == Loss::Refuse && !lost_entries.is_empty() {
-        return Err(ConvertError::Lossy { lost: lost_entries });
+    let lost = (read.entries.of_kind(Kind::is_loss)).and(written.entries.of_kind(Kind::is_loss));
+    if loss == Loss::Refuse && !lost.is_empty() {
+        return Err(ConvertError::Lossy { lost });
     }
     let report = receive::assess(Ok(read), &Policy::default()).report_declared;
     Ok(Converted {
         document: written.xml,
         report,
         written: written.entries,
-        lost: lost_entries,
+        lost,
     })
 }
 

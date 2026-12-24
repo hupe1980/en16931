@@ -554,7 +554,7 @@ fn the_two_syntaxes_agree() {
 
 /// Excessive nesting is an error from the API, not a stack overflow.
 ///
-/// Both readers refuse before parsing (`roxmltree` recurses per level). The
+/// Both readers refuse before parsing (they recurse per level). The
 /// depth used is just past the limit, not past the overflow, so a broken guard
 /// still yields a failure message.
 #[test]

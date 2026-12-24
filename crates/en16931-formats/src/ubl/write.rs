@@ -50,7 +50,10 @@ pub(crate) fn write(inv: &Invoice, waived: &'static [&'static str]) -> Written {
     } else {
         ("Invoice", NS_INVOICE)
     };
+    // On every amount. A BT-5 far too long for a currency code is written once,
+    // as BT-5: blank, `@currencyID` means that, and repeated it would multiply.
     let ccy = inv.currency.as_ref().map_or("", Code::as_str);
+    let ccy = if ccy.len() > 20 { "" } else { ccy };
 
     let mut x = Xml::new(
         root,

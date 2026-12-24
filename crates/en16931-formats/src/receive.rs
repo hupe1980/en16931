@@ -16,7 +16,9 @@ use en16931::profiles::{self, Declaration};
 use en16931::validation::{Binding, Check};
 use en16931::{Invoice, Profile, Severity};
 
-use crate::report::{self, Entry, Identity, Kind, Layer, Report, RuleSet, Semantic, Validity};
+use crate::report::{
+    self, Entries, Entry, Identity, Kind, Layer, Report, RuleSet, Semantic, Validity,
+};
 use crate::{Error, Read, Syntax};
 
 /// What the receiver requires, and how it reads the authorities' severities.
@@ -134,7 +136,7 @@ impl core::fmt::Display for Received {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         writeln!(f, "recommendation: {}", self.recommendation)?;
         for why in &self.reasons {
-            writeln!(f, "  because {why}")?;
+            writeln!(f, "  because {}", en16931::fmt::Escaped(why))?;
         }
         match &self.declared {
             Some(d) => writeln!(f, "declared: {d}")?,
@@ -219,8 +221,8 @@ pub(crate) fn assess(read: Result<Read, Error>, policy: &Policy) -> Received {
         identity: identity.clone(),
         rule_set: Some(RuleSet::of(p)),
         container: container.clone(),
-        syntax: Layer::of(for_profile(p, &syntax)),
-        schema: schema_under(p, &for_profile(p, &schema)),
+        syntax: Layer::from(for_profile(p, &syntax)),
+        schema: schema_under(p, for_profile(p, &schema)),
         semantic: report::semantic(run(p)),
     };
 
@@ -310,19 +312,19 @@ pub(crate) fn document_layers(read: &Read) -> (Layer, Layer, Layer) {
     let profile = declared.profile().unwrap_or(&profiles::EN16931);
     (
         Layer::of(container),
-        Layer::of(for_profile(profile, &syntax)),
-        Layer::of(for_profile(profile, &schema)),
+        Layer::from(for_profile(profile, &syntax)),
+        Layer::from(for_profile(profile, &schema)),
     )
 }
 
 /// The entries of the container, syntax and schema layers of a read document.
-fn document_entries(read: &Read) -> (Vec<Entry>, Vec<Entry>, Vec<Entry>) {
-    let (schema, syntax): (Vec<Entry>, Vec<Entry>) = read
-        .entries
-        .iter()
-        .cloned()
-        .partition(|e| matches!(e.kind, Kind::Duplicate | Kind::Repeated | Kind::Schema));
-    (container_entries(read), syntax, schema)
+fn document_entries(read: &Read) -> (Vec<Entry>, Entries, Entries) {
+    let schema = |k| matches!(k, Kind::Duplicate | Kind::Repeated | Kind::Schema);
+    (
+        container_entries(read),
+        read.entries.of_kind(|k| !schema(k)),
+        read.entries.of_kind(schema),
+    )
 }
 
 /// The entries `profile` reports: Peppol's cardinality entries only under a
@@ -330,33 +332,27 @@ fn document_entries(read: &Read) -> (Vec<Entry>, Vec<Entry>, Vec<Entry>) {
 /// one, whatever the document declares), CEN's CII data-type rules not under
 /// Factur-X / ZUGFeRD's own profiles, whose rule sets leave them out, and the
 /// ones only KoSIT's configuration reaches only under a profile built on it.
-fn for_profile(profile: &Profile, entries: &[Entry]) -> Vec<Entry> {
+fn for_profile(profile: &Profile, entries: &Entries) -> Entries {
     let peppol = crate::runs_peppol(profile);
     let factur_x = profile.specification_id.contains("urn:factur-x.eu:");
     let kosit = profile.artefacts.contains(&profiles::KOSIT_CONFIG);
-    entries
-        .iter()
-        .filter(|e| kosit || !kosit_only(e))
-        .filter(|e| {
-            !e.rule.as_deref().is_some_and(|rule| match rule {
-                // KoSIT's UBL form of the rule lets the `cbc:ID` UBL requires
-                // beside BT-14 be empty; Peppol's does not.
-                "PEPPOL-EN16931-R008" if e.path.ends_with("/OrderReference/ID") => !peppol,
-                "PEPPOL-EN16931-R008" | "PEPPOL-EN16931-R044" | "PEPPOL-EN16931-R101" => {
-                    !profile.runs(rule)
-                }
-                "BR-TMP-3" => !kosit,
-                // FeRD's rules on elements the model does not have.
-                _ if rule.starts_with("BR-FXEXT-") => profile.id != profiles::ZUGFERD_EXTENDED.id,
-                // MINIMUM and BASIC WL run the core rules on their terms only.
-                _ if rule.starts_with("BR-") => !profile.runs(rule),
-                _ => {
-                    (!peppol && crate::is_peppol_cardinality(rule)) || (factur_x && cen_only(rule))
-                }
-            })
+    entries.under(|rule, kosit_differs| {
+        rule.is_none_or(|rule| match rule {
+            // KoSIT's form lets the element be empty; Peppol's does not.
+            "PEPPOL-EN16931-R008" if kosit_differs => peppol,
+            "PEPPOL-EN16931-R008" | "PEPPOL-EN16931-R044" | "PEPPOL-EN16931-R101" => {
+                profile.runs(rule)
+            }
+            // Only KoSIT's configuration reaches it.
+            _ if kosit_differs && !kosit => false,
+            "BR-TMP-3" => kosit,
+            // FeRD's rules on elements the model does not have.
+            _ if rule.starts_with("BR-FXEXT-") => profile.id == profiles::ZUGFERD_EXTENDED.id,
+            // MINIMUM and BASIC WL run the core rules on their terms only.
+            _ if rule.starts_with("BR-") => profile.runs(rule),
+            _ => !(!peppol && crate::is_peppol_cardinality(rule) || factur_x && cen_only(rule)),
         })
-        .cloned()
-        .collect()
+    })
 }
 
 /// Whether `rule` is one Factur-X / ZUGFeRD's own rule sets leave out.
@@ -368,40 +364,34 @@ fn cen_only(rule: &str) -> bool {
     false
 }
 
-/// Whether `e` is a breach only KoSIT's configuration reaches.
-#[cfg_attr(not(feature = "cii"), allow(unused_variables))]
-fn kosit_only(e: &Entry) -> bool {
-    #[cfg(feature = "cii")]
-    return crate::cii::syntax::is_kosit_only(e);
-    #[cfg(not(feature = "cii"))]
-    false
-}
-
 /// The schema layer as `profile` reads it.
 ///
 /// KoSIT's XRechnung configuration reports two of CEN's warning-level CII
 /// single-occurrence rules at error ([`crate::cii::KOSIT_RAISED`]); under a
 /// profile built on that configuration, such a repeat is a duplicate.
-fn schema_under(profile: &Profile, entries: &[Entry]) -> Layer {
-    let kosit = profile.artefacts.contains(&profiles::KOSIT_CONFIG);
-    Layer::of(
-        entries
-            .iter()
-            .cloned()
-            .map(|mut e| {
-                if kosit && e.kind == Kind::Repeated && e.rule.as_deref().is_some_and(raised) {
-                    e.kind = Kind::Duplicate;
-                    e.message = format!(
-                        "a further occurrence of an element CEN's syntax rule allows once, which \
-                         KoSIT's configuration reports as an error under {}; the first is read, \
-                         this one is not",
-                        profile.id
-                    );
-                }
-                e
-            })
-            .collect(),
-    )
+fn schema_under(profile: &Profile, mut entries: Entries) -> Layer {
+    if profile.artefacts.contains(&profiles::KOSIT_CONFIG) {
+        let raised = |kind, rule: &Option<String>| {
+            kind == Kind::Repeated && rule.as_deref().is_some_and(raised)
+        };
+        for e in entries.kept.iter_mut().filter(|e| raised(e.kind, &e.rule)) {
+            e.kind = Kind::Duplicate;
+            e.message = format!(
+                "a further occurrence of an element CEN's syntax rule allows once, which \
+                 KoSIT's configuration reports as an error under {}; the first is read, \
+                 this one is not",
+                profile.id
+            );
+        }
+        for o in entries
+            .omitted
+            .iter_mut()
+            .filter(|o| raised(o.kind, &o.rule))
+        {
+            o.kind = Kind::Duplicate;
+        }
+    }
+    Layer::from(entries)
 }
 
 /// Whether KoSIT raises `rule` to error under XRechnung.
@@ -415,24 +405,24 @@ fn raised(rule: &str) -> bool {
 
 /// `"duplicate Foo/Bar; schema Baz"` — the fatal entries of a layer.
 fn fatal_entries(layer: &Layer) -> String {
-    layer
-        .entries
-        .iter()
-        .filter(|e| e.level() == Severity::Fatal)
-        .map(|e| match &e.term {
-            // A reason names the business term, not only the syntax path.
-            Some(t) => format!("{} {} ({t})", e.kind.as_str(), e.path),
-            None => format!("{} {}", e.kind.as_str(), e.path),
-        })
-        .collect::<Vec<_>>()
-        .join("; ")
+    let fatal = layer.entries.of_kind(|k| k.level() == Severity::Fatal);
+    let names = fatal.iter().map(|e| match &e.term {
+        // A reason names the business term, not only the syntax path.
+        Some(t) => format!("{} {} ({t})", e.kind.as_str(), e.path),
+        None => format!("{} {}", e.kind.as_str(), e.path),
+    });
+    report::list(fatal.total(), "; ", names)
 }
 
 /// `"2 fatal finding(s): BR-CO-10, BR-CO-15"`, or `None` when nothing is fatal.
 fn fatal_findings(report: &Report) -> Option<String> {
     let r = report.semantic.report.as_ref()?;
-    let rules: Vec<&str> = r.fatal().map(|f| f.rule.as_str()).collect();
-    (!rules.is_empty()).then(|| format!("{} fatal finding(s): {}", rules.len(), rules.join(", ")))
+    let count = r.count(Severity::Fatal);
+    let rules = r.fatal().map(|f| f.rule.clone());
+    (count > 0).then(|| {
+        let rules = report::list(count, ", ", rules);
+        format!("{count} fatal finding(s): {rules}")
+    })
 }
 
 /// The container's entries: for a hybrid PDF, every disagreement between its

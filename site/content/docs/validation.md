@@ -298,14 +298,14 @@ use en16931::{Report, Invoice, profiles};
 
 let report = profiles::XRECHNUNG.validate(&Invoice::default());
 let out = Report::of(&report);
-assert_eq!(out.schema, "en16931-report/4");
+assert_eq!(out.schema, "en16931-report/5");
 assert_eq!(out.profile.as_deref(), Some("XRechnung 3.0"));
 assert!(out.layers.is_empty());   // a bare model: there was no document
 ```
 
 ```json
 {
-  "schema": "en16931-report/4",
+  "schema": "en16931-report/5",
   "valid": false,
   "profile": "XRechnung 3.0",
   "edition": "EN 16931-1:2017+A1:2019",
@@ -323,7 +323,7 @@ assert!(out.layers.is_empty());   // a bare model: there was no document
   "suppressed": [], "relevelled": [], "leftOut": [],
   "source": null, "identity": null, "declaration": null,
   "recommendation": null, "reasons": [], "layers": [], "required": null,
-  "findings": [
+  "omitted": [], "findings": [
     { "rule": "BR-02", "severity": "fatal", "source": "standard+artefact",
       "location": "BT-1", "text": "An Invoice shall have an Invoice number (BT-1)." }
   ]
@@ -335,11 +335,14 @@ fills:
 
 | Field | Content |
 |---|---|
-| `layers` | container, syntax, schema, semantic — each `valid`, `invalid` or `skipped`, with entries carrying a kind, a level, a syntax path, the business term, the value and the cited artefact rule |
+| `layers` | container, syntax, schema, semantic — each `valid`, `invalid` or `skipped`, with entries carrying a kind, a level, a syntax path, the business term, the value and the cited artefact rule; `omitted` counts those past the first 100 of a kind and rule |
 | `identity` | seller, BT-1, BT-2 |
 | `declaration` | what the document's BT-24 declares, as classified |
 | `recommendation`, `reasons` | `accept`, `reject` or `undefined`, and why |
 | `required` | the report under the profile the receiver requires, when that is not the declared one |
+
+A rule that fails more than 100 times keeps its first 100 findings; `omitted` states
+how many more, by rule and level.
 
 `en16931 validate --format json` prints them. SVRL renders every layer: a fatal
 or warning entry is an `svrl:failed-assert` with an id in this crate's namespace
@@ -389,7 +392,9 @@ and needs a product a `Decimal` cannot hold fails, with a hint saying why.
 The property suite runs on every commit, beside coverage-guided fuzzing of the
 readers. The readers in `en16931-formats` refuse nesting deeper than
 [`MAX_DEPTH`](https://docs.rs/en16931-formats/latest/en16931_formats/constant.MAX_DEPTH.html)
-before parsing, and any document carrying a DTD — see
+and more than
+[`MAX_ATTRIBUTES`](https://docs.rs/en16931-formats/latest/en16931_formats/constant.MAX_ATTRIBUTES.html)
+on one element before parsing, and any document carrying a DTD — see
 [syntaxes](@/docs/syntaxes.md#the-document-is-hostile-until-it-parses).
 
 ## See also

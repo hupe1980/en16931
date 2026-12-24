@@ -17,7 +17,7 @@ use en16931::{
     Date, DocumentKind, DocumentReference, Identifier, InvoiceAmount, Percentage, Quantity,
 };
 
-use crate::report::{Entry, Kind};
+use crate::report::{Collector, Entry, Kind};
 use crate::xml::Term;
 use crate::xml::{Node, kid, kids, name};
 
@@ -27,7 +27,7 @@ pub(crate) struct Reader {
     /// Element paths encountered and not mapped, as `Parent/Child`, each once.
     unmapped: BTreeSet<String>,
     /// Everything else the reader has to say, in document order.
-    entries: Vec<Entry>,
+    entries: Collector,
     /// BT-5, pre-scanned: lines come before the header settlement that
     /// carries it, and every amount's `@currencyID` is checked against it.
     currency: Option<String>,
@@ -70,6 +70,14 @@ fn identifier(n: Node<'_, '_>) -> Identifier {
 }
 
 impl Reader {
+    /// A reader that adds to what is said of the document already.
+    pub(crate) fn new(entries: Collector) -> Self {
+        Self {
+            entries,
+            ..Self::default()
+        }
+    }
+
     /// Note an element this reader does not map.
     fn push_path(&mut self, parent: &str, child: &str) {
         self.unmapped.insert(format!("{parent}/{child}"));
@@ -83,7 +91,7 @@ impl Reader {
 
     /// Everything the reader has to say: its own entries in document order, then
     /// each unmapped path once, sorted.
-    pub(crate) fn finish(self) -> Vec<Entry> {
+    pub(crate) fn finish(self) -> Collector {
         let mut out = self.entries;
         out.extend(self.unmapped.into_iter().map(|path| {
             Entry::new(
@@ -151,7 +159,8 @@ impl Reader {
                     Entry::new(
                         Kind::Malformed,
                         path.to_owned(),
-                        format!("an amount in {ccy}, not in the invoice currency (BT-5 = {doc}); not read"),
+                        // Cut: every amount of the document repeats it.
+                        format!("an amount in {ccy}, not in the invoice currency (BT-5 = {doc:.20}); not read"),
                     )
                     .term(term.to_string())
                     .value(ccy.to_owned()),

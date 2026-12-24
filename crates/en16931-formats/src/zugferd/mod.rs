@@ -76,6 +76,8 @@ mod embed;
 mod extract;
 mod profile;
 
+use en16931::fmt::Escaped;
+
 pub use embed::{
     EmbedError, EmbedOptions, Embeddable, Existing, Metadata, Relationship, embed, payload,
 };
@@ -87,7 +89,7 @@ pub use profile::{IsInvoice, Profile};
 #[non_exhaustive]
 pub enum Error {
     /// The bytes are not a PDF this crate can parse; the parser's message.
-    #[error("not a readable PDF: {0}")]
+    #[error("not a readable PDF: {}", Escaped(.0))]
     Pdf(String),
     /// A readable PDF with no embedded file that looks like an invoice.
     #[error("no embedded invoice found (looked for {looked_for:?}, found {found:?})")]
@@ -98,7 +100,10 @@ pub enum Error {
         found: Vec<String>,
     },
     /// The embedded file is in an encoding an XML reader must refuse — named.
-    #[error("the embedded invoice is encoded as {found}; it must be UTF-8 or UTF-16")]
+    #[error(
+        "the embedded invoice is encoded as {}; it must be UTF-8 or UTF-16",
+        Escaped(found)
+    )]
     Encoding {
         /// What was found: a declared encoding, or what the bytes are not.
         found: String,
@@ -117,7 +122,7 @@ pub enum Error {
     /// A stream declares a filter its data does not decode through.
     ///
     /// Corrupt compressed data, or a filter the reader does not implement.
-    #[error("{stream} does not decode: {reason}")]
+    #[error("{stream} does not decode: {}", Escaped(reason))]
     Undecodable {
         /// Which stream.
         stream: PdfStream,

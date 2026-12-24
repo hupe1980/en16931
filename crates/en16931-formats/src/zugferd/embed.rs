@@ -27,6 +27,7 @@ use std::fmt::Write as _;
 use std::ops::Range;
 use std::time::SystemTime;
 
+use en16931::fmt::Escaped;
 use en16931::profiles::{En16931, XRechnung};
 use en16931::validation::profile::{ProfileMarker, Validated};
 use lopdf::{Dictionary, Object, ObjectId};
@@ -190,7 +191,7 @@ pub enum EmbedError {
     /// PDF/A-1 and PDF/A-2 forbid embedding an XML file.
     #[error(
         "{} — a hybrid invoice must be PDF/A-3, and embed does not convert to PDF/A",
-        match part { Some(p) => format!("the PDF declares PDF/A-{p}"), None => "the PDF declares no PDF/A conformance".to_owned() }
+        match part { Some(p) => format!("the PDF declares PDF/A-{}", Escaped(p)), None => "the PDF declares no PDF/A conformance".to_owned() }
     )]
     NotPdfA3 {
         /// `pdfaid:part`, when the XMP states one.
@@ -206,7 +207,7 @@ pub enum EmbedError {
     #[error("the /Metadata stream is filtered; PDF/A requires the XMP packet unfiltered")]
     FilteredMetadata,
     /// The XMP packet is not UTF-8 XML with an `rdf:RDF` element.
-    #[error("the XMP packet cannot be edited: {0}")]
+    #[error("the XMP packet cannot be edited: {}", Escaped(.0))]
     Metadata(String),
     /// The PDF already carries an invoice or its metadata.
     #[error("the PDF already carries {0}; embedding a second invoice is refused")]
@@ -752,8 +753,7 @@ enum Bag {
 
 impl Xmp {
     fn parse(packet: &str) -> Result<Self, EmbedError> {
-        let doc =
-            roxmltree::Document::parse(packet).map_err(|e| EmbedError::Metadata(e.to_string()))?;
+        let doc = crate::xml::parse(packet).map_err(|e| EmbedError::Metadata(e.to_string()))?;
         let rdf = doc
             .descendants()
             .find(|n| n.has_tag_name((RDF_NS, "RDF")))

@@ -7,6 +7,8 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use en16931::fmt::Escaped;
+
 use super::{Error, IsInvoice, Limit, PdfStream, Profile, TreeDefect};
 
 /// Embedded filenames a ZUGFeRD or Factur-X invoice may use. ⚠
@@ -120,8 +122,9 @@ impl std::fmt::Display for Divergence {
             ),
             Self::Relationship { found, profile } => write!(
                 f,
-                "the invoice is attached as /AFRelationship /{found}, but {profile:?} carries the \
-                 invoice itself rather than accompanying one — /Data says the pages are the invoice"
+                "the invoice is attached as /AFRelationship /{}, but {profile:?} carries the \
+                 invoice itself rather than accompanying one — /Data says the pages are the invoice",
+                Escaped(found)
             ),
             Self::NoXmp => f.write_str(
                 "the PDF carries no XMP invoice metadata; the payload was found by filename, and \
@@ -143,8 +146,9 @@ impl std::fmt::Display for Divergence {
             Self::NotPdfA3 { part } => match part {
                 Some(p) => write!(
                     f,
-                    "the PDF claims PDF/A-{p}; ZUGFeRD and Factur-X require PDF/A-3, and parts 1 \
-                     and 2 forbid embedding a file of arbitrary type at all"
+                    "the PDF claims PDF/A-{}; ZUGFeRD and Factur-X require PDF/A-3, and parts 1 \
+                     and 2 forbid embedding a file of arbitrary type at all",
+                    Escaped(p)
                 ),
                 None => f.write_str(
                     "the PDF claims no PDF/A conformance; ZUGFeRD and Factur-X require PDF/A-3, \
@@ -1175,7 +1179,8 @@ fn diverge(
 /// * `pdfaid:part` and `pdfaid:conformance` come from the PDF/A
 ///   identification namespace only.
 ///
-/// A packet that is not well-formed XML yields no fields
+/// A packet that is not well-formed XML, or that the readers' limits on nesting
+/// and attributes refuse, yields no fields
 /// ([`Divergence::NoXmp`]). The packet is inflated through the call's budget;
 /// over the limit is an error.
 fn read_xmp(doc: &lopdf::Document, budget: &mut Budget) -> Result<Xmp, Error> {
@@ -1206,7 +1211,7 @@ fn invoice_family(uri: &str) -> Option<u8> {
 
 /// [`Xmp`] from a packet's text.
 fn parse_xmp(packet: &str) -> Xmp {
-    let Ok(doc) = roxmltree::Document::parse(packet) else {
+    let Ok(doc) = crate::xml::parse(packet) else {
         return Xmp::default();
     };
     // (rank, value) per field: the newest family wins, the first occurrence

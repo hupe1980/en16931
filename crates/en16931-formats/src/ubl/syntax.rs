@@ -5,14 +5,13 @@
 use crate::report::{Entry, Kind};
 use crate::xml::{Node, child_text, is_empty, kid, kids, name, path_of, text};
 
-/// Every breach in the document.
-pub(crate) fn check(root: Node<'_, '_>) -> Vec<Entry> {
-    let mut out = Vec::new();
+/// Say every breach in the document.
+pub(crate) fn check(root: Node<'_, '_>, say: &mut dyn FnMut(Entry)) {
     let mut push = |path: String, rule: &str, what: &str, value: Option<String>| {
         let mut e = Entry::new(Kind::Schema, path, what);
         e.rule = (!rule.is_empty()).then(|| rule.to_owned());
         e.value = value;
-        out.push(e);
+        say(e);
     };
     for n in root.descendants().filter(Node::is_element) {
         let local = name(n);
@@ -84,18 +83,20 @@ pub(crate) fn check(root: Node<'_, '_>) -> Vec<Entry> {
                     );
                 }
             }
-        } else if let Some(rule) = tax_rule(n, local) {
-            let scheme = kid(n, "TaxScheme").and_then(|s| child_text(s, "ID"));
-            if !scheme
-                .as_deref()
-                .is_some_and(|s| s.eq_ignore_ascii_case("VAT"))
-            {
-                push(
-                    format!("{}/TaxScheme/ID", path_of(n)),
-                    rule,
-                    "not VAT, so CEN's assertion finds no VAT category code here",
-                    scheme,
-                );
+        } else if let Some((tax, rule)) = tax_rule(n, local) {
+            for c in kids(n).filter(|c| name(*c) == tax) {
+                let scheme = kid(c, "TaxScheme").and_then(|s| child_text(s, "ID"));
+                if !scheme
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("VAT"))
+                {
+                    push(
+                        format!("{}/TaxScheme/ID", path_of(c)),
+                        rule,
+                        "not VAT, so CEN's assertion finds no VAT category code here",
+                        scheme,
+                    );
+                }
             }
         } else if local == "DocumentReference" && in_a_line(n) {
             let code = child_text(n, "DocumentTypeCode");
@@ -119,20 +120,20 @@ pub(crate) fn check(root: Node<'_, '_>) -> Vec<Entry> {
             );
         }
     }
-    out
 }
 
-/// The rule that wants a VAT category code in this tax category.
-fn tax_rule(n: Node<'_, '_>, local: &str) -> Option<&'static str> {
-    let parent = n.parent_element()?;
-    match (local, name(parent)) {
-        ("TaxCategory", "TaxSubtotal") => Some("BR-47"),
-        ("TaxCategory", "AllowanceCharge") => {
-            let charge = child_text(parent, "ChargeIndicator");
+/// The tax category child of `n`, and the rule that wants a VAT category code in
+/// each. Asked of the parent: a look at its other children from every category
+/// is quadratic.
+fn tax_rule(n: Node<'_, '_>, local: &str) -> Option<(&'static str, &'static str)> {
+    match local {
+        "TaxSubtotal" => Some(("TaxCategory", "BR-47")),
+        "AllowanceCharge" => {
+            let charge = child_text(n, "ChargeIndicator");
             let charge = matches!(charge.as_deref(), Some("true" | "1"));
-            Some(if charge { "BR-37" } else { "BR-32" })
+            Some(("TaxCategory", if charge { "BR-37" } else { "BR-32" }))
         }
-        ("ClassifiedTaxCategory", "Item") if in_a_line(parent) => Some("BR-CO-04"),
+        "Item" if in_a_line(n) => Some(("ClassifiedTaxCategory", "BR-CO-04")),
         _ => None,
     }
 }

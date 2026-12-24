@@ -5,7 +5,8 @@
 //! and to no later one, so `CII-DT-010` to `-012` (behind `//ram:TypeCode`) never
 //! fire, and are not reported here. `CII-DT-015` to `-030` on the header's
 //! `ram:AdditionalReferencedDocument` are behind `CII-SR-475` in CEN's artefact
-//! but not in the older one KoSIT's configuration ships ([`is_kosit_only`]).
+//! but not in the older one KoSIT's configuration ships; `receive` tells them
+//! apart.
 
 use std::sync::OnceLock;
 
@@ -85,25 +86,12 @@ pub(crate) fn is_cen_only(rule: &str) -> bool {
     rule.starts_with("CII-DT-") && rule != "CII-DT-097"
 }
 
-/// Whether an entry is a breach only the CEN artefact in KoSIT's configuration
-/// reaches: one of the header's supporting documents (BG-24, BT-17, BT-18).
-pub(crate) fn is_kosit_only(e: &Entry) -> bool {
-    e.path
-        .contains("/ApplicableHeaderTradeAgreement/AdditionalReferencedDocument/")
-        && e.rule
-            .as_deref()
-            .is_some_and(|r| ("CII-DT-015"..="CII-DT-030").contains(&r))
-}
-
-/// Every breach in the document.
+/// Say every breach in the document.
 ///
 /// `extended` adds `FeRD`'s rules on elements the model does not have, for a
 /// document that declares ZUGFeRD / Factur-X EXTENDED.
-pub(crate) fn check(root: Node<'_, '_>, extended: bool) -> Vec<Entry> {
-    let mut c = Check {
-        out: Vec::new(),
-        extended,
-    };
+pub(crate) fn check(root: Node<'_, '_>, extended: bool, say: &mut dyn FnMut(Entry)) {
+    let mut c = Check { say, extended };
     c.attributes(root, DOCUMENT);
     for n in root.descendants().filter(Node::is_element) {
         c.element(n);
@@ -111,19 +99,18 @@ pub(crate) fn check(root: Node<'_, '_>, extended: bool) -> Vec<Entry> {
             c.ferd(n);
         }
     }
-    c.out
 }
 
-struct Check {
-    out: Vec<Entry>,
+struct Check<'s> {
+    say: &'s mut dyn FnMut(Entry),
     extended: bool,
 }
 
-impl Check {
+impl Check<'_> {
     fn push(&mut self, path: String, rule: &str, what: &str, value: Option<String>) {
         let mut e = Entry::new(Kind::Schema, path, what).rule(rule);
         e.value = value;
-        self.out.push(e);
+        (self.say)(e);
     }
 
     fn attributes(&mut self, n: Node<'_, '_>, forbidden: Forbidden) {
@@ -217,7 +204,15 @@ impl Check {
                 }
             }
             "TypeCode" => self.attributes(n, TYPE_CODE),
-            "TaxTotalAmount" => self.tax_total(n),
+            "SpecifiedTradeSettlementHeaderMonetarySummation" => self.tax_totals(n),
+            "ApplicableHeaderTradeSettlement"
+            | "SpecifiedLineTradeSettlement"
+            | "SpecifiedTradeAllowanceCharge" => {
+                let rule = vat_rule(n, local);
+                for tax in kids(n).filter(|t| is_vat_category(local, name(*t))) {
+                    self.tax(tax, Some(rule));
+                }
+            }
             "AppliedTradeAllowanceCharge" if kid(n, "ChargeIndicator").is_none() => self.push(
                 format!("{}/ChargeIndicator", path_of(n)),
                 "PEPPOL-EN16931-R044",
@@ -236,33 +231,14 @@ impl Check {
                 );
                 self.attributes(n, if plain { PLAIN_ID } else { ID });
             }
+            // The one amount that states its currency.
+            "TaxTotalAmount" => {}
             _ if local.ends_with("Amount") => self.attributes(n, AMOUNT),
             _ if local.ends_with("Quantity") => {
                 self.attributes(n, QUANTITY);
             }
-            _ if local.ends_with("TradeTax") => {
-                let code = child_text(n, "TypeCode");
-                if let Some(rule) = tax_rule(n, parent)
-                    && !code
-                        .as_deref()
-                        .is_some_and(|c| c.eq_ignore_ascii_case("VAT"))
-                {
-                    self.push(
-                        format!("{}/TypeCode", path_of(n)),
-                        rule,
-                        "not VAT, so CEN's assertion finds no VAT category code here",
-                        code,
-                    );
-                } else if let Some(t) = kid(n, "TypeCode")
-                    && text(t).as_deref() != Some("VAT")
-                {
-                    self.push(
-                        path_of(t),
-                        "CII-DT-037",
-                        "a tax whose type code is not VAT",
-                        text(t),
-                    );
-                }
+            _ if local.ends_with("TradeTax") && !is_vat_category(parent, local) => {
+                self.tax(n, None);
             }
             _ if local.ends_with("ReferencedDocument") => self.reference(n, local),
             _ => {}
@@ -270,22 +246,21 @@ impl Check {
     }
 
     /// `BR-CO-15` counts the total by its currency.
-    fn tax_total(&mut self, n: Node<'_, '_>) {
-        let currency = |t: Node<'_, '_>| t.attribute("currencyID").map(str::to_owned);
-        let settlement = n.parent_element().and_then(|p| p.parent_element());
-        let document = settlement.and_then(|s| child_text(s, "InvoiceCurrencyCode"));
-        let stated = n.parent_element().is_some_and(|p| {
-            kids(p).any(|t| name(t) == "TaxTotalAmount" && currency(t) == document)
-        });
-        let total = |want| {
-            let raw = n.parent_element().and_then(|p| child_text(p, want))?;
-            crate::xml::xs_decimal(&raw).ok()
-        };
+    fn tax_totals(&mut self, n: Node<'_, '_>) {
+        let totals = || kids(n).filter(|t| name(*t) == "TaxTotalAmount");
+        let document = n
+            .parent_element()
+            .and_then(|s| child_text(s, "InvoiceCurrencyCode"));
+        let stated = totals().any(|t| t.attribute("currencyID") == document.as_deref());
+        let total = |want| crate::xml::xs_decimal(&child_text(n, want)?).ok();
         // The assertion's other branch: no VAT, so BT-112 is BT-109.
         let without_vat = total("GrandTotalAmount") == total("TaxBasisTotalAmount");
-        if currency(n).is_none() && !stated && !without_vat {
+        if stated || without_vat {
+            return;
+        }
+        for t in totals().filter(|t| !t.has_attribute("currencyID")) {
             self.push(
-                format!("{}/@currencyID", path_of(n)),
+                format!("{}/@currencyID", path_of(t)),
                 if self.extended {
                     "BR-FXEXT-CO-15"
                 } else {
@@ -293,6 +268,32 @@ impl Check {
                 },
                 "absent, so CEN's assertion finds no VAT total (BT-110) in the invoice currency",
                 None,
+            );
+        }
+    }
+
+    /// One tax; `vat` is the rule that wants a VAT category code in it.
+    fn tax(&mut self, n: Node<'_, '_>, vat: Option<&str>) {
+        let code = child_text(n, "TypeCode");
+        if let Some(rule) = vat
+            && !code
+                .as_deref()
+                .is_some_and(|c| c.eq_ignore_ascii_case("VAT"))
+        {
+            self.push(
+                format!("{}/TypeCode", path_of(n)),
+                rule,
+                "not VAT, so CEN's assertion finds no VAT category code here",
+                code,
+            );
+        } else if let Some(t) = kid(n, "TypeCode")
+            && text(t).as_deref() != Some("VAT")
+        {
+            self.push(
+                path_of(t),
+                "CII-DT-037",
+                "a tax whose type code is not VAT",
+                text(t),
             );
         }
     }
@@ -425,20 +426,30 @@ impl Check {
     }
 }
 
-/// The rule that wants a VAT category code in this tax.
-fn tax_rule(n: Node<'_, '_>, parent: &str) -> Option<&'static str> {
-    match (name(n), parent) {
-        ("ApplicableTradeTax", "ApplicableHeaderTradeSettlement") => Some("BR-47"),
-        ("ApplicableTradeTax", "SpecifiedLineTradeSettlement") => Some("BR-CO-04"),
-        ("CategoryTradeTax", "SpecifiedTradeAllowanceCharge") => {
-            let charge = n
-                .parent_element()
-                .and_then(|p| kid(p, "ChargeIndicator"))
-                .and_then(|i| child_text(i, "Indicator"));
-            let charge = matches!(charge.as_deref(), Some("true" | "1"));
-            Some(if charge { "BR-37" } else { "BR-32" })
+/// Whether CEN wants a VAT category code in the tax `local` of `parent`.
+fn is_vat_category(parent: &str, local: &str) -> bool {
+    matches!(
+        (parent, local),
+        (
+            "ApplicableHeaderTradeSettlement" | "SpecifiedLineTradeSettlement",
+            "ApplicableTradeTax"
+        ) | ("SpecifiedTradeAllowanceCharge", "CategoryTradeTax")
+    )
+}
+
+/// The rule that wants it, for every such tax of the group `n`. Asked of the
+/// group: a look at its other children from every tax is quadratic.
+fn vat_rule(n: Node<'_, '_>, local: &str) -> &'static str {
+    match local {
+        "ApplicableHeaderTradeSettlement" => "BR-47",
+        "SpecifiedLineTradeSettlement" => "BR-CO-04",
+        _ => {
+            let charge = kid(n, "ChargeIndicator").and_then(|i| child_text(i, "Indicator"));
+            match charge.as_deref() {
+                Some("true" | "1") => "BR-37",
+                _ => "BR-32",
+            }
         }
-        _ => None,
     }
 }
 
