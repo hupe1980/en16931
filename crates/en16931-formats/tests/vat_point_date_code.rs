@@ -5,6 +5,11 @@
 //! code, so `BR-CL-06` is one rule, and the CII binding translates both ways.
 //! Both CEN lists are read from the artefacts.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 mod common;
 
 use en16931::codes::generated::VAT_POINT_DATE_CODES;

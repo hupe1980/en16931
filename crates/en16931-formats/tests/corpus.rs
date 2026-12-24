@@ -6,6 +6,11 @@
 //! The corpus is not committed (`cargo xtask fetch`). Absent, the suites skip
 //! with a message; CI sets `EN16931_REQUIRE_SPEC=1` to make that a failure.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 mod common;
 
 use std::path::{Path, PathBuf};

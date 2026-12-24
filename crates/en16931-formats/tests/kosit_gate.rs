@@ -7,6 +7,11 @@
 //! judge differently is in [`DIFFERENCES`] with the side that is right and why;
 //! an entry that no longer differs fails too.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 mod common;
 #[path = "common/java.rs"]
 mod java;

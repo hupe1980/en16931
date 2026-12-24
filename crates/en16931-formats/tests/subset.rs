@@ -6,6 +6,11 @@
 //! Prohibitions with a conditional context (a predicate, `ends-with(…)`, a
 //! wildcard) need an XPath engine; they are counted and printed as unchecked.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 mod common;
 
 /// The prefix CEN's artefacts use for a namespace URI.

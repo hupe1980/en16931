@@ -308,6 +308,11 @@ pub const RULE_PROPERTY: &str = "en16931-rule";
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "roxmltree on documents of this repository and its reference corpus"
+    )]
+
     use super::*;
     use crate::{Invoice, profiles, validate};
 

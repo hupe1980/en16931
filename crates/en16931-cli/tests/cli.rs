@@ -1,6 +1,11 @@
 //! The command, exercised as a process: output, and the exit codes
 //! (`0` valid, `1` rejected, `2` could not run) pipelines build on.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 use std::io::Write as _;
 
 use assert_cmd::Command;

@@ -1526,8 +1526,7 @@ mod sepa_tests {
             }),
             ..Default::default()
         };
-        let out = crate::validation::raised(&EN_SEPA_01, &inv);
-        out
+        crate::validation::raised(&EN_SEPA_01, &inv)
     }
 
     fn sepa_01_hint(id: &str) -> String {

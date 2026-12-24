@@ -705,15 +705,15 @@ fn write_model(invoice: &Invoice, syntax: Syntax, profile: &'static en16931::Pro
 /// # Errors
 ///
 /// [`ConvertError::Read`] when the source cannot be read;
-/// [`ConvertError::Lossy`] when something would be lost and `loss` is
+/// [`ConvertError::Lossy`] when something would be lost and `on_loss` is
 /// [`Loss::Refuse`]; [`ConvertError::Unwritable`] when the target schema has
 /// no form for the model.
 #[cfg(any(feature = "ubl", feature = "cii"))]
-pub fn convert(bytes: &[u8], to: Syntax, loss: Loss) -> Result<Converted, ConvertError> {
+pub fn convert(bytes: &[u8], to: Syntax, on_loss: Loss) -> Result<Converted, ConvertError> {
     let read = read(bytes)?;
     let written = write_unchecked(&read.invoice, to)?;
     let lost = (read.entries.of_kind(Kind::is_loss)).and(written.entries.of_kind(Kind::is_loss));
-    if loss == Loss::Refuse && !lost.is_empty() {
+    if on_loss == Loss::Refuse && !lost.is_empty() {
         return Err(ConvertError::Lossy { lost });
     }
     let report = receive::assess(Ok(read), &Policy::default()).report_declared;

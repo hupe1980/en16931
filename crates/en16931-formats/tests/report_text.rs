@@ -4,6 +4,11 @@
 //! its detail and hint, every layer state, and a report header. The CLI prints
 //! these unchanged.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 mod common;
 
 use en16931::Severity;

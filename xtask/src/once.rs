@@ -14,6 +14,11 @@
 //!   whitespace-normalised) to a literal. Anything else goes to `UNCHECKED` with
 //!   the reason.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 

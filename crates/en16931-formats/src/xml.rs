@@ -1457,6 +1457,9 @@ mod tests {
     #[test]
     fn a_tag_past_the_attribute_limit_is_refused() {
         type Tag = fn(usize) -> String;
+        fn push(name: &'static str) -> impl Fn(String, usize) -> String {
+            move |s, i| s + &format!("{name}{i}='u{i}'")
+        }
         let attributes: Tag = |n| format!("<a{}/>", (0..n).fold(String::new(), push(" a")));
         let namespaces: Tag = |n| format!("<a{}/>", (0..n).fold(String::new(), push(" xmlns:a")));
         let nested: Tag = |n| {
@@ -1464,9 +1467,6 @@ mod tests {
             let rest = (n / 2..n).fold(String::new(), push(" xmlns:a"));
             format!("<a{half}><b{rest}/></a>")
         };
-        fn push(name: &'static str) -> impl Fn(String, usize) -> String {
-            move |s, i| s + &format!("{name}{i}='u{i}'")
-        }
         for tag in [attributes, namespaces, nested] {
             parse(&tag(MAX_ATTRIBUTES)).expect("the limit is allowed");
             let refused = parse(&tag(MAX_ATTRIBUTES + 1)).map(|_| ());
@@ -1521,12 +1521,13 @@ mod tests {
         let xml = format!("<{long}/>");
         let doc = parse(&xml).expect("well-formed");
         assert_eq!(name(doc.root_element()), "é".repeat(MAX_NAME / 2));
-        for table in [
+        let tables: &[&[(&str, &[&str])]] = &[
             #[cfg(feature = "ubl")]
             crate::ubl::order::ORDER,
             #[cfg(feature = "cii")]
             crate::cii::order::ORDER,
-        ] {
+        ];
+        for table in tables {
             let mut names = table.iter().flat_map(|(p, kids)| kids.iter().chain([p]));
             assert!(names.all(|n| n.len() < MAX_NAME));
         }

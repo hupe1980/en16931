@@ -9,6 +9,11 @@
 //! sequence. (Instances alone get the order wrong: KoSIT's mutation instances
 //! outvote valid ones, and mutually exclusive elements never co-occur.)
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
