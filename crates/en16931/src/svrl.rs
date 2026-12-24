@@ -45,6 +45,11 @@ pub const SVRL_NS: &str = "http://purl.oclc.org/dsdl/svrl";
 /// [`Finding::hint`]: crate::Finding::hint
 pub const HINT_DIAGNOSTIC: &str = "en16931-hint";
 
+/// Whether XML 1.0 cannot represent `c` at all, escaped or not.
+const fn forbidden(c: char) -> bool {
+    matches!(c, '\0'..='\x08' | '\x0b' | '\x0c' | '\x0e'..='\x1f' | '\u{fffe}' | '\u{ffff}')
+}
+
 /// Escape the five XML metacharacters and drop characters XML 1.0 forbids.
 fn escape(s: &str, out: &mut String) {
     for c in s.chars() {
@@ -54,8 +59,11 @@ fn escape(s: &str, out: &mut String) {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
-            // XML 1.0 forbids most control characters.
-            c if (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r') => {}
+            // As a character, an attribute value would read back as a space.
+            '\t' | '\n' | '\r' => {
+                let _ = write!(out, "&#{};", u32::from(c));
+            }
+            c if forbidden(c) => {}
             c => out.push(c),
         }
     }
@@ -77,8 +85,7 @@ fn comment(body: &str, out: &mut String) {
                 last_was_dash = true;
                 out.push('-');
             }
-            // XML 1.0 cannot represent these at all, comment or not.
-            c if (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r') => {}
+            c if forbidden(c) => {}
             c => {
                 last_was_dash = false;
                 out.push(c);
@@ -100,7 +107,7 @@ fn comment(body: &str, out: &mut String) {
 ///
 /// An entry's term, value and cited rule are `svrl:property-reference`
 /// elements, its hint a `svrl:diagnostic-reference`.
-/// [`Report::required`] is not rendered; call this again for it.
+/// [`Report::required`] is not rendered; [`reports_to_svrl`] renders both.
 ///
 /// ```
 /// use en16931::{Invoice, profiles, report::Report};
@@ -112,16 +119,71 @@ fn comment(body: &str, out: &mut String) {
 #[must_use]
 pub fn to_svrl(report: &Report) -> String {
     let mut out = String::with_capacity(256 + report.findings.len() * 160);
-    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    out.push_str(XML_DECLARATION);
+    schematron_output(report, None, &mut out);
+    out
+}
+
+/// Render any number of reports, each with its [`Report::required`], as one
+/// XML document.
+///
+/// A single report without a required one is [`to_svrl`]'s output. Otherwise a
+/// `reports` element wraps one `svrl:schematron-output` per report, whose `file`
+/// is [`Report::source`] (`-` without one) and whose `role` is `as declared` or `as required`.
+///
+/// ```
+/// use en16931::{Invoice, profiles, report::Report, svrl};
+///
+/// let mut report = Report::of(&profiles::EN16931.validate(&Invoice::default()));
+/// assert_eq!(svrl::reports_to_svrl(&[report.clone()]), svrl::to_svrl(&report));
+///
+/// report.source = Some("a & b.xml".into());
+/// let required = Report::of(&profiles::XRECHNUNG.validate(&Invoice::default()));
+/// report.required = Some(Box::new(required));
+/// let xml = svrl::reports_to_svrl(&[report]);
+/// assert!(xml.contains(r#" file="a &amp; b.xml" role="as declared""#));
+/// assert!(xml.contains(r#" role="as required""#));
+/// ```
+#[must_use]
+pub fn reports_to_svrl(reports: &[Report]) -> String {
+    if let [report] = reports
+        && report.required.is_none()
+    {
+        return to_svrl(report);
+    }
+    let mut out = String::from(XML_DECLARATION);
+    out.push_str("<reports>\n");
+    for report in reports {
+        let file = report.source.as_deref().unwrap_or("-");
+        schematron_output(report, Some((file, "as declared")), &mut out);
+        if let Some(required) = &report.required {
+            schematron_output(required, Some((file, "as required")), &mut out);
+        }
+    }
+    out.push_str("</reports>\n");
+    out
+}
+
+const XML_DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
+
+/// One `svrl:schematron-output`, with its file and role when it is one of
+/// several.
+fn schematron_output(report: &Report, one_of: Option<(&str, &str)>, out: &mut String) {
     out.push_str("<svrl:schematron-output xmlns:svrl=\"");
     out.push_str(SVRL_NS);
-    out.push_str("\" title=\"EN 16931");
+    out.push('"');
+    if let Some((file, role)) = one_of {
+        out.push_str(" file=\"");
+        escape(file, out);
+        let _ = write!(out, "\" role=\"{role}\"");
+    }
+    out.push_str(" title=\"EN 16931");
     if let Some(p) = &report.profile {
         out.push_str(" — ");
-        escape(p, &mut out);
+        escape(p, out);
     }
     out.push_str("\" schemaVersion=\"");
-    escape(&report.edition, &mut out);
+    escape(&report.edition, out);
     out.push_str("\">\n");
 
     line_comment(
@@ -129,9 +191,9 @@ pub fn to_svrl(report: &Report) -> String {
          `location` is a business-term path, not an XPath, and `test` names the \
          rule; these rules are code, not XPath. Layer entries carry the \
          document's own syntax path.",
-        &mut out,
+        out,
     );
-    line_comment(&report.attribution, &mut out);
+    line_comment(&report.attribution, out);
 
     // SVRL has no element for artefact provenance, so it is a comment.
     if !report.artefacts.is_empty() {
@@ -140,10 +202,10 @@ pub fn to_svrl(report: &Report) -> String {
             .iter()
             .map(|a| format!("{} {} {}", a.authority, a.repo, a.git_ref))
             .collect();
-        line_comment(&format!("verified against: {}", refs.join("; ")), &mut out);
+        line_comment(&format!("verified against: {}", refs.join("; ")), out);
     }
     if let Some(source) = &report.source {
-        line_comment(&format!("source: {source}"), &mut out);
+        line_comment(&format!("source: {source}"), out);
     }
     if let Some(id) = &report.identity {
         let or = |v: &Option<String>| v.clone().unwrap_or_else(|| "(absent)".to_owned());
@@ -154,31 +216,28 @@ pub fn to_svrl(report: &Report) -> String {
                 or(&id.number),
                 or(&id.issue_date)
             ),
-            &mut out,
+            out,
         );
     }
     if let Some(d) = &report.declaration {
-        line_comment(&format!("declared: {d}"), &mut out);
+        line_comment(&format!("declared: {d}"), out);
     }
     if let Some(r) = &report.recommendation {
-        line_comment(&format!("recommendation: {r}"), &mut out);
+        line_comment(&format!("recommendation: {r}"), out);
         for why in &report.reasons {
-            line_comment(&format!("because: {why}"), &mut out);
+            line_comment(&format!("because: {why}"), out);
         }
     }
 
     out.push_str("  <svrl:active-pattern name=\"");
-    escape(report.profile.as_deref().unwrap_or("EN 16931"), &mut out);
+    escape(report.profile.as_deref().unwrap_or("EN 16931"), out);
     out.push_str("\"/>\n");
 
     for id in &report.suppressed {
-        line_comment(&format!("suppressed, NOT checked: {id}"), &mut out);
+        line_comment(&format!("suppressed, NOT checked: {id}"), out);
     }
     for r in &report.relevelled {
-        line_comment(
-            &format!("relevelled to {}: {}", r.severity, r.rule),
-            &mut out,
-        );
+        line_comment(&format!("relevelled to {}: {}", r.severity, r.rule), out);
     }
     if !report.left_out.is_empty() {
         line_comment(
@@ -187,41 +246,40 @@ pub fn to_svrl(report: &Report) -> String {
                 report.left_out.len(),
                 report.left_out.join(", ")
             ),
-            &mut out,
+            out,
         );
     }
 
     for layer in &report.layers {
-        layer_svrl(layer, &mut out);
+        layer_svrl(layer, out);
     }
 
     for f in &report.findings {
         out.push_str("  <svrl:failed-assert id=\"");
-        escape(&f.rule, &mut out);
+        escape(&f.rule, out);
         out.push_str("\" flag=\"");
-        escape(&f.severity, &mut out);
+        escape(&f.severity, out);
         out.push_str("\" location=\"");
-        escape(&f.location, &mut out);
+        escape(&f.location, out);
         out.push_str("\" test=\"en16931:");
-        escape(&f.rule, &mut out);
+        escape(&f.rule, out);
         out.push_str("\">\n");
         // Must precede `svrl:text` in SVRL's content model.
         if let Some(h) = &f.hint {
-            reference("diagnostic", HINT_DIAGNOSTIC, h, &mut out);
+            reference("diagnostic", HINT_DIAGNOSTIC, h, out);
         }
         out.push_str("    <svrl:text>");
-        escape(&f.text, &mut out);
+        escape(&f.text, out);
         if let (Some(expected), Some(actual)) = (&f.expected, &f.actual) {
             let _ = write!(out, " (expected ");
-            escape(expected, &mut out);
+            escape(expected, out);
             let _ = write!(out, ", found ");
-            escape(actual, &mut out);
+            escape(actual, out);
             out.push(')');
         }
         out.push_str("</svrl:text>\n  </svrl:failed-assert>\n");
     }
     out.push_str("</svrl:schematron-output>\n");
-    out
 }
 
 /// `  <!-- body -->\n`.
@@ -393,6 +451,7 @@ mod tests {
             "BR-CO-26-",  // a comment may not end with `-`
             "a<b&c>d",    // metacharacters, which a comment does not escape
             "BR\u{7}CO",  // a control character XML cannot represent
+            "BR\u{ffff}", // nor a noncharacter
             "----------",
         ] {
             let report = crate::validation::Check::new(&profiles::EN16931)

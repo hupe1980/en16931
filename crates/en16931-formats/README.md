@@ -33,6 +33,7 @@ The writers need no dependency; only reading pulls in an XML parser.
 |---|---|---|
 | read UBL, CII or a ZUGFeRD PDF | `read(&bytes)` | `Result<Read, Error>` |
 | read under your own PDF limits | `read_with(&bytes, &Limits)` | `Result<Read, Error>` |
+| look up the syntax rule an entry cites | `explain("UBL-SR-43")` | `Option<SyntaxRule>` |
 | receive and decide | `receive(&bytes, &Policy)` | `Received` |
 | write a validated invoice | `write(&proof, Syntax::Ubl)` | `Written { xml, entries }` |
 | write a model nobody validated | `write_unchecked(&invoice, Syntax::Cii)` | `Result<Written, Unwritable>` |

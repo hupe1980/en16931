@@ -1025,6 +1025,79 @@ fn stranded_sub_invoice_lines_are_a_finding() {
     );
 }
 
+/// `EN-EXT-01` names each group the profile cannot hold, at that group; only
+/// advance payments get the §14c advice.
+#[test]
+fn unrepresentable_extension_groups_are_named_one_by_one() {
+    let mut inv = xrechnung_valid();
+    let sub = SubInvoiceLine::from(inv.lines[0].clone());
+    inv.extensions.sub_invoice_lines = vec![(0, vec![sub])];
+    inv.extensions
+        .third_party_payments
+        .push(ThirdPartyPayment::default());
+    inv.extensions.line_parents = vec![(0, "1".to_owned())];
+    let named = |inv: &Invoice, p: &Profile| -> Vec<(String, bool)> {
+        p.validate(inv)
+            .findings()
+            .iter()
+            .filter(|f| f.rule == "EN-EXT-01")
+            .map(|f| (f.path.to_string(), f.hint.is_some()))
+            .collect()
+    };
+    let plain = |ids: &[&str]| -> Vec<(String, bool)> {
+        ids.iter().map(|id| ((*id).to_owned(), false)).collect()
+    };
+    assert_eq!(
+        named(&inv, &profiles::EN16931),
+        plain(&["BT-X-8", "BG-DEX-01", "BG-DEX-09"])
+    );
+    // A profile that holds some of them is told about the others only.
+    assert_eq!(
+        named(&inv, &profiles::XRECHNUNG_EXTENSION),
+        plain(&["BT-X-8"])
+    );
+    assert_eq!(
+        named(&inv, &profiles::ZUGFERD_EXTENDED),
+        plain(&["BG-DEX-01"])
+    );
+
+    inv.extensions = Extensions::default();
+    inv.extensions.advance_payments.push(AdvancePayment {
+        gross: amount("119.00"),
+        received_on: None,
+        tax: inv.vat_breakdown.clone(),
+        reference: None,
+        reference_date: None,
+    });
+    assert_eq!(
+        named(&inv, &profiles::EN16931),
+        [("BG-X-45".to_owned(), true)]
+    );
+}
+
+/// `severity_of` answers for exactly the checks a profile runs, and no
+/// profile runs an id twice.
+#[test]
+fn a_profile_has_a_severity_for_exactly_the_checks_it_runs() {
+    use std::collections::BTreeSet;
+    let every = || profiles::ALL.iter().chain(profiles::ZUGFERD);
+    let known: BTreeSet<&str> = every()
+        .flat_map(|p| p.restrictions.iter().map(|r| r.id()))
+        .chain(en16931::validation::rules::all().map(|r| r.id.as_str()))
+        .collect();
+    assert_eq!(every().count(), 9);
+    for p in every() {
+        let runs: BTreeSet<&str> = p.check_ids().collect();
+        assert_eq!(runs.len(), p.check_ids().count(), "{}", p.id);
+        let with_severity: BTreeSet<&str> = known
+            .iter()
+            .copied()
+            .filter(|id| p.severity_of(id).is_some())
+            .collect();
+        assert_eq!(with_severity, runs, "{}", p.id);
+    }
+}
+
 /// Every profile's check count, as the READMEs, `lib.rs` and the site quote it.
 #[test]
 fn the_documented_profile_check_counts_are_measured() {
@@ -1067,7 +1140,7 @@ fn a_report_says_it_checked_what_the_profile_registers() {
         ("empty", Invoice::default()),
         ("with extension data", with_extension),
     ] {
-        for p in profiles::ALL {
+        for p in profiles::ALL.iter().chain(profiles::ZUGFERD) {
             assert_eq!(
                 p.validate(&inv).rules_checked(),
                 p.check_ids().count(),

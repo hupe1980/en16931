@@ -53,8 +53,10 @@ says which.
 
 - **`EN-CURRENCY-01`** — BT-5 is `XXX`, ISO 4217 for *no currency*. `BR-CL-04`
   accepts it, so without this rule an invoice denominated in nothing validates.
-- **`EN-EXT-01`** — the §14c Abs. 1 UStG hazard: the profile in hand cannot
-  represent extension data the invoice carries, so writing it out would lose it.
+- **`EN-EXT-01`** — the invoice carries an extension group the profile in hand
+  cannot represent, so writing it out would lose it. One warning per group, at
+  the group (`BG-DEX-01`); for advance payments (`BG-X-45`) a hint adds the
+  German [§14c consequence](@/docs/billing.md#advance-payments-and-ss14c-ustg).
 - **`EN-EXT-02`** — a sub-line group keyed to a BG-25 line that does not exist.
 - **`EN-SEPA-01`** — BT-90 is not a SEPA Creditor Identifier (EPC AT-02): its
   length, characters, country or EPC262-08 check digits are wrong. A warning in
@@ -221,7 +223,9 @@ assert!(explain("PEPPOL-EN16931-R120").is_some());
 assert!(explain_restriction("br-de-3").is_some());                          // a restriction
 ```
 
-`touching(BtId(117))` lists the rules that constrain BT-117.
+`touching(BtId(117))` lists the rules that constrain BT-117, `Profile::rules`
+those a profile runs. The syntax rules a reader's entry cites (`UBL-SR-43`) are
+in `en16931_formats::explain`.
 
 ### Hints
 
@@ -344,7 +348,8 @@ fills:
 `en16931 validate --format json` prints them. SVRL renders every layer: a fatal
 or warning entry is an `svrl:failed-assert` with an id in this crate's namespace
 (`en16931:schema:duplicate`), an information entry (an element the reader does
-not map) an `svrl:successful-report`.
+not map) an `svrl:successful-report`. `svrl::reports_to_svrl` writes several
+reports as one document.
 
 `ValidationReport` derives `Serialize`, but that shape is internal. `Report` is
 the stable one: it changes only by bumping `schema`.

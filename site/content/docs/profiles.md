@@ -15,9 +15,7 @@ named by the document's BT-24 customization identifier. Five profiles ship:
 | XRechnung 3.0 Extension | 297 | no | `…#conformant#…:extension:xrechnung_3.0` |
 | Peppol BIS Billing 3.0 | 294 | **yes** | `…#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0` |
 
-*Checks* counts what a profile declares. A report counts what ran for the
-document in hand, which can be one lower: `EN-EXT-01` has nothing to check on an
-invoice without extension data.
+*Checks* counts what a profile runs; every report states the same number.
 
 ## Selecting a profile
 

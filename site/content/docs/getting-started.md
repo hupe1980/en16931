@@ -26,7 +26,7 @@ en16931 explain  BR-CO-14                    # what does this rule say, and who 
 ```
 
 Exit `0` accepted, `1` rejected or undefined, `2` a file that could not be
-opened. The [CLI page](@/docs/cli.md) covers every subcommand.
+read. The [CLI page](@/docs/cli.md) covers every subcommand.
 
 ## Add the library
 

@@ -635,20 +635,15 @@ pub fn validate_with(invoice: &Invoice, rules: &[&'static Rule]) -> ValidationRe
     }
 }
 
-/// Run a filtered core sequence and `extra` as one pass, without collecting
-/// them into a `Vec` first.
-pub(crate) fn validate_with_all<I>(
+/// Run `rules` as one pass, without collecting them into a `Vec` first.
+pub(crate) fn validate_with_all(
     invoice: &Invoice,
-    core: I,
-    extra: &[&'static Rule],
+    rules: impl Iterator<Item = &'static Rule>,
     binding: Binding,
-) -> ValidationReport
-where
-    I: Iterator<Item = &'static Rule>,
-{
+) -> ValidationReport {
     let mut findings = Vec::new();
     let mut checked = 0usize;
-    for rule in core.chain(extra.iter().copied()) {
+    for rule in rules {
         checked += 1;
         let mut sink = Findings {
             out: &mut findings,

@@ -33,10 +33,10 @@ $ echo $?
 | `embed` | embed an invoice into a PDF/A-3 file: a ZUGFeRD / Factur-X hybrid |
 | `diff` | compare two documents as invoices, not as XML |
 | `inspect` | what a document is, without validating it |
-| `explain` | look a rule up by id, with the profiles that run it |
+| `explain` | look up any rule id a report prints, with the profiles that run it |
 | `profiles` | the profiles this build validates against, and their artefact releases |
 | `categories` | whether VAT categories may share one invoice |
-| `rules` | the whole rule catalogue, as text or JSON |
+| `rules` | every rule and restriction, or those a profile runs, as text or JSON |
 | `generate` | shell completions and a man page |
 
 ## Exit codes
@@ -45,7 +45,7 @@ $ echo $?
 |---|---|
 | `0` | every document is accepted |
 | `1` | a document is rejected (including bytes that are not an invoice), or undefined (ZUGFeRD MINIMUM / BASIC WL) |
-| `2` | a file could not be opened, or the command was misused |
+| `2` | a file could not be read (the others are still reported), or the command was misused |
 
 ## Documentation
 

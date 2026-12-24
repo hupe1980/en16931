@@ -1395,9 +1395,9 @@ pub mod extension {
     macro_rules! third_party_term {
         ($konst:ident, $id:literal, $bt:literal, $field:ident, $text:literal) => {
             dex!($konst, $id, Fatal, terms: [], $text, |inv, f| {
-                for p in &inv.extensions.third_party_payments {
+                for (i, p) in inv.extensions.third_party_payments.iter().enumerate() {
                     if p.$field.is_none() {
-                        f.at(Path::group(Group::Totals));
+                        f.at(Path::at(Group::ThirdPartyPayment, i));
                     }
                 }
             });

@@ -530,17 +530,25 @@ rule!(EN_CURRENCY_01, "EN-CURRENCY-01", Fatal, Crate, terms: [bt::CURRENCY],
     }
 });
 
-rule!(EN_EXT_01, "EN-EXT-01", Warning, Crate, terms: [bt::PAID],
-"This invoice carries extension data that the target profile cannot represent. Core \
- EN 16931 has nowhere to put the tax contained in an advance payment (BT-113 is a single \
- flat figure), so emitting it against a profile without ZUGFeRD EXTENDED's BG-X-46 silently \
- drops it. In Germany that is a §14c Abs. 1 UStG liability: the advance-related tax becomes \
- payable a second time. Either target a profile that carries it, or bill the residual \
- instead and list no advances.",
+rule!(EN_EXT_01, "EN-EXT-01", Warning, Crate, terms: [],
+"This invoice carries an extension group that the target profile cannot represent; a document \
+ written for that profile leaves it out.",
 |inv, f| {
-    // Any populated group warns; `Profile::validate` narrows this.
-    if !inv.extensions.is_empty() {
-        f.at(Path::term(bt::PAID));
+    // One finding per populated group; `Profile::validate` withdraws those the
+    // profile can hold.
+    let populated = inv.extensions.populated();
+    for &group in Group::ALL {
+        if group.extension().is_some_and(|e| populated.contains(&e)) {
+            f.at_maybe_hinted(
+                Path::group(group),
+                (group == Group::AdvancePayment).then(|| {
+                    "BT-113 is one flat figure, so the tax each advance contains is lost; in \
+                     Germany that tax is then owed a second time (§14c Abs. 1 UStG) — bill the \
+                     residual amount and list no advances"
+                        .to_owned()
+                }),
+            );
+        }
     }
 });
 
