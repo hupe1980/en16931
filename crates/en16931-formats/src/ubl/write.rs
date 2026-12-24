@@ -895,7 +895,7 @@ fn line_terms(
     {
         line_allowance(x, a, c, ccy);
     }
-    item(x, t.item, t.vat);
+    item(x, t.item, t.vat, group);
     if let Some(p) = t.price {
         price(x, p, group, ccy);
     }
@@ -991,7 +991,7 @@ fn sub_line(x: &mut Xml, s: &en16931::SubInvoiceLine, group: &str, ccy: &str) {
     });
 }
 
-fn item(x: &mut Xml, i: &Item, vat: Option<&LineVat>) {
+fn item(x: &mut Xml, i: &Item, vat: Option<&LineVat>, group: &str) {
     x.group("cac:Item", |x| {
         if let Some(d) = &i.description {
             x.leaf("cbc:Description", &[], d);
@@ -1045,7 +1045,7 @@ fn item(x: &mut Xml, i: &Item, vat: Option<&LineVat>) {
                             format!("cac:Item/cac:AdditionalItemProperty/{el}"),
                             "absent, and UBL requires the element: written empty",
                         )
-                        .term(format!("BG-32[{j}]/{term}")),
+                        .term(format!("{group}/BG-32[{j}]/{term}")),
                     );
                 }
             }

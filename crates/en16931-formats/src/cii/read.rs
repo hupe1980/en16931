@@ -1673,7 +1673,11 @@ impl Reader {
                 }),
                 "DesignatedProductClassification" => {
                     if let Some(cc) = kid(c, "ClassCode") {
-                        i.classification_identifiers.push(identifier(cc));
+                        let mut id = identifier(cc);
+                        if let Some(v) = cc.attribute("listVersionID") {
+                            id = id.with_scheme_version(v);
+                        }
+                        i.classification_identifiers.push(id);
                     }
                 }
                 "OriginTradeCountry" => {

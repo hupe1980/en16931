@@ -1418,234 +1418,6 @@ pub mod terms {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::codes::generated::UNIT_CODES;
-
-    #[test]
-    fn code_is_verbatim_and_case_sensitive() {
-        assert!(Code::new("KWH").is_in(UNIT_CODES));
-        assert!(!Code::new("kwh").is_in(UNIT_CODES));
-        assert!(!Code::new(" KWH").is_in(UNIT_CODES), "no trimming");
-        assert!(Code::new("  ").is_blank());
-    }
-
-    #[test]
-    fn an_invalid_code_is_representable() {
-        // Loadable, so BR-CL-01 can report it.
-        let bad = Code::new("999");
-        assert_eq!(bad.as_str(), "999");
-        assert!(!bad.is_in(crate::codes::generated::INVOICE_TYPE_CODES));
-    }
-
-    #[test]
-    fn line_vat_semantics_are_optional() {
-        let ok = LineVat {
-            category: Code::new("S"),
-            rate: Some(Percentage::new(rust_decimal::dec!(19))),
-        };
-        assert_eq!(ok.semantics(), Some(crate::VatCategory::Standard));
-
-        let bad = LineVat {
-            category: Code::new("Q"),
-            rate: None,
-        };
-        assert_eq!(bad.semantics(), None, "so BR-CL-18 fires and others skip");
-    }
-
-    /// Everything is copied; kind, BT-3, BT-1, BT-2 and BG-3 change.
-    #[test]
-    fn a_credit_note_reverses_the_document_without_touching_the_money() {
-        let mut inv = Invoice::builder(
-            &crate::profiles::EN16931,
-            "RE-2026-0042",
-            Date::parse("2026-07-31").expect("date"),
-            "380",
-            "EUR",
-        )
-        .build();
-        inv.seller.name = Some("Seller GmbH".into());
-        inv.totals.gross_total = crate::InvoiceAmount::parse("1190.00").expect("amount");
-
-        let storno = inv.to_credit_note("STORNO-1", Date::parse("2026-08-15").expect("date"));
-
-        assert_eq!(storno.kind, DocumentKind::CreditNote);
-        assert_eq!(storno.type_code.as_ref().map(Code::as_str), Some("381"));
-        assert_eq!(storno.number.as_deref(), Some("STORNO-1"));
-        assert_eq!(storno.issue_date, Date::parse("2026-08-15").ok());
-
-        // BG-3 points back, with BT-25 non-blank so `BR-55` is satisfied.
-        assert_eq!(storno.preceding_invoices.len(), 1);
-        assert_eq!(
-            storno.preceding_invoices[0].reference.as_str(),
-            "RE-2026-0042"
-        );
-        assert_eq!(storno.preceding_invoices[0].issue_date, inv.issue_date);
-
-        // Everything else is the original's, amounts included and unnegated.
-        assert_eq!(storno.seller.name, inv.seller.name);
-        assert_eq!(storno.totals.gross_total, inv.totals.gross_total);
-        assert_eq!(storno.currency, inv.currency);
-    }
-
-    /// A blank BT-25 would fail `BR-55`, so no BG-3 is better than an empty one.
-    #[test]
-    fn a_credit_note_of_a_numberless_invoice_invents_no_reference() {
-        let storno =
-            Invoice::default().to_credit_note("STORNO-1", Date::parse("2026-08-15").unwrap());
-        assert!(storno.preceding_invoices.is_empty());
-        assert_eq!(storno.kind, DocumentKind::CreditNote);
-    }
-
-    #[test]
-    fn period_ordering_matches_br_29() {
-        let p = Period {
-            start: Some(Date::parse("2026-06-01").unwrap()),
-            end: Some(Date::parse("2026-06-30").unwrap()),
-        };
-        assert_eq!(p.is_ordered(), Some(true));
-
-        let reversed = Period {
-            start: p.end,
-            end: p.start,
-        };
-        assert_eq!(reversed.is_ordered(), Some(false));
-
-        // BR-CO-19 allows one endpoint; ordering is then not a question.
-        let open = Period {
-            start: p.start,
-            end: None,
-        };
-        assert_eq!(open.is_ordered(), None);
-    }
-
-    #[test]
-    fn the_constructors_set_exactly_the_terms_they_are_given() {
-        let built = Party::new(
-            "Beispiel AG",
-            PostalAddress::new("Marktplatz 2", "Beispielstadt", "54321", "DE").expect("DE"),
-        )
-        .with_vat_identifier("DE987654321")
-        .with_electronic_address(Identifier::schemed("991-01234-56", "0204"))
-        .with_contact(Contact::new("Max", "+49 1", "max@example.de"));
-        let literal = Party {
-            name: Some("Beispiel AG".into()),
-            vat_identifier: Some("DE987654321".into()),
-            electronic_address: Some(Identifier::schemed("991-01234-56", "0204")),
-            address: PostalAddress {
-                line1: Some("Marktplatz 2".into()),
-                city: Some("Beispielstadt".into()),
-                post_code: Some("54321".into()),
-                country: Some(Code::new("DE")),
-                ..PostalAddress::default()
-            },
-            contact: Contact {
-                name: Some("Max".into()),
-                phone: Some("+49 1".into()),
-                email: Some("max@example.de".into()),
-            },
-            ..Party::default()
-        };
-        assert_eq!(built, literal);
-
-        let err = PostalAddress::new("a", "b", "c", "GERMANY").unwrap_err();
-        assert_eq!(err.rule, "BR-CL-14");
-    }
-
-    #[test]
-    fn the_payment_constructors_set_code_and_group_together() {
-        let ct = PaymentInstructions::sepa_credit_transfer("DE02120300000000202051", None);
-        assert_eq!(
-            ct,
-            PaymentInstructions {
-                means_code: Some(Code::new("58")),
-                credit_transfers: vec![CreditTransfer {
-                    account_identifier: Some("DE02120300000000202051".into()),
-                    ..CreditTransfer::default()
-                }],
-                ..PaymentInstructions::default()
-            }
-        );
-        let dd = PaymentInstructions::sepa_direct_debit(
-            "M-1",
-            "DE98ZZZ09999999999",
-            "DE75512108001245126199",
-        );
-        assert_eq!(
-            dd,
-            PaymentInstructions {
-                means_code: Some(Code::new("59")),
-                direct_debit: Some(DirectDebit {
-                    mandate_reference: Some("M-1".into()),
-                    creditor_identifier: Some("DE98ZZZ09999999999".into()),
-                    debited_account: Some("DE75512108001245126199".into()),
-                }),
-                ..PaymentInstructions::default()
-            }
-        );
-    }
-
-    /// Under XRechnung, findings concern only terms the constructors do not
-    /// take, and `missing_for` predicts the party ones.
-    #[test]
-    fn what_the_constructors_leave_out_is_what_xrechnung_asks_for() {
-        use crate::profiles::XRECHNUNG;
-        let party = |name: &str, vat: &str| {
-            Party::new(
-                name,
-                PostalAddress::new("Hauptstraße 1", "Musterstadt", "12345", "DE").expect("DE"),
-            )
-            .with_vat_identifier(vat)
-        };
-        let seller = party("Stadtwerke Musterstadt GmbH", "DE123456789");
-        let predicted: Vec<u16> = seller
-            .missing_for(&XRECHNUNG, PartyRole::Seller)
-            .iter()
-            .map(|m| m.term.0)
-            .collect();
-        let inv = Invoice::builder(
-            &XRECHNUNG,
-            "R-1",
-            Date::parse("2026-07-31").expect("date"),
-            "380",
-            "EUR",
-        )
-        .seller(seller)
-        .buyer(party("Beispiel AG", "DE987654321"))
-        .payment(PaymentInstructions::sepa_credit_transfer(
-            "DE02120300000000202051",
-            None,
-        ))
-        .due_in_days(14)
-        .line(InvoiceLine::new(
-            "1",
-            "Netznutzung",
-            crate::Quantity::new(rust_decimal::Decimal::from(10)),
-            "KWH",
-            crate::InvoiceAmount::from_minor_units(1_000),
-            "S",
-            Some(crate::Percentage::new(rust_decimal::Decimal::from(19))),
-        ))
-        .build_reconciled()
-        .expect("reconciles");
-        let report = XRECHNUNG.validate(&inv);
-        let fatal: Vec<&str> = report.fatal().map(|f| f.rule.as_str()).collect();
-        assert!(fatal.contains(&"BR-DE-15"), "BT-10: {report}");
-        // The seller contact XRechnung wants (BT-41 … BT-43) is predicted…
-        for t in [41, 42, 43] {
-            assert!(predicted.contains(&t), "BT-{t} predicted: {predicted:?}");
-        }
-        // …and nothing the constructors were given is reported.
-        for f in report.fatal() {
-            let terms: Vec<u16> = f.path.term.map(|t| t.0).into_iter().collect();
-            for given in [27, 35, 37, 38, 40, 31, 44, 50, 52, 53, 55, 48, 81, 84] {
-                assert!(!terms.contains(&given), "BT-{given} was given: {f}");
-            }
-        }
-    }
-}
-
 // ── Builder ───────────────────────────────────────────────────────────────────
 
 /// Fluent construction for [`Invoice`]. Obtain one from [`Invoice::builder`].
@@ -1934,5 +1706,233 @@ impl InvoiceBuilder {
     ) -> Result<Invoice, crate::ReconcileError> {
         reconciler.apply(&mut self.inv)?;
         Ok(self.inv)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codes::generated::UNIT_CODES;
+
+    #[test]
+    fn code_is_verbatim_and_case_sensitive() {
+        assert!(Code::new("KWH").is_in(UNIT_CODES));
+        assert!(!Code::new("kwh").is_in(UNIT_CODES));
+        assert!(!Code::new(" KWH").is_in(UNIT_CODES), "no trimming");
+        assert!(Code::new("  ").is_blank());
+    }
+
+    #[test]
+    fn an_invalid_code_is_representable() {
+        // Loadable, so BR-CL-01 can report it.
+        let bad = Code::new("999");
+        assert_eq!(bad.as_str(), "999");
+        assert!(!bad.is_in(crate::codes::generated::INVOICE_TYPE_CODES));
+    }
+
+    #[test]
+    fn line_vat_semantics_are_optional() {
+        let ok = LineVat {
+            category: Code::new("S"),
+            rate: Some(Percentage::new(rust_decimal::dec!(19))),
+        };
+        assert_eq!(ok.semantics(), Some(crate::VatCategory::Standard));
+
+        let bad = LineVat {
+            category: Code::new("Q"),
+            rate: None,
+        };
+        assert_eq!(bad.semantics(), None, "so BR-CL-18 fires and others skip");
+    }
+
+    /// Everything is copied; kind, BT-3, BT-1, BT-2 and BG-3 change.
+    #[test]
+    fn a_credit_note_reverses_the_document_without_touching_the_money() {
+        let mut inv = Invoice::builder(
+            &crate::profiles::EN16931,
+            "RE-2026-0042",
+            Date::parse("2026-07-31").expect("date"),
+            "380",
+            "EUR",
+        )
+        .build();
+        inv.seller.name = Some("Seller GmbH".into());
+        inv.totals.gross_total = crate::InvoiceAmount::parse("1190.00").expect("amount");
+
+        let storno = inv.to_credit_note("STORNO-1", Date::parse("2026-08-15").expect("date"));
+
+        assert_eq!(storno.kind, DocumentKind::CreditNote);
+        assert_eq!(storno.type_code.as_ref().map(Code::as_str), Some("381"));
+        assert_eq!(storno.number.as_deref(), Some("STORNO-1"));
+        assert_eq!(storno.issue_date, Date::parse("2026-08-15").ok());
+
+        // BG-3 points back, with BT-25 non-blank so `BR-55` is satisfied.
+        assert_eq!(storno.preceding_invoices.len(), 1);
+        assert_eq!(
+            storno.preceding_invoices[0].reference.as_str(),
+            "RE-2026-0042"
+        );
+        assert_eq!(storno.preceding_invoices[0].issue_date, inv.issue_date);
+
+        // Everything else is the original's, amounts included and unnegated.
+        assert_eq!(storno.seller.name, inv.seller.name);
+        assert_eq!(storno.totals.gross_total, inv.totals.gross_total);
+        assert_eq!(storno.currency, inv.currency);
+    }
+
+    /// A blank BT-25 would fail `BR-55`, so no BG-3 is better than an empty one.
+    #[test]
+    fn a_credit_note_of_a_numberless_invoice_invents_no_reference() {
+        let storno =
+            Invoice::default().to_credit_note("STORNO-1", Date::parse("2026-08-15").unwrap());
+        assert!(storno.preceding_invoices.is_empty());
+        assert_eq!(storno.kind, DocumentKind::CreditNote);
+    }
+
+    #[test]
+    fn period_ordering_matches_br_29() {
+        let p = Period {
+            start: Some(Date::parse("2026-06-01").unwrap()),
+            end: Some(Date::parse("2026-06-30").unwrap()),
+        };
+        assert_eq!(p.is_ordered(), Some(true));
+
+        let reversed = Period {
+            start: p.end,
+            end: p.start,
+        };
+        assert_eq!(reversed.is_ordered(), Some(false));
+
+        // BR-CO-19 allows one endpoint; ordering is then not a question.
+        let open = Period {
+            start: p.start,
+            end: None,
+        };
+        assert_eq!(open.is_ordered(), None);
+    }
+
+    #[test]
+    fn the_constructors_set_exactly_the_terms_they_are_given() {
+        let built = Party::new(
+            "Beispiel AG",
+            PostalAddress::new("Marktplatz 2", "Beispielstadt", "54321", "DE").expect("DE"),
+        )
+        .with_vat_identifier("DE987654321")
+        .with_electronic_address(Identifier::schemed("991-01234-56", "0204"))
+        .with_contact(Contact::new("Max", "+49 1", "max@example.de"));
+        let literal = Party {
+            name: Some("Beispiel AG".into()),
+            vat_identifier: Some("DE987654321".into()),
+            electronic_address: Some(Identifier::schemed("991-01234-56", "0204")),
+            address: PostalAddress {
+                line1: Some("Marktplatz 2".into()),
+                city: Some("Beispielstadt".into()),
+                post_code: Some("54321".into()),
+                country: Some(Code::new("DE")),
+                ..PostalAddress::default()
+            },
+            contact: Contact {
+                name: Some("Max".into()),
+                phone: Some("+49 1".into()),
+                email: Some("max@example.de".into()),
+            },
+            ..Party::default()
+        };
+        assert_eq!(built, literal);
+
+        let err = PostalAddress::new("a", "b", "c", "GERMANY").unwrap_err();
+        assert_eq!(err.rule, "BR-CL-14");
+    }
+
+    #[test]
+    fn the_payment_constructors_set_code_and_group_together() {
+        let ct = PaymentInstructions::sepa_credit_transfer("DE02120300000000202051", None);
+        assert_eq!(
+            ct,
+            PaymentInstructions {
+                means_code: Some(Code::new("58")),
+                credit_transfers: vec![CreditTransfer {
+                    account_identifier: Some("DE02120300000000202051".into()),
+                    ..CreditTransfer::default()
+                }],
+                ..PaymentInstructions::default()
+            }
+        );
+        let dd = PaymentInstructions::sepa_direct_debit(
+            "M-1",
+            "DE98ZZZ09999999999",
+            "DE75512108001245126199",
+        );
+        assert_eq!(
+            dd,
+            PaymentInstructions {
+                means_code: Some(Code::new("59")),
+                direct_debit: Some(DirectDebit {
+                    mandate_reference: Some("M-1".into()),
+                    creditor_identifier: Some("DE98ZZZ09999999999".into()),
+                    debited_account: Some("DE75512108001245126199".into()),
+                }),
+                ..PaymentInstructions::default()
+            }
+        );
+    }
+
+    /// Under XRechnung, findings concern only terms the constructors do not
+    /// take, and `missing_for` predicts the party ones.
+    #[test]
+    fn what_the_constructors_leave_out_is_what_xrechnung_asks_for() {
+        use crate::profiles::XRECHNUNG;
+        let party = |name: &str, vat: &str| {
+            Party::new(
+                name,
+                PostalAddress::new("Hauptstraße 1", "Musterstadt", "12345", "DE").expect("DE"),
+            )
+            .with_vat_identifier(vat)
+        };
+        let seller = party("Stadtwerke Musterstadt GmbH", "DE123456789");
+        let predicted: Vec<u16> = seller
+            .missing_for(&XRECHNUNG, PartyRole::Seller)
+            .iter()
+            .map(|m| m.term.0)
+            .collect();
+        let inv = Invoice::builder(
+            &XRECHNUNG,
+            "R-1",
+            Date::parse("2026-07-31").expect("date"),
+            "380",
+            "EUR",
+        )
+        .seller(seller)
+        .buyer(party("Beispiel AG", "DE987654321"))
+        .payment(PaymentInstructions::sepa_credit_transfer(
+            "DE02120300000000202051",
+            None,
+        ))
+        .due_in_days(14)
+        .line(InvoiceLine::new(
+            "1",
+            "Netznutzung",
+            crate::Quantity::new(rust_decimal::Decimal::from(10)),
+            "KWH",
+            crate::InvoiceAmount::from_minor_units(1_000),
+            "S",
+            Some(crate::Percentage::new(rust_decimal::Decimal::from(19))),
+        ))
+        .build_reconciled()
+        .expect("reconciles");
+        let report = XRECHNUNG.validate(&inv);
+        let fatal: Vec<&str> = report.fatal().map(|f| f.rule.as_str()).collect();
+        assert!(fatal.contains(&"BR-DE-15"), "BT-10: {report}");
+        // The seller contact XRechnung wants (BT-41 … BT-43) is predicted…
+        for t in [41, 42, 43] {
+            assert!(predicted.contains(&t), "BT-{t} predicted: {predicted:?}");
+        }
+        // …and nothing the constructors were given is reported.
+        for f in report.fatal() {
+            let terms: Vec<u16> = f.path.term.map(|t| t.0).into_iter().collect();
+            for given in [27, 35, 37, 38, 40, 31, 44, 50, 52, 53, 55, 48, 81, 84] {
+                assert!(!terms.contains(&given), "BT-{given} was given: {f}");
+            }
+        }
     }
 }
