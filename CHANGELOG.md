@@ -18,6 +18,13 @@ Before 1.0, a minor release may break; every break is listed here.
 
 - A writer's entry for an incomplete item attribute names its line:
   `BG-25[1]/BG-32[0]/BT-161`, where it said `BG-32[0]/BT-161`.
+- The item classification's list version (BT-158 `@listVersionID`) is read in
+  both syntaxes and written in CII. It was lost in silence.
+
+### Tests
+
+- Split schema validation into smaller `xmllint` commands to respect the Windows
+  command-line limit.
 
 ## [0.15.0] — 2026-12-23
 
