@@ -50,7 +50,7 @@ const DOCUMENT: Forbidden = &[
 ];
 
 /// Children no `…ReferencedDocument` may have.
-const REFERENCE: Forbidden = &[
+pub(crate) const REFERENCE: Forbidden = &[
     ("StatusCode", "CII-DT-016"),
     ("CopyIndicator", "CII-DT-017"),
     ("GlobalID", "CII-DT-019"),
@@ -62,6 +62,14 @@ const REFERENCE: Forbidden = &[
     ("IssuerTradeParty", "CII-DT-029"),
     ("AttachedSpecifiedBinaryFile", "CII-DT-030"),
 ];
+
+/// Every attribute rule above.
+pub(crate) fn forbidden_attributes() -> impl Iterator<Item = &'static (&'static str, &'static str)>
+{
+    [PLAIN_ID, ID, TYPE_CODE, AMOUNT, QUANTITY, DOCUMENT]
+        .into_iter()
+        .flatten()
+}
 
 /// `(element, forbidden path below it, rule)`: the generated rows that are fatal.
 fn children() -> &'static [(&'static str, Vec<&'static str>, &'static str)] {

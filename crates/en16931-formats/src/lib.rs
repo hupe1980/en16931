@@ -69,6 +69,8 @@ pub mod report;
 #[cfg(any(feature = "ubl", feature = "cii"))]
 mod required;
 #[cfg(any(feature = "ubl", feature = "cii"))]
+mod rules;
+#[cfg(any(feature = "ubl", feature = "cii"))]
 mod schema;
 #[cfg(feature = "ubl")]
 #[cfg_attr(docsrs, doc(cfg(feature = "ubl")))]
@@ -86,6 +88,8 @@ use en16931::validation::profile::{ProfileMarker, Validated};
 #[cfg(any(feature = "ubl", feature = "cii"))]
 pub use receive::{Policy, Received, Recommendation, receive};
 use report::{Entry, Kind};
+#[cfg(any(feature = "ubl", feature = "cii"))]
+pub use rules::{SyntaxRule, explain};
 #[cfg(any(feature = "ubl", feature = "cii"))]
 pub use xml::MAX_DEPTH;
 
