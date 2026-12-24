@@ -17,7 +17,7 @@ no I/O, no `unsafe`; two dependencies; builds for `wasm32`.
 ```toml
 [dependencies]
 en16931 = "0.15"
-rust_decimal = "1"
+rust_decimal = { version = "1", features = ["macros"] }
 ```
 
 UBL, CII and ZUGFeRD / Factur-X documents:
@@ -33,7 +33,7 @@ use en16931::invoice::{Party, PaymentInstructions, PostalAddress};
 use en16931::{Date, Identifier, InvoiceAmount, Percentage, Quantity, prelude::*, profiles};
 use rust_decimal::dec;
 
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
 // The country is checked here (BR-CL-14), and the EAS scheme and GLN check
 // digit at `Identifier::eas`, not in the final report.
 let seller = Party::new(
@@ -80,7 +80,8 @@ assert!(validate(&invoice).is_valid());
 // The typed proof. A rejection hands back the invoice and its report.
 let proof: Validated<En16931> = Validated::new(invoice)?;
 assert_eq!(proof.invoice().number.as_deref(), Some("R-2026-0001"));
-# Ok(()) }
+Ok(())
+}
 ```
 
 Or start from a valid invoice and change what differs; the report names
@@ -147,7 +148,7 @@ declared divergences), 381 KoSIT mutations agreed, 59 published example invoices
 valid. The [conformance page](https://hupe1980.github.io/en16931/docs/conformance/)
 has the details.
 
-The 1 339 syntax rules (`UBL-*`, `CII-*`) belong to `en16931-formats`.
+The 1 346 syntax rules (`UBL-*`, `CII-*`) belong to `en16931-formats`.
 
 ## Features
 

@@ -13,9 +13,13 @@ pub fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
+/// The distinct `UBL-*` and `CII-*` rules CEN publishes (counted in the pinned
+/// artefacts by `codelists.rs`).
+pub const SYNTAX_RULES: usize = 1_346;
+
 /// Every file whose prose is part of the published documentation: the
-/// READMEs, the site (with its social card), and every source file. `CHANGELOG.md` is not, since it
-/// records figures as they were at each release.
+/// READMEs, the site (with its social card), every source file and every example.
+/// `CHANGELOG.md` is not, since it records figures as they were at each release.
 pub fn documentation() -> Vec<(String, String)> {
     let root = workspace_root();
     let mut out = Vec::new();
@@ -36,6 +40,7 @@ pub fn documentation() -> Vec<(String, String)> {
     let mut stack = vec![root.join("site/content"), root.join("site/static")];
     for crate_dir in ["en16931", "en16931-formats", "en16931-cli"] {
         stack.push(root.join(format!("crates/{crate_dir}/src")));
+        stack.push(root.join(format!("crates/{crate_dir}/examples")));
     }
     stack.push(root.join("xtask/src"));
     while let Some(dir) = stack.pop() {

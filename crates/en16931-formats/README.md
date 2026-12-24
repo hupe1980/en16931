@@ -42,19 +42,19 @@ The writers need no dependency; only reading pulls in an XML parser.
 | embed into your PDF/A-3 | `zugferd::embed(&pdf, &proof, &EmbedOptions::default())` | `Result<Vec<u8>, EmbedError>` |
 | the payload `embed` writes, alone | `zugferd::payload(&proof)` | `Written { xml, entries }` |
 
-```rust,ignore
+```rust
 use en16931::profiles;
 use en16931_formats::{Policy, Recommendation};
 
 let policy = Policy { require: Some(&profiles::XRECHNUNG), ..Policy::default() };
 let got = en16931_formats::receive(&bytes, &policy);
+println!("{got}");   // the decision, why, and every layer's report
 match got.recommendation {
-    Recommendation::Accept => process(got.invoice.unwrap()),
+    Recommendation::Accept => process(got.invoice.expect("accepted, so it was read")),
     Recommendation::Reject => refuse(&got.reasons),
     // ZUGFeRD MINIMUM / BASIC WL: lawful, and not an EN 16931 invoice.
     Recommendation::Undefined => review(&got),
 }
-println!("{got}");   // the decision, why, and every layer's report
 ```
 
 `receive` recommends as KoSIT's validator does: **reject** when a layer is
@@ -78,7 +78,7 @@ document without its entries or emits one its schema rejects. `Received::to_inte
 
 ## Writing
 
-```rust,ignore
+```rust
 use en16931::profiles::XRechnung;
 use en16931::Validated;
 use en16931_formats::Syntax;

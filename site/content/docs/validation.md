@@ -91,6 +91,7 @@ written in either syntax. `receive` holds a document to its own syntax, as
 KoSIT's validator does; `Check::binding` chooses explicitly:
 
 ```rust
+use en16931::profiles;
 use en16931::validation::{Binding, Check};
 
 let report = Check::new(&profiles::XRECHNUNG).binding(Binding::Ubl).run(&invoice);
@@ -176,7 +177,7 @@ profiles carry all nine. `BR-CL-21` and `BR-CL-23` are among them: their CEN
 tables lag the registries they track (ISO 6523 ICD, UN/ECE Rec 20/21).
 
 **2. The Schematron's own `flag`** carries the severity of *KoSIT's* rules, and
-five of the fifty-five are not fatal:
+9 of the 55 the XRechnung profiles run are not fatal:
 
 ```xml
 <assert test="matches(normalize-space(cbc:Telephone), $XR-TELEPHONE-REGEX)"
@@ -188,6 +189,9 @@ five of the fifty-five are not fatal:
 | `BR-DE-26` | *"soll … übermittelt werden"* — a corrected invoice **should** cite the original |
 | `BR-DE-27`, `BR-DE-28` | a telephone number with two digits; an address that is not quite one |
 | `BR-DE-17`, `BR-DE-21` | scoping, not malformation: a lawful EN 16931 type code, or a BT-24 naming another CIUS |
+| `BR-DE-19`, `BR-DE-20` | an IBAN that fails its checksum |
+| `BR-DEX-02` | a line whose sub-invoice lines do not add up to it |
+| `BR-DE-TMP-32` | information: a suggestion to state a delivery date |
 
 A test reads `scenarios.xml` and both Schematrons, comparing all 121 severities
 the three XRechnung profiles run. A finding is re-levelled, never dropped, and
@@ -360,7 +364,7 @@ Each rule's **provenance** (CEN's, a profile's, or this crate's), the **profile
 and edition**, and the **authority releases** the rules were verified against —
 per profile, because rules come from different authorities. An XRechnung report
 cites four: CEN's model, KoSIT's Schematron, KoSIT's validator configuration
-(which decides the severities), and OpenPeppol's, 31 of whose rules XRechnung
+(which decides the severities), and OpenPeppol's, 21 of whose rules XRechnung
 merges in.
 
 The SVRL feature **adds no dependencies**: writing it needs escaping, not a

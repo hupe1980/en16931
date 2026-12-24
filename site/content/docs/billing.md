@@ -16,6 +16,8 @@ one semantic invoice. The same division applies to any engine:
   has no business knowing a buyer's postal address.
 
 ```rust
+use en16931::{Date, Invoice, billing_adapter, validate};
+
 let header = Invoice::builder(
         &en16931::profiles::EN16931, "R-2026-0001", Date::parse("2026-07-31")?, "380", "EUR",
     )
@@ -120,6 +122,9 @@ percentage has exactly two decimals: `PROZENT=3` is invalid. The rule is fatal.
 correctly. It is part of the model, not of the `billing` feature:
 
 ```rust
+use en16931::{EarlyPaymentDiscount, PaymentTerms, Percentage};
+use rust_decimal::dec;
+
 let terms = PaymentTerms::new("Zahlbar innerhalb 30 Tagen ohne Abzug.")?
     .with_discount(EarlyPaymentDiscount::new(10, Percentage::new(dec!(2)))?);
 header.payment_terms = Some(terms.to_string());

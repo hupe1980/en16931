@@ -149,13 +149,8 @@ fn the_prohibition_counts_are_the_ones_the_docs_quote() {
         checked, 1_111,
         "the documented coverage of those prohibitions"
     );
-    // Both quoted 91 % figures are checked.
-    assert_eq!(total * 100 / 1_339, 90, "…of 1 339 syntax rules");
-    assert_eq!(
-        checked * 100 / total,
-        91,
-        "…of which this many are represented"
-    );
+    let rules = common::docs::SYNTAX_RULES;
+    let percent = (total * 100 + rules / 2) / rules;
     let (ubl_checked, ubl_total) = (
         ubl::prohibitions::TOTAL_PARAMS - ubl::prohibitions::UNEXTRACTED,
         ubl::prohibitions::TOTAL_PARAMS,
@@ -167,7 +162,12 @@ fn the_prohibition_counts_are_the_ones_the_docs_quote() {
     common::assert_page_states(
         "syntaxes.md",
         &[
-            ("**<N> of them (91 %)**", total),
+            ("carry **<N>** syntax rules", rules),
+            ("all <N> | The document", rules),
+            ("| <N> | It has no way", rules - total),
+            ("the <N> % a writer cannot reach", percent),
+            ("of them (<N> %)**", percent),
+            ("**<N> of them (90 %)**", total),
             ("**<N> of the 1 218 are represented**", checked),
             ("of the <N> are represented", total),
             ("<N> of UBL's", ubl_checked),

@@ -198,7 +198,7 @@ pub fn compare_repo(
     notes: Option<&Result<Listed, String>>,
 ) -> Vec<Finding> {
     let mut out = Vec::new();
-    let (pinned, pinned_commit, by_commit) = match repo.reference {
+    let (pinned, pinned_commit) = match repo.reference {
         Ref::Tag { name, commit } => {
             match refs.tags.get(name) {
                 None => out.push(finding(
@@ -215,47 +215,26 @@ pub fn compare_repo(
                 )),
                 Some(_) => {}
             }
-            (version(name, repo.releases), Some(commit), false)
+            (version(name, repo.releases), commit)
         }
-        Ref::Commit { sha, release, .. } => {
-            (release.and_then(|r| version(r, &[""])), Some(sha), true)
-        }
+        Ref::Commit { sha, after, .. } => (after.and_then(|tag| version(tag, repo.releases)), sha),
     };
 
-    // Release tags: newer than the pin; for a commit pin also the pinned release's
-    // own tag. An untagged, unnumbered source: any tag at all.
+    // Release tags newer than the pin. A source without numbered releases: any tag.
     let mut tagged: Vec<(Version, &str, &str)> = Vec::new();
     for (tag, sha) in &refs.tags {
         match (&pinned, version(tag, repo.releases)) {
-            (Some(p), Some(v)) => {
-                let order = compare(&v, p);
-                if order.is_gt() || (by_commit && order.is_eq()) {
-                    tagged.push((v, tag, sha));
-                }
-            }
-            (None, _) if by_commit => tagged.push((Vec::new(), tag, sha)),
+            (Some(p), Some(v)) if compare(&v, p).is_gt() => tagged.push((v, tag, sha)),
+            (None, _) => tagged.push((Vec::new(), tag, sha)),
             _ => {}
         }
     }
     tagged.sort();
-    for (v, tag, sha) in tagged {
-        let text = match pinned_commit {
-            Some(pin) if by_commit && pinned.as_deref() == Some(v.as_slice()) => {
-                // The release's tag naming the pinned commit is the strongest
-                // pin: both agree, and a later re-tag is noticed here.
-                if sha == pin {
-                    continue;
-                } else {
-                    format!(
-                        "tag `{tag}` is the pinned release, but points at {}, not at the \
-                         pinned commit {}",
-                        short(sha),
-                        short(pin)
-                    )
-                }
-            }
-            _ if pinned.is_none() => format!("tag `{tag}` ({}) appeared", short(sha)),
-            _ => format!("release tag `{tag}` ({})", short(sha)),
+    for (_, tag, sha) in tagged {
+        let text = if pinned.is_some() {
+            format!("release tag `{tag}` ({})", short(sha))
+        } else {
+            format!("tag `{tag}` ({}) appeared", short(sha))
         };
         out.push(finding(State::Released, text));
     }
@@ -298,7 +277,7 @@ pub fn compare_repo(
                 )),
             }
             for (head, sha) in &refs.heads {
-                if is_qa_branch(head) && Some(sha.as_str()) != pinned_commit {
+                if is_qa_branch(head) && sha != pinned_commit {
                     out.push(finding(
                         State::Announced,
                         format!(
@@ -309,13 +288,13 @@ pub fn compare_repo(
                 }
             }
         }
-        Channel::Head(branch) => match (refs.heads.get(branch), pinned_commit) {
-            (Some(head), Some(pin)) if head != pin => out.push(finding(
+        Channel::Head(branch) => match refs.heads.get(branch) {
+            Some(head) if head != pinned_commit => out.push(finding(
                 State::Released,
-                format!("`{branch}` is at {head}; the pin is {pin}"),
+                format!("`{branch}` is at {head}; the pin is {pinned_commit}"),
             )),
-            (Some(_), _) => {}
-            (None, _) => out.push(finding(
+            Some(_) => {}
+            None => out.push(finding(
                 State::Unknown,
                 format!("branch `{branch}` is not upstream"),
             )),
@@ -606,9 +585,9 @@ fn observe_repo(repo: &Repo) -> SourceReport {
         Ref::Tag { name, commit } => format!("tag `{name}` (`{commit}`)"),
         Ref::Commit {
             sha,
-            release: Some(r),
+            after: Some(tag),
             ..
-        } => format!("commit `{sha}` (release {r})"),
+        } => format!("commit `{sha}` (after `{tag}`)"),
         Ref::Commit { sha, .. } => format!("commit `{sha}`"),
     };
     let notes = match repo.channel {
@@ -847,7 +826,7 @@ b436fc4bf0 refs/tags/v2026-08-31
         f.iter().map(|f| (f.state, f.text.as_str())).collect()
     }
 
-    /// SC-001: on 2026-10-10 three sources were behind a release (both KoSIT,
+    /// On 2026-10-10 three sources were behind a release (both KoSIT,
     /// Peppol through its release notes) and CEN 1.3.17 was announced.
     #[test]
     fn the_2026_10_10_pins_drift_as_observed_that_day() {
@@ -1031,7 +1010,7 @@ b436fc4bf0 refs/tags/v2026-08-31
         );
     }
 
-    /// US2-4: the untagged ZUGFeRD corpus is behind when its head moved.
+    /// The untagged ZUGFeRD corpus is behind when its head moved.
     #[test]
     fn an_untagged_repositorys_moved_head_names_both_commits() {
         let corpus = &fetch::REPOS[4];
@@ -1066,7 +1045,7 @@ b436fc4bf0 refs/tags/v2026-08-31
         );
     }
 
-    /// US3: what cannot be read is unknown — and dominates the source's state.
+    /// What cannot be read is unknown — and dominates the source's state.
     #[test]
     fn what_cannot_be_read_is_unknown_never_current() {
         let peppol = &fetch::REPOS[1];
@@ -1135,6 +1114,44 @@ b436fc4bf0 refs/tags/v2026-08-31
         assert!(compare(&[1, 5], &[1, 4, 0, 4]).is_gt());
         assert!(compare(&[1, 4], &[1, 4, 0]).is_eq());
         assert!(compare(&[3, 0, 9], &[3, 0, 20]).is_lt());
+    }
+
+    /// What a pin holds is no news: neither its own tag nor, for a commit pin, the
+    /// release it follows and the ones before. The next release is.
+    #[test]
+    fn only_a_release_newer_than_the_pin_is_a_finding() {
+        for repo in fetch::REPOS.iter().chain(fetch::WATCHED) {
+            let (tag, commit) = match repo.reference {
+                Ref::Tag { name, commit } => (Some(name), commit),
+                Ref::Commit { sha, after, .. } => (after, sha),
+            };
+            let mut refs = Refs::default();
+            if let Channel::Head(branch) = repo.channel {
+                refs.heads.insert(branch.to_owned(), commit.to_owned());
+            }
+            let release = tag.map(|tag| {
+                let prefix = repo
+                    .releases
+                    .iter()
+                    .copied()
+                    .find(|p| version(tag, &[p]).is_some())
+                    .unwrap_or_else(|| panic!("{}: `{tag}` is no release tag", repo.name));
+                (tag, prefix)
+            });
+            if let Some((tag, prefix)) = release {
+                refs.tags.insert(tag.to_owned(), commit.to_owned());
+                refs.tags.insert(format!("{prefix}0.1"), "older".to_owned());
+            }
+            let notes = Ok((version(fetch::PEPPOL_TAG, &[""]).unwrap(), String::new()));
+            assert_eq!(compare_repo(repo, &refs, Some(&notes)), [], "{}", repo.name);
+
+            let next = format!("{}9999.0", release.map_or("", |(_, prefix)| prefix));
+            refs.tags.insert(next.clone(), "newer".to_owned());
+            let found = compare_repo(repo, &refs, Some(&notes));
+            assert_eq!(found.len(), 1, "{}", repo.name);
+            assert_eq!(found[0].state, State::Released);
+            assert!(found[0].text.contains(&next), "{}", found[0].text);
+        }
     }
 
     #[test]

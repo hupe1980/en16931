@@ -15,7 +15,8 @@ named by the document's BT-24 customization identifier. Five profiles ship:
 | XRechnung 3.0 Extension | 297 | no | `…#conformant#…:extension:xrechnung_3.0` |
 | Peppol BIS Billing 3.0 | 294 | **yes** | `…#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0` |
 
-*Checks* counts what a profile runs; every report states the same number.
+*Checks* counts what a profile runs; every report states the same number, less
+the rules you suppress.
 
 ## Selecting a profile
 
@@ -24,6 +25,8 @@ A profile parses from its slug, display name, an alias (`core` for EN 16931,
 slugs:
 
 ```rust
+use en16931::Profile;
+
 let p: &Profile = "core".parse()?;                      // EN 16931
 let err = "xrechung".parse::<&Profile>().unwrap_err();  // unknown profile "xrechung"; known: en16931, …
 ```
@@ -124,15 +127,17 @@ XRechnung's `BR-DE-14` requires it **unconditionally**. Suppressing BT-119 for
 `O` because of `BR-O-05` (which governs BT-152, a different term) fails the
 KoSIT validator.
 
-## XRechnung merges 31 of Peppol's rules — and rewrites two
+## XRechnung merges 21 of Peppol's rules — and rewrites two
 
 KoSIT's repository Schematron contains only `BR-DE-*`, `BR-DEX-*` and
 `BR-TMP-*`. The build runs `peppol-into-xr.xsl` over it, splicing in every
 Peppol assert named in `rule-list.xml`, and the result is what ships.
 
-31 of Peppol's 46. The fifteen left out are `CL001`…`CL008` (Peppol's narrower
-code lists) and `P0104`…`P0112` (the VATEX-to-category pinning, plus the
-German-parties type-code rule that would be circular inside a German CIUS).
+That is 21 of the 47 `PEPPOL-EN16931-*` rules here. The 26 left out are
+`CL001`…`CL003` and `CL006`…`CL008` (Peppol's narrower code lists), `P0104`…`P0112` (the
+VATEX-to-category pinning, plus the German-parties type-code rule that would be
+circular inside a German CIUS), `P0100`, `P0101`, `F001`, `R002`…`R004`,
+`R006`, `R007`, `R051`, `R080` and `R100`.
 
 Two are **rewritten on the way in**, so each profile holds its own instance:
 
@@ -194,14 +199,16 @@ The standard allows accounts (BG-17), a card (BG-18) and a direct debit (BG-19)
 side by side, and the model holds them so:
 
 ```rust
-pub struct PaymentInstructions {
-    pub means_code: Option<Code>,                 // BT-81
-    pub means_text: Option<String>,               // BT-82
-    pub remittance_information: Option<String>,   // BT-83
-    pub credit_transfers: Vec<CreditTransfer>,    // BG-17
-    pub card: Option<PaymentCard>,                // BG-18
-    pub direct_debit: Option<DirectDebit>,        // BG-19
-}
+use en16931::invoice::PaymentInstructions;
+
+let PaymentInstructions {
+    means_code,               // BT-81
+    means_text,               // BT-82
+    remittance_information,   // BT-83
+    credit_transfers,         // BG-17, one per account
+    card,                     // BG-18
+    direct_debit,             // BG-19
+} = payment;
 ```
 
 XRechnung allows only the group BT-81 names: `BR-DE-23-a`, `-24-a` and `-25-a`
@@ -227,7 +234,7 @@ Schematron marks each `flag="warning"`:
 | `BR-DE-26` | a corrected invoice that does not cite the original |
 | `BR-DE-27`, `BR-DE-28` | a telephone number with two digits; an address that is not quite one |
 | `BR-DE-17`, `BR-DE-21` | scoping, not malformation: a lawful EN 16931 type code, or a BT-24 naming another CIUS |
-| `BR-TMP-2` | a temporary CEN rule KoSIT carries at warning |
+| `BR-DEX-02` | in the Extension, a line whose sub-invoice lines do not add up to it |
 | `BR-DE-TMP-32` | *information* — a suggestion to state a delivery date |
 
 `BR-DE-17` and `BR-DE-21` are §7.3.2 **restrictions**, fatal by construction,

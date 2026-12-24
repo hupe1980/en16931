@@ -12,8 +12,11 @@ git clone https://github.com/hupe1980/en16931
 cd en16931
 
 just references      # fetch the CEN / KoSIT / Peppol artefacts into the reference corpus — once
-just ci              # everything CI runs, locally
+just ci              # what CI runs, except the fuzz targets
 ```
+
+`just ci` needs Docker, `xmllint`, [Zola](https://www.getzola.org), `cargo-audit`,
+`cargo-deny` and `cargo-semver-checks`.
 
 ## Fetching the reference corpus
 
@@ -46,10 +49,11 @@ a printed line when its tool is missing, and fails under
 |---|---|
 | `just test` | unit and doc tests, default features — the fast loop |
 | `just test-all` | every crate, every feature |
+| `just test-doc` | the doc tests, every feature |
 | `just test-artefacts` | as above, but a missing reference corpus fails |
 | `just lint` | Clippy over every target and feature, warnings as errors |
 | `just doc` | rustdoc with `-D warnings`, which is what catches a broken intra-doc link |
-| `just wasm` | `en16931` still builds for `wasm32` |
+| `just wasm` | `en16931`, and `en16931-formats` without `zugferd`, still build for `wasm32` |
 | `just deps` | every documented dependency-graph size, measured |
 | `just codegen-check` | fail if a generated table drifted from the artefacts |
 | `just bench` | the criterion benchmarks |
@@ -57,7 +61,10 @@ a printed line when its tool is missing, and fails under
 | `just features` | Clippy over every feature combination a consumer can select |
 | `just tracked` | fail if a source file is gitignored, or missing from git |
 | `just audit` | security advisories over `Cargo.lock` |
-| `just ci` | all of the above that CI runs |
+| `just deny` | licences, sources and advisories, over every crate and the fuzz workspace |
+| `just semver` | API changes the version number does not announce |
+| `just msrv` | the workspace builds with the minimum supported Rust version |
+| `just ci` | what CI runs except the fuzz targets, plus `deps` and `tracked` |
 | `just fuzz <target> [seconds]` | one cargo-fuzz target (`read`, `extract`, `roundtrip`, `embed`); needs nightly and `cargo-fuzz` |
 | `just mutants-diff` | mutate the lines your change touches; fails on a survivor the baseline does not record |
 | `just mutants` | the full mutation sweep of the rules — optional and slow |
@@ -68,8 +75,6 @@ a printed line when its tool is missing, and fails under
   compile without a feature.
 - **`just tracked`** runs locally only, since a CI checkout has only tracked
   files. Anchor ignore patterns (`/NOTES.md`, not `NOTES.md`).
-- **`just wasm`** builds `-p en16931` only; the formats crate's PDF parser does
-  not build for that target.
 - **Mutation testing** is local only, not run in CI.
 - **Fuzzing** runs in CI for 60 seconds per target; `just fuzz <target> 3600`
   is a long local run.
@@ -81,6 +86,8 @@ code-list totals, conformance counts — are read back out of every README, ever
 source file and every page of this site, and compared against the code that
 produces them (`crates/en16931/tests/documented_numbers.rs`). Reword a sentence
 holding one and the test reports that its pattern stopped matching.
+Every Rust block on these pages and in the READMEs is compiled as a reader would
+type it, against the dependencies the page names (`xtask/tests/doc_examples.rs`).
 Documentation describes the current state only; history belongs in the
 [changelog](https://github.com/hupe1980/en16931/blob/main/CHANGELOG.md).
 

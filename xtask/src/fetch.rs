@@ -104,12 +104,12 @@ pub enum Ref {
         /// The 40-hex commit the tag resolves to.
         commit: &'static str,
     },
-    /// A full commit SHA, for a release published without a tag.
+    /// A full commit SHA, where no release tag holds what is needed.
     Commit {
         /// The 40-hex commit; the checkout's `HEAD` must equal it.
         sha: &'static str,
-        /// The release this commit is, if the source numbers its releases.
-        release: Option<&'static str>,
+        /// The newest release tag this commit follows, if the source tags releases.
+        after: Option<&'static str>,
         /// Why this is not a tag pin.
         reason: &'static str,
         /// What ends the commit pin.
@@ -232,7 +232,7 @@ pub static REPOS: &[Repo] = &[
         url: "https://github.com/ZUGFeRD/corpus.git",
         reference: Ref::Commit {
             sha: ZUGFERD_CORPUS_REF,
-            release: None,
+            after: None,
             reason: "the corpus repository publishes no tags",
             until: "until it tags a release",
         },
@@ -248,7 +248,7 @@ pub static REPOS: &[Repo] = &[
         url: "https://github.com/ZUGFeRD/mustangproject.git",
         reference: Ref::Commit {
             sha: MUSTANG_REF,
-            release: Some("core-2.27.0"),
+            after: Some("core-2.27.0"),
             reason: "core-2.27.0 has the ZUGFeRD 2.6 rules but not the 2.6 samples",
             until: "until a release tag holds ZF260_Beispiele",
         },

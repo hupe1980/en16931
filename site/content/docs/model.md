@@ -5,7 +5,7 @@ description = "EN 16931 business terms as Rust types: two-decimal amounts, calen
 +++
 
 EN 16931-1 defines an invoice as **164 business terms** (BT-1 … BT-165) arranged
-into **business groups** (BG-1 … BG-25). The two XML syntaxes bind it, and the
+into **business groups** (BG-1 … BG-32). The two XML syntaxes bind it, and the
 business rules constrain it.
 
 `Invoice` is a plain Rust struct whose fields are business terms; validation,
