@@ -1530,10 +1530,13 @@ impl Reader {
                 "CommodityClassification" => {
                     if let Some(icc) = kid(c, "ItemClassificationCode") {
                         // The scheme is `listID`, not `schemeID`, on this one.
-                        let id = match icc.attribute("listID") {
+                        let mut id = match icc.attribute("listID") {
                             Some(s) => Identifier::schemed(own_text(icc), s),
                             None => Identifier::new(own_text(icc)),
                         };
+                        if let Some(v) = icc.attribute("listVersionID") {
+                            id = id.with_scheme_version(v);
+                        }
                         item.classification_identifiers.push(id);
                     }
                 }

@@ -14,6 +14,11 @@ Before 1.0, a minor release may break; every break is listed here.
 
 ## [Unreleased]
 
+### Fixed
+
+- The item classification's list version (BT-158 `@listVersionID`) is read in
+  both syntaxes and written in CII. It was lost in silence.
+
 ### Tests
 
 - Split schema validation into smaller `xmllint` commands to respect the Windows
