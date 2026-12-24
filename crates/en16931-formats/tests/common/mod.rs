@@ -282,17 +282,13 @@ pub fn maximal() -> Invoice {
     inv
 }
 
-/// The same, as a credit note — UBL's other document element.
+/// The same, as a credit note — UBL's other document element, which puts BT-9
+/// and BT-11 elsewhere.
 #[must_use]
 pub fn maximal_credit_note() -> Invoice {
     let mut inv = maximal();
     inv.kind = DocumentKind::CreditNote;
     inv.type_code = Some(Code::new("381"));
-    // UBL's `<CreditNote>` has no slot for `cbc:DueDate` or
-    // `cac:ProjectReference`; the writer drops and reports them
-    // (`nothing_is_dropped_that_should_not_be`), so the fixture clears them.
-    inv.due_date = None;
-    inv.project_reference = None;
     inv
 }
 
@@ -539,6 +535,77 @@ pub fn assert_page_pastes(name: &str, block: &str) {
         page.contains(&format!("```text\n{block}\n```")),
         "{name} does not paste this output verbatim:\n{block}"
     );
+}
+
+/// The groups EN 16931 allows several of, those of the XRechnung Extension
+/// included.
+const REPEATED_GROUPS: &[&str] = &[
+    "BG-1",
+    "BG-3",
+    "BG-17",
+    "BG-20",
+    "BG-21",
+    "BG-23",
+    "BG-24",
+    "BG-25",
+    "BG-27",
+    "BG-28",
+    "BG-32",
+    "BG-DEX-01",
+    "BG-DEX-09",
+];
+
+/// The repeated group each term sits in; BG-26, BG-29, BG-30 and BG-31 occur
+/// once in a line.
+const TERMS_OF_REPEATED_GROUPS: &[(&str, std::ops::RangeInclusive<u16>)] = &[
+    ("BG-1", 21..=22),
+    ("BG-3", 25..=26),
+    ("BG-17", 84..=86),
+    ("BG-20", 92..=98),
+    ("BG-21", 99..=105),
+    ("BG-23", 116..=121),
+    ("BG-24", 122..=125),
+    ("BG-25", 126..=161),
+];
+
+/// Every term an entry names says which occurrence of a repeated group it means.
+///
+/// # Panics
+/// On one that does not, naming `origin`.
+pub fn assert_indexed(origin: &str, entries: &[en16931_formats::report::Entry]) {
+    for e in entries {
+        let Some(term) = &e.term else { continue };
+        let has = |group: &str| {
+            term.split('/')
+                .any(|s| s.strip_prefix(group).is_some_and(|i| i.starts_with('[')))
+        };
+        for segment in term.split('/') {
+            assert!(
+                !REPEATED_GROUPS.contains(&segment),
+                "{origin}: {segment} without its index: {e}"
+            );
+            let Some(bt) = segment.strip_prefix("BT-").and_then(|n| n.parse().ok()) else {
+                continue;
+            };
+            for (group, terms) in TERMS_OF_REPEATED_GROUPS {
+                assert!(
+                    !terms.contains(&bt) || has(group) || (*group == "BG-25" && has("BT-X-8")),
+                    "{origin}: BT-{bt} without the index of {group}: {e}"
+                );
+            }
+            // Terms of the groups repeated within a line.
+            for (group, terms) in [
+                ("BG-27", 136..=140),
+                ("BG-28", 141..=145),
+                ("BG-32", 160..=161),
+            ] {
+                assert!(
+                    !terms.contains(&bt) || has(group),
+                    "{origin}: BT-{bt} without the index of {group}: {e}"
+                );
+            }
+        }
+    }
 }
 
 /// `inv` in CII declaring `bt24`, its first line preceded by copies labelled

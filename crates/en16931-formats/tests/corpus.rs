@@ -151,18 +151,19 @@ syntaxes! {
     // `UBLExtensions` is forbidden by UBL-CR-001 and appears only in negative
     // instances; `CreditAccount` is a UBL payment element EN 16931 does not use.
     //
-    // `AdditionalDocumentReference/DocumentTypeCode`: a code other than 130 on
-    // a supporting document — CEN's Max_content credit note carries 50, the
-    // older credit-note spelling of BT-17, which both bindings now put in
-    // `cac:OriginatorDocumentReference`. `InvoiceLine/DocumentReference/
-    // DocumentTypeCode`: a line reference other than BT-128 (Peppol `R101`).
+    // `InvoiceLine/DocumentReference/DocumentTypeCode`: a line reference other
+    // than BT-128 (Peppol `R101`).
     "ubl" => (ubl, Ubl, 200, &[
-        "AdditionalDocumentReference/DocumentTypeCode",
         "InvoiceLine/DocumentReference/DocumentTypeCode",
         "Invoice/UBLExtensions",
         // BT-32 is the seller's; so in CII below.
         "Invoice/AccountingCustomerParty/Party/PartyTaxScheme",
         "PaymentMeans/CreditAccount",
+        // A document type in words, a card network, and the order a line
+        // reference points into: EN 16931 has no term for any of them.
+        "AdditionalDocumentReference/DocumentType",
+        "CardAccount/NetworkID",
+        "OrderLineReference/OrderReference",
     ]),
     "cii" => (cii, Cii, 100, &[
         // BT-149 as the price's own basis is read from the net price; CEN's
@@ -175,6 +176,12 @@ syntaxes! {
         "CrossIndustryInvoice/SupplyChainTradeTransaction/ApplicableHeaderTradeAgreement/BuyerTradeParty/SpecifiedTaxRegistration",
         // Sub invoice lines, which XRechnung forbids in CII (`BR-DEX-15`).
         "AssociatedDocumentLineDocument/ParentLineID",
+        // The debtor's bank: BG-19 has only the account.
+        "SpecifiedTradeSettlementPaymentMeans/PayerSpecifiedDebtorFinancialInstitution",
+        // BT-122 and BT-156 have no scheme, a line no exemption reason.
+        "AdditionalReferencedDocument/IssuerAssignedID/@schemeID",
+        "SpecifiedTradeProduct/BuyerAssignedID/@schemeID",
+        "ApplicableTradeTax/ExemptionReason",
     ]),
 }
 

@@ -74,6 +74,8 @@ mod schema;
 #[cfg_attr(docsrs, doc(cfg(feature = "ubl")))]
 pub mod ubl;
 #[cfg(any(feature = "ubl", feature = "cii"))]
+mod unmapped;
+#[cfg(any(feature = "ubl", feature = "cii"))]
 mod xml;
 #[cfg(feature = "zugferd")]
 #[cfg_attr(docsrs, doc(cfg(feature = "zugferd")))]

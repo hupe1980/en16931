@@ -204,6 +204,8 @@ scans all 501 files.
 | `cross_syntax` | read in one syntax, write in the **other**, read back — over the same 500, both directions |
 | `order` | every element either writer emits is in schema sequence |
 | `subset` | neither writer emits a forbidden element or attribute |
+| `writer_absence` | neither writer leaves a term out without an entry |
+| `reader_children` | neither reader skips an element without an entry |
 | `corpus` | every published UBL and CII instance read; every unmapped element named |
 | `schema_gate` | every document the suites write — fixtures, profile-scoped writes, every published document rewritten or converted — validates with `xmllint`: CII against CEN's D16B schema, UBL against the OASIS UBL 2.1 `Invoice` or `CreditNote` schema; skipped with a printed line without it, a failure in CI |
 | `zugferd_embed` | every PDF `zugferd::embed` writes — both profiles, into blank PDF/A-3b files of four shapes and into the ZUGFeRD corpus's PDF/A-3 samples with their own invoice removed — passes veraPDF PDF/A-3b and reads back with no divergence; skipped with a printed line without Docker, a failure in CI |
@@ -240,15 +242,43 @@ case must keep the value, invent none, or be reported:
 reader sweep
   UBL invoice:            693
   CII invoice:            664
-  UBL credit note:        688
-  CII credit note:        655
-  cases:                 2700  (value, currency and absence of every element)
+  UBL credit note:        696
+  CII credit note:        664
+  cases:                 2717  (value, currency and absence of every element)
+  excused:                  2  (each with its reason)
+  silent:                   0
+```
+
+`reader_children` asks the opposite: every child the schema declares is inserted
+under every parent the published documents and those two fixtures show. Its value
+must reach the model without pushing out another one, or an entry must name it:
+
+```text
+children sweep
+  UBL:                   2009  (under 160 parents; 1 more reported whole)
+  CII:                    994  (under 85 parents; 1 more reported whole)
+  cases:                 3003
   excused:                  3  (each with its reason)
   silent:                   0
 ```
 
-Each exception names why it is no term (for example `ram:Name` beside BT-11);
-a stale one fails the suite.
+Each exception names why it is no term (for example `cbc:UBLVersionID`, the
+version of the syntax); a stale one fails the suite.
+
+`writer_absence` does it to the writers. Each field of the two fixtures is
+emptied in turn, and each group hollowed; what is left must read back, or an
+entry must say what the syntax could not carry:
+
+```text
+writer sweep
+  cases:                 1172
+  carried:               1121
+  reported:                35
+  refused:                 16
+  silent:                   0
+```
+
+A model is refused when the target schema has no form for it, as without a line.
 
 Coverage-guided fuzzing runs beside it in CI: 4 `cargo-fuzz` targets, 60
 seconds each on every change — any bytes through `read`; a PDF through

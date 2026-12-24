@@ -10,7 +10,7 @@ use en16931::{Date, DocumentReference, Identifier, InvoiceAmount};
 use super::{ns, order, prohibitions};
 use crate::Written;
 use crate::report::{Entry, Kind};
-use crate::xml::{Xml, base64};
+use crate::xml::{Xml, base64, dropped_without, scheme_version_entry};
 
 /// How the serialiser answers CII's two questions.
 static RULES: crate::xml::Rules = crate::xml::Rules {
@@ -87,13 +87,34 @@ fn charge_indicator(x: &mut Xml, is_charge: bool) {
     });
 }
 
-/// An `Identifier`, with `@schemeID` when present.
-fn ident(x: &mut Xml, name: &str, i: &Identifier) {
-    let mut attrs: Vec<(&str, &str)> = Vec::new();
-    if let Some(s) = i.scheme() {
-        attrs.push(("schemeID", s));
+/// The identifier `term`, with `@schemeID` when present.
+fn ident(x: &mut Xml, name: &str, i: &Identifier, term: &str) {
+    if let Some(e) = scheme_version_entry(name, term, i) {
+        x.note(e);
     }
+    let attrs: Vec<_> = i.scheme().map(|s| ("schemeID", s)).into_iter().collect();
     x.leaf(name, &attrs, i.content());
+}
+
+/// A party's identifier: `ram:GlobalID` with a scheme, `ram:ID` without.
+fn party_ident(x: &mut Xml, i: &Identifier, term: &str) {
+    let name = i.scheme().map_or("ram:ID", |_| "ram:GlobalID");
+    ident(x, name, i, term);
+}
+
+/// BT-18 or BT-128, the invoiced object: a document reference of type 130 with
+/// its scheme in an element.
+fn invoiced_object(x: &mut Xml, o: &Identifier, term: &str) {
+    if let Some(e) = scheme_version_entry("ram:AdditionalReferencedDocument", term, o) {
+        x.note(e);
+    }
+    x.group("ram:AdditionalReferencedDocument", |x| {
+        x.leaf("ram:IssuerAssignedID", &[], o.content());
+        x.leaf("ram:TypeCode", &[], "130");
+        if let Some(s) = o.scheme() {
+            x.leaf("ram:ReferenceTypeCode", &[], s);
+        }
+    });
 }
 
 /// Which CII schema a document is written for.
@@ -186,7 +207,7 @@ pub(crate) fn write_as(inv: &Invoice, flavour: Flavour) -> Written {
         if let Some(d) = inv.issue_date {
             date(x, "ram:IssueDateTime", d);
         }
-        for n in &inv.notes {
+        for (i, n) in inv.notes.iter().enumerate() {
             if n.note.is_none() {
                 x.note(
                     Entry::new(
@@ -194,7 +215,7 @@ pub(crate) fn write_as(inv: &Invoice, flavour: Flavour) -> Written {
                         "rsm:ExchangedDocument/ram:IncludedNote/ram:Content",
                         "absent while BT-21 is present, and D16B requires the element: written empty",
                     )
-                    .term("BG-1/BT-22"),
+                    .term(format!("BG-1[{i}]/BT-22")),
                 );
             }
             x.group("ram:IncludedNote", |x| {
@@ -232,29 +253,32 @@ pub(crate) fn write_as(inv: &Invoice, flavour: Flavour) -> Written {
     // BG-DEX-01 and BG-DEX-09 (XRechnung Extension) are not written, for
     // different reasons. Sub invoice lines: XRechnung refuses them in CII
     // (`BR-DEX-15`, `not(exists(//ram:ParentLineID))`).
-    if !inv.extensions.sub_invoice_lines.is_empty() {
-        x.note(
-            Entry::new(
-                Kind::Dropped,
-                "ram:IncludedSupplyChainTradeLineItem",
-                "XRechnung does not support sub invoice lines in CII at all (ram:ParentLineID \
-                 is forbidden), so they are not written",
-            )
-            .term("BG-DEX-01")
-            .rule("BR-DEX-15")
-            .hint("UBL carries them; write UBL"),
-        );
+    for (i, subs) in &inv.extensions.sub_invoice_lines {
+        for (j, s) in subs.iter().enumerate() {
+            x.note(
+                Entry::new(
+                    Kind::Dropped,
+                    "ram:IncludedSupplyChainTradeLineItem",
+                    "XRechnung does not support sub invoice lines in CII at all \
+                     (ram:ParentLineID is forbidden), so they are not written",
+                )
+                .term(format!("BG-25[{i}]/BG-DEX-01[{j}]"))
+                .value(s.id.as_str())
+                .rule("BR-DEX-15")
+                .hint("UBL carries them; write UBL"),
+            );
+        }
     }
     // Third party payments: no rule forbids them in CII, but this binding does
     // not write them; reported as dropped.
-    if !inv.extensions.third_party_payments.is_empty() {
+    for i in 0..inv.extensions.third_party_payments.len() {
         x.note(
             Entry::new(
                 Kind::Dropped,
                 "ram:ApplicableHeaderTradeSettlement",
                 "the CII binding does not write third-party payments",
             )
-            .term("BG-DEX-09")
+            .term(format!("BG-DEX-09[{i}]"))
             .hint("UBL carries it; write UBL"),
         );
     }
@@ -336,13 +360,7 @@ fn agreement(x: &mut Xml, inv: &Invoice) {
             });
         }
         if let Some(o) = &inv.object_identifier {
-            x.group("ram:AdditionalReferencedDocument", |x| {
-                x.leaf("ram:IssuerAssignedID", &[], o.content());
-                x.leaf("ram:TypeCode", &[], "130");
-                if let Some(s) = o.scheme() {
-                    x.leaf("ram:ReferenceTypeCode", &[], s);
-                }
-            });
+            invoiced_object(x, o, "BT-18");
         }
         if let Some(p) = &inv.project_reference {
             x.group("ram:SpecifiedProcuringProject", |x| {
@@ -385,14 +403,14 @@ fn attachment(x: &mut Xml, a: &SupportingDocument) {
 ///
 /// `seller` selects the seller-only terms, such as BT-33.
 fn party(x: &mut Xml, wrapper: &str, p: &Party, seller: bool) {
+    let [endpoint, identifier, registration] = if seller {
+        ["BT-34", "BT-29", "BT-30"]
+    } else {
+        ["BT-49", "BT-46", "BT-47"]
+    };
     x.group(wrapper, |x| {
         for i in &p.identifiers {
-            // Scheme-qualified: `ram:GlobalID` with `@schemeID`; else `ram:ID`.
-            if i.scheme().is_some() {
-                ident(x, "ram:GlobalID", i);
-            } else {
-                x.leaf("ram:ID", &[], i.content());
-            }
+            party_ident(x, i, identifier);
         }
         if let Some(n) = &p.name {
             x.leaf("ram:Name", &[], n);
@@ -403,7 +421,7 @@ fn party(x: &mut Xml, wrapper: &str, p: &Party, seller: bool) {
         if p.legal_registration.is_some() || p.trading_name.is_some() {
             x.group("ram:SpecifiedLegalOrganization", |x| {
                 if let Some(l) = &p.legal_registration {
-                    ident(x, "ram:ID", l);
+                    ident(x, "ram:ID", l, registration);
                 }
                 if let Some(t) = &p.trading_name {
                     x.leaf("ram:TradingBusinessName", &[], t);
@@ -431,7 +449,7 @@ fn party(x: &mut Xml, wrapper: &str, p: &Party, seller: bool) {
         address(x, &p.address);
         if let Some(e) = &p.electronic_address {
             x.group("ram:URIUniversalCommunication", |x| {
-                ident(x, "ram:URIID", e);
+                ident(x, "ram:URIID", e, endpoint);
             });
         }
         if let Some(v) = &p.vat_identifier {
@@ -493,11 +511,7 @@ fn delivery(x: &mut Xml, inv: &Invoice) {
             if d.party_name.is_some() || d.location.is_some() || d.address.is_some() {
                 x.group("ram:ShipToTradeParty", |x| {
                     if let Some(l) = &d.location {
-                        if l.scheme().is_some() {
-                            ident(x, "ram:GlobalID", l);
-                        } else {
-                            x.leaf("ram:ID", &[], l.content());
-                        }
+                        party_ident(x, l, "BT-71");
                     }
                     if let Some(n) = &d.party_name {
                         x.leaf("ram:Name", &[], n);
@@ -570,17 +584,15 @@ fn settlement(x: &mut Xml, inv: &Invoice, ccy: &str, flavour: Flavour) {
         if let Some(p) = &inv.payee {
             x.group("ram:PayeeTradeParty", |x| {
                 if let Some(i) = &p.identifier {
-                    if i.scheme().is_some() {
-                        ident(x, "ram:GlobalID", i);
-                    } else {
-                        x.leaf("ram:ID", &[], i.content());
-                    }
+                    party_ident(x, i, "BT-60");
                 }
                 if let Some(n) = &p.name {
                     x.leaf("ram:Name", &[], n);
                 }
                 if let Some(l) = &p.legal_registration {
-                    x.group("ram:SpecifiedLegalOrganization", |x| ident(x, "ram:ID", l));
+                    x.group("ram:SpecifiedLegalOrganization", |x| {
+                        ident(x, "ram:ID", l, "BT-61");
+                    });
                 }
             });
         }
@@ -594,6 +606,22 @@ fn settlement(x: &mut Xml, inv: &Invoice, ccy: &str, flavour: Flavour) {
             .partition(|(_, b)| crate::xml::leaves_out(inv, b, crate::xml::UNUSED_IN_CII));
         for (i, _) in left_out {
             x.note(crate::xml::left_out_entry("ram:ApplicableTradeTax", i));
+        }
+        if breakdown.is_empty() {
+            let dates = [
+                (
+                    "BT-7",
+                    "TaxPointDate",
+                    inv.vat_point_date.map(|d| d.to_string()),
+                ),
+                ("BT-8", "DueDateTypeCode", bt8.map(str::to_owned)),
+            ];
+            for (term, name, value) in dates {
+                if let Some(v) = value {
+                    let path = format!("ram:ApplicableTradeTax/ram:{name}");
+                    x.note(crate::xml::dropped_without(&path, term, v, "BG-23"));
+                }
+            }
         }
         for (i, (_, b)) in breakdown.into_iter().enumerate() {
             x.group("ram:ApplicableTradeTax", |x| {
@@ -692,10 +720,11 @@ fn settlement(x: &mut Xml, inv: &Invoice, ccy: &str, flavour: Flavour) {
             if let Some(v) = t.vat_total {
                 x.leaf("ram:TaxTotalAmount", &[("currencyID", ccy)], &amt(v));
             }
-            if let (Some(v), Some(c)) =
-                (t.vat_total_accounting, inv.vat_accounting_currency.as_ref())
-            {
-                x.leaf("ram:TaxTotalAmount", &[("currencyID", c.as_str())], &amt(v));
+            let path = "ram:SpecifiedTradeSettlementHeaderMonetarySummation/ram:TaxTotalAmount";
+            match crate::xml::accounting_vat_total(inv, path) {
+                Some(Ok((c, v))) => x.leaf("ram:TaxTotalAmount", &[("currencyID", c)], &amt(v)),
+                Some(Err(entry)) => x.note(entry),
+                None => {}
             }
             if let Some(r) = t.rounding {
                 x.leaf("ram:RoundingAmount", &[], &amt(r));
@@ -810,6 +839,13 @@ fn payment_means(x: &mut Xml, p: &PaymentInstructions) {
                         x.leaf("ram:AccountName", &[], n);
                     }
                 });
+            } else if let Some(n) = &t.account_name {
+                x.note(dropped_without(
+                    "ram:PayeePartyCreditorFinancialAccount/ram:AccountName",
+                    format!("BG-17[{i}]/BT-85"),
+                    n,
+                    "BT-84",
+                ));
             }
             if let Some(p) = &t.provider_identifier {
                 x.group("ram:PayeeSpecifiedCreditorFinancialInstitution", |x| {
@@ -837,7 +873,7 @@ fn line(x: &mut Xml, l: &InvoiceLine, i: usize, ccy: &str) {
             let line_index = i;
             let i = &l.item;
             if let Some(s) = &i.standard_identifier {
-                ident(x, "ram:GlobalID", s);
+                ident(x, "ram:GlobalID", s, &format!("BG-25[{line_index}]/BT-157"));
             }
             if let Some(s) = &i.seller_identifier {
                 x.leaf("ram:SellerAssignedID", &[], s);
@@ -932,6 +968,16 @@ fn line(x: &mut Xml, l: &InvoiceLine, i: usize, ccy: &str) {
                     ),
                 );
             }
+            if l.price.base_quantity.is_none()
+                && let Some(u) = &l.price.base_quantity_code
+            {
+                x.note(dropped_without(
+                    "ram:NetPriceProductTradePrice/ram:BasisQuantity/@unitCode",
+                    format!("BG-25[{i}]/BT-150"),
+                    u.as_str(),
+                    "BT-149",
+                ));
+            }
             x.group("ram:NetPriceProductTradePrice", |x| {
                 x.leaf("ram:ChargeAmount", &[], &l.price.net_price.to_string());
                 basis_quantity(x, &l.price);
@@ -982,13 +1028,7 @@ fn line(x: &mut Xml, l: &InvoiceLine, i: usize, ccy: &str) {
                 x.leaf("ram:LineTotalAmount", &[], &amt(l.net_amount));
             });
             if let Some(o) = &l.object_identifier {
-                x.group("ram:AdditionalReferencedDocument", |x| {
-                    x.leaf("ram:IssuerAssignedID", &[], o.content());
-                    x.leaf("ram:TypeCode", &[], "130");
-                    if let Some(s) = o.scheme() {
-                        x.leaf("ram:ReferenceTypeCode", &[], s);
-                    }
-                });
+                invoiced_object(x, o, &format!("BG-25[{i}]/BT-128"));
             }
             if let Some(a) = &l.accounting_reference {
                 x.group("ram:ReceivableSpecifiedTradeAccountingAccount", |x| {

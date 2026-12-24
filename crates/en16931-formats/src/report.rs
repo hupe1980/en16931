@@ -14,7 +14,7 @@
 //! tool prints:
 //!
 //! ```text
-//! malformed    CrossIndustryInvoice/…/ChargeIndicator/Indicator (BG-20) = "yes" — not an xs:boolean [hint: the value must be `true` or `false`]
+//! malformed    CrossIndustryInvoice/…/ChargeIndicator/Indicator (BG-20[0]) = "yes" — not an xs:boolean [hint: the value must be `true` or `false`]
 //! ```
 
 use core::fmt;
@@ -23,8 +23,8 @@ use en16931::{Severity, ValidationReport};
 
 /// What an [`Entry`] is about.
 ///
-/// The first nine come from reading, the last three from writing. Each kind has
-/// one [`level`](Kind::level).
+/// The first nine come from reading, the last two from writing, and
+/// [`Prohibited`](Self::Prohibited) from both. Each kind has one [`level`](Kind::level).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
@@ -63,7 +63,8 @@ pub enum Kind {
     Ambiguous,
     /// A term the target document has no place for.
     Dropped,
-    /// An element CEN's syntax rules fence out of the EN 16931 subset.
+    /// What CEN's syntax rules fence out of the EN 16931 subset:
+    /// an element a writer leaves out, an attribute a reader does not read.
     Prohibited,
     /// A value the writer derived because the syntax requires one and the model
     /// had none.

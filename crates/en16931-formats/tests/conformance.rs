@@ -601,13 +601,20 @@ fn the_reader_maps_everything_the_suite_uses() {
     /// A `cac:PartyTaxScheme` with no scheme identifier: CEN binds BT-31 and
     /// BT-32 by the scheme (`= 'VAT'`, `!= 'VAT'`), so it is neither. A tax
     /// representative's registration under another scheme than VAT: BG-11
-    /// holds only BT-63.
+    /// holds only BT-63. It has no identifier either, nor BT-31 and BT-122 a
+    /// scheme.
     const NO_BUSINESS_TERM: &[&str] = &[
         "AdditionalDocumentReference/DocumentTypeCode",
         "InvoiceLine/DocumentReference/DocumentTypeCode",
         "Party/PartyTaxScheme/TaxScheme",
         "Invoice/TaxRepresentativeParty/PartyTaxScheme",
         "CreditNote/TaxRepresentativeParty/PartyTaxScheme",
+        "TaxRepresentativeParty/PartyIdentification",
+        "PartyTaxScheme/CompanyID/@schemeID",
+        "AdditionalDocumentReference/ID/@schemeID",
+        "PartyLegalEntity/RegistrationAddress",
+        // Misplaced by the case: it belongs in `cac:TaxCategory`.
+        "AllowanceCharge/TaxScheme",
     ];
     let unexpected: Vec<_> = unmapped
         .into_iter()

@@ -210,7 +210,7 @@ fn cii_omits_sub_invoice_lines_and_says_which_rule_forbids_them() {
     let note = out
         .entries
         .iter()
-        .find(|e| e.term.as_deref() == Some("BG-DEX-01"))
+        .find(|e| e.term.as_deref() == Some("BG-25[0]/BG-DEX-01[0]"))
         .unwrap_or_else(|| {
             panic!(
                 "dropping a group the caller supplied is never silent: {:?}",

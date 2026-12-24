@@ -448,14 +448,6 @@ const EXCEPTIONS: &[(Syntax, Op, &str, &str)] = &[
         "AccountingSupplierParty/Party/PartyTaxScheme/TaxScheme/ID",
         "a non-VAT scheme is BT-32; its value is no term",
     ),
-    // D16B requires `ram:Name` beside BT-11 and EN 16931 has no term for it;
-    // the writer repeats BT-11 there, as CEN's examples do.
-    (
-        Syntax::Cii,
-        Op::Value,
-        "SupplyChainTradeTransaction/ApplicableHeaderTradeAgreement/SpecifiedProcuringProject/Name",
-        "no term; the writer repeats BT-11",
-    ),
     // D16B makes a price allowance's indicator optional and CEN only warns
     // (`CII-SR-119`): read as the discount it can only be, it is written back
     // with the indicator stated.
@@ -568,6 +560,7 @@ fn sweep(syntax: Syntax, seed: &str) -> (usize, Vec<(Op, String)>) {
         let Ok(r) = read(mutated.as_bytes()) else {
             return; // refused outright: said, as `Error`
         };
+        common::assert_indexed(&el.path, &r.entries);
         if says_something_about(&r.entries, &el.path) {
             return;
         }
