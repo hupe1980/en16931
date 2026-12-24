@@ -834,6 +834,7 @@ fn line(x: &mut Xml, l: &InvoiceLine, i: usize, ccy: &str) {
             }
         });
         x.group("ram:SpecifiedTradeProduct", |x| {
+            let line_index = i;
             let i = &l.item;
             if let Some(s) = &i.standard_identifier {
                 ident(x, "ram:GlobalID", s);
@@ -864,7 +865,7 @@ fn line(x: &mut Xml, l: &InvoiceLine, i: usize, ccy: &str) {
                                 format!("ram:SpecifiedTradeProduct/ram:ApplicableProductCharacteristic/{el}"),
                                 "absent, and D16B requires the element: written empty",
                             )
-                            .term(format!("BG-32[{j}]/{term}")),
+                            .term(format!("BG-25[{line_index}]/BG-32[{j}]/{term}")),
                         );
                     }
                 }
