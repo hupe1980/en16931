@@ -1,6 +1,8 @@
 //! Every rule id this crate can cite can be looked up, at the severity its
 //! authority publishes.
 
+#![cfg(all(feature = "ubl", feature = "cii"))]
+
 mod common;
 
 use std::collections::BTreeSet;
