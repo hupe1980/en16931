@@ -17,7 +17,7 @@ no I/O, no `unsafe`; two dependencies; builds for `wasm32`.
 ```toml
 [dependencies]
 en16931 = "0.15"
-rust_decimal = "1"
+rust_decimal = { version = "1", features = ["macros"] }
 ```
 
 UBL, CII and ZUGFeRD / Factur-X documents:
@@ -147,7 +147,7 @@ declared divergences), 381 KoSIT mutations agreed, 59 published example invoices
 valid. The [conformance page](https://hupe1980.github.io/en16931/docs/conformance/)
 has the details.
 
-The 1 339 syntax rules (`UBL-*`, `CII-*`) belong to `en16931-formats`.
+The 1 346 syntax rules (`UBL-*`, `CII-*`) belong to `en16931-formats`.
 
 ## Features
 

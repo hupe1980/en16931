@@ -180,15 +180,15 @@ It is the one way to write without a proof. It refuses a model the target
 schema cannot express, listing the `Schema` entries, so no public function
 emits a schema-invalid document or returns one without its report.
 
-## Prohibited elements: the 91 % a writer cannot reach
+## Prohibited elements: the 90 % a writer cannot reach
 
-CEN's artefacts carry **1 346** syntax rules. **1 218 of them (91 %)** say some
+CEN's artefacts carry **1 346** syntax rules. **1 218 of them (90 %)** say some
 element "shall not be used" — they fence off the parts of UBL 2.1 and CII D16B
 that EN 16931 does not use.
 
 | | Rules that apply | Why |
 |---|---|---|
-| **Writer** | ~119 | It has no way to express `cbc:UUID` — the model has no term for it. The prohibitions are *unreachable*, not cheaply satisfied. |
+| **Writer** | 128 | It has no way to express `cbc:UUID` — the model has no term for it. The prohibitions are *unreachable*, not cheaply satisfied. |
 | **Reader** | all 1 346 | The document came from somewhere else. |
 
 The serialiser still enforces the prohibitions, extracted from CEN's own

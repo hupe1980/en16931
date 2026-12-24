@@ -33,6 +33,7 @@ it, so a finding says `BG-25[2]/BT-151` and an invoice can be validated while it
 is still being assembled, before any XML exists.
 
 ```rust
+let invoice = en16931::Invoice::default();           // nothing filled in yet
 let report = en16931::validate(&invoice);
 
 assert!(report.has("BR-16"));                       // no invoice line

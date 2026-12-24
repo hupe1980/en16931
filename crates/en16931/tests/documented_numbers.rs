@@ -29,6 +29,42 @@ fn every_number_the_documentation_quotes_is_the_one_the_code_produces() {
     let tables = en16931::codes::generated::TABLES;
     let code_values: usize = tables.iter().map(|(_, codes)| codes.len()).sum();
     let checks = |p: &en16931::Profile| p.check_ids().count();
+    let peppol = |p: &en16931::Profile| {
+        let ids = p.check_ids();
+        ids.filter(|id| id.starts_with("PEPPOL-EN16931-")).count()
+    };
+    let (peppol_all, merged) = (
+        peppol(&en16931::profiles::PEPPOL_BIS_3),
+        peppol(&en16931::profiles::XRECHNUNG),
+    );
+    // KoSIT's own rules, with the severity each XRechnung profile gives them.
+    let kosit: Vec<(&str, Option<en16931::Severity>)> = [
+        &en16931::profiles::XRECHNUNG,
+        &en16931::profiles::XRECHNUNG_CVD,
+        &en16931::profiles::XRECHNUNG_EXTENSION,
+    ]
+    .iter()
+    .flat_map(|p| p.check_ids().map(|id| (id, p.severity_of(id))))
+    .filter(|(id, _)| {
+        ["BR-DE-", "BR-DEX-", "BR-TMP-"]
+            .iter()
+            .any(|k| id.starts_with(k))
+    })
+    .collect();
+    let distinct = |ids: &mut dyn Iterator<Item = &str>| ids.collect::<BTreeSet<_>>().len();
+    let kosit_rules = distinct(&mut kosit.iter().map(|(id, _)| *id));
+    let kosit_not_fatal = distinct(
+        &mut kosit
+            .iter()
+            .filter(|(_, severity)| *severity != Some(en16931::Severity::Fatal))
+            .map(|(id, _)| *id),
+    );
+    // The last business group the rules' texts name.
+    let groups = en16931::validation::rules::CORE
+        .iter()
+        .flat_map(|r| find_all("(BG-<N>)", r.text))
+        .max()
+        .expect("the rules name their groups");
 
     let claims = [
         // The five profile check counts, as the comparison tables print them.
@@ -76,6 +112,61 @@ fn every_number_the_documentation_quotes_is_the_one_the_code_produces() {
             what: "rules registered, as the landing page's figure",
             pattern: "{ n = \"<N>\", k = \"rules registered\" }",
             expected: registered.len(),
+        },
+        Claim {
+            what: "business groups of the model",
+            pattern: "(BG-1 … BG-<N>)",
+            expected: groups,
+        },
+        Claim {
+            what: "CEN's syntax rules",
+            pattern: "<N> syntax rules",
+            expected: common::docs::SYNTAX_RULES,
+        },
+        Claim {
+            what: "Peppol rules XRechnung merges",
+            pattern: "XRechnung merges <N> of Peppol's rules",
+            expected: merged,
+        },
+        Claim {
+            what: "Peppol rules XRechnung merges",
+            pattern: "That is <N> of the",
+            expected: merged,
+        },
+        Claim {
+            what: "Peppol rules XRechnung merges",
+            pattern: "OpenPeppol's, <N> of whose rules XRechnung",
+            expected: merged,
+        },
+        Claim {
+            what: "Peppol rules XRechnung merges, in the source",
+            pattern: "The <N> Peppol rules XRechnung's released Schematron merges",
+            expected: merged,
+        },
+        Claim {
+            what: "Peppol rules registered",
+            pattern: "of the <N> `PEPPOL-EN16931-*` rules here",
+            expected: peppol_all,
+        },
+        Claim {
+            what: "Peppol rules XRechnung leaves out",
+            pattern: "The <N> left out are",
+            expected: peppol_all - merged,
+        },
+        Claim {
+            what: "KoSIT's rules that are not fatal",
+            pattern: "<N> of the 55 the XRechnung profiles run are not fatal",
+            expected: kosit_not_fatal,
+        },
+        Claim {
+            what: "KoSIT's rules the XRechnung profiles run",
+            pattern: "of the <N> the XRechnung profiles run are not fatal",
+            expected: kosit_rules,
+        },
+        Claim {
+            what: "KoSIT severities compared, over the three profiles",
+            pattern: "comparing all <N> severities",
+            expected: kosit.len(),
         },
         // The constant `en16931-formats`' conformance suite asserts.
         Claim {

@@ -411,7 +411,7 @@ fn the_syntax_rule_count_is_measured() {
     eprintln!("syntax rules (`en16931-formats`' job): {}", ids.len());
     assert_eq!(
         ids.len(),
-        1346,
+        common::docs::SYNTAX_RULES,
         "the documented syntax-rule count must match the artefacts"
     );
 }

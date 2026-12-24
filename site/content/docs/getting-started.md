@@ -33,7 +33,7 @@ opened. The [CLI page](@/docs/cli.md) covers every subcommand.
 ```toml
 [dependencies]
 en16931 = "0.15"
-rust_decimal = "1"
+rust_decimal = { version = "1", features = ["macros"] }
 ```
 
 Two dependencies, `rust_decimal` and `thiserror`. No XML parser, no I/O, no
@@ -51,7 +51,7 @@ Two lines at two VAT rates, built, reconciled and validated:
 
 ```rust
 use en16931::invoice::{Party, PaymentInstructions, PostalAddress};
-use en16931::{Date, Identifier, InvoiceAmount, Percentage, Quantity, prelude::*};
+use en16931::{Date, Identifier, InvoiceAmount, Percentage, Quantity, prelude::*, profiles};
 use rust_decimal::dec;
 
 let seller = Party::new(

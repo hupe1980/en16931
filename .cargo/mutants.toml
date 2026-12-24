@@ -39,6 +39,7 @@ profile = "mutants"
 # the suites that need the reference corpus (conformance, the authority corpus,
 # the schema gate) skip, and the veraPDF gate — a Docker container, a minute a
 # run, at which cost it scored survivors as timeouts — is skipped by name.
+# So are the documentation's Rust blocks, a build of their own.
 # Doctests are left out too. CI runs every one of them on every change; they
 # are not lost, only not re-run per mutant.
 additional_cargo_test_args = [
@@ -47,6 +48,8 @@ additional_cargo_test_args = [
     "--",
     "--skip",
     "every_embedded_file_is_pdf_a_3b_by_verapdf",
+    "--skip",
+    "every_rust_block_in_the_documentation_compiles",
 ]
 
 # Excluded by file, never by pattern (no `exclude_re`: an exclusion regex outlives

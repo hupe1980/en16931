@@ -109,6 +109,9 @@ D16B: a second BG-3 is a duplicate there.
 are accounting aids, not invoices.
 
 ```rust
+use en16931_formats::zugferd::{self, IsInvoice, Limits};
+
+let got = zugferd::extract(&pdf_bytes, &Limits::default())?;
 match got.profile.is_en16931_invoice() {
     IsInvoice::Yes     => { /* every core rule applies, or FeRD's own */ }
     IsInvoice::No(why) => println!("not an invoice: {why}"),  // names BR-16

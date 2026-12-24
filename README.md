@@ -37,6 +37,9 @@ lists every break.
 and a proof is a type:
 
 ```rust
+use en16931::{prelude::*, profiles};
+use rust_decimal::dec;
+
 let invoice = Invoice::builder(&profiles::EN16931, "R-1", date, "380", "EUR")
     .seller(seller).buyer(buyer).due_in_days(14)
     .line(InvoiceLine::new("1", "Arbeitspreis", Quantity::new(dec!(1000)), "KWH",
@@ -56,6 +59,8 @@ println!("{report}");   // fatal [BR-DE-15] BT-10 — Das Element "Buyer referen
 undefined, as KoSIT's validator answers:
 
 ```rust
+use en16931_formats::Policy;
+
 let policy = Policy { require: Some(&profiles::XRECHNUNG), ..Policy::default() };
 let got = en16931_formats::receive(&bytes, &policy);
 ```
@@ -64,6 +69,8 @@ let got = en16931_formats::receive(&bytes, &policy);
 unless told:
 
 ```rust
+use en16931_formats::{Loss, Syntax};
+
 let converted = en16931_formats::convert(&bytes, Syntax::Cii, Loss::Refuse)?;
 ```
 
@@ -71,6 +78,8 @@ let converted = en16931_formats::convert(&bytes, Syntax::Cii, Loss::Refuse)?;
 file you rendered:
 
 ```rust
+use en16931_formats::zugferd::{EmbedOptions, Limits};
+
 let got = en16931_formats::zugferd::extract(&pdf, &Limits::default())?;
 let hybrid = en16931_formats::zugferd::embed(&rendered_pdf_a3, &proof, &EmbedOptions::default())?;
 ```
@@ -104,7 +113,7 @@ recipe.
 
 ```sh
 just references      # fetch the CEN / KoSIT / Peppol artefacts (the reference corpus)
-just ci              # everything CI runs, locally
+just ci              # what CI runs, except the fuzz targets
 ```
 
 The reference corpus is not committed (the CEN artefacts are EUPL-1.2). The
