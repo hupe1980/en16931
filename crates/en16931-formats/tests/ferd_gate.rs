@@ -7,6 +7,11 @@
 //! copy is therefore compared on the rules of `BR-*` ids only. What this crate
 //! writes for a hybrid is held to all of them, and to FeRD's schema.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 mod common;
 #[path = "common/java.rs"]
 mod java;
@@ -419,33 +424,11 @@ fn what_this_crate_writes_for_a_hybrid_ferd_accepts() {
 
     let schema = root
         .join("mustang/validator/src/main/resources/schema/ZF_260/EN16931/Factur-X_EN16931.xsd");
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ferd-schema");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("writable");
-    let files: Vec<_> = (documents.iter().enumerate())
-        .map(|(i, (_, xml))| {
-            let file = dir.join(format!("{i:04}.xml"));
-            std::fs::write(&file, xml).expect("written");
-            file
-        })
+    let docs: Vec<_> = (names.iter().zip(&documents))
+        .map(|(name, (_, xml))| (&**name, &**xml))
         .collect();
-    match std::process::Command::new("xmllint")
-        .args(["--noout", "--schema"])
-        .arg(schema)
-        .args(&files)
-        .output()
-    {
-        Ok(run) => assert!(
-            run.status.success(),
-            "{}",
-            String::from_utf8_lossy(&run.stderr)
-                .lines()
-                .filter(|l| !l.ends_with(" validates"))
-                .take(20)
-                .collect::<Vec<_>>()
-                .join("\n")
-        ),
-        Err(e) => assert!(std::env::var_os(common::REQUIRE).is_none(), "xmllint: {e}"),
+    if let Some(failures) = common::xmllint::validate("FeRD", &schema, &docs) {
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 
     let Some(raised) = ferd("ferd-gate-written", &documents) else {

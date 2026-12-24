@@ -13,9 +13,9 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 
+use common::xmllint::{self, COMMAND_LINE, batches, cost};
 use en16931::Invoice;
 use en16931::codes::generated::VAT_POINT_DATE_CODES;
 use en16931::invoice::Code;
@@ -46,30 +46,6 @@ const CII_EXEMPT: usize = 2;
 /// UBL 2.1 also requires the seller, the buyer and a line: those two, and the
 /// header-only payload `zugferd` embeds.
 const UBL_EXEMPT: usize = 3;
-
-/// `xmllint`, if it is on `PATH`.
-fn xmllint() -> Option<()> {
-    Command::new("xmllint")
-        .arg("--version")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|_| ())
-}
-
-/// Skip with a line naming what is missing — or fail, under `EN16931_REQUIRE_SPEC`.
-fn skip(gate: &str, what: &str) {
-    assert!(
-        std::env::var_os(common::REQUIRE).is_none(),
-        "the {gate} schema gate needs {what}, and {} is set, so skipping is not \
-         permitted here",
-        common::REQUIRE
-    );
-    eprintln!(
-        "note: {gate} schema gate SKIPPED — {what}. Set {}=1 to make this a failure.",
-        common::REQUIRE
-    );
-}
 
 /// One written document: where it came from, the schema it is checked
 /// against, and the XML.
@@ -209,152 +185,12 @@ fn written(syntax: Syntax) -> (Vec<Doc>, usize) {
     (out, exempt)
 }
 
-/// The longest command line handed to `xmllint`, in UTF-16 units. Windows'
-/// `CreateProcess` takes 32 767, the terminating NUL included; the rest is
-/// headroom for the program's resolved path.
-const COMMAND_LINE: usize = 30_000;
-
-/// What `arg` adds to a Windows command line at most: itself in UTF-16 units, a
-/// pair of quotes and a space. (Paths hold no quote, which would need escaping.)
-fn cost(arg: &OsStr) -> usize {
-    arg.to_string_lossy().encode_utf16().count() + 3
-}
-
-/// Split `files` into runs, in order, whose command lines stay within `limit`
-/// when each starts with `fixed`. A file too long for the limit is a run of its
-/// own so the command still attempts to validate it.
-fn batches<'a>(fixed: &[&OsStr], files: &'a [PathBuf], limit: usize) -> Vec<&'a [PathBuf]> {
-    let fixed: usize = fixed.iter().map(|a| cost(a)).sum();
-    let mut out = Vec::new();
-    let (mut start, mut used) = (0, fixed);
-    for (i, f) in files.iter().enumerate() {
-        let c = cost(f.as_os_str());
-        if i > start && used + c > limit {
-            out.push(&files[start..i]);
-            (start, used) = (i, fixed);
-        }
-        used += c;
-    }
-    if start < files.len() {
-        out.push(&files[start..]);
-    }
-    out
-}
-
-/// Validate `docs` against `xsd`; the failures, by origin.
-fn validate(xsd: &Path, docs: &[&Doc]) -> BTreeMap<String, Vec<String>> {
-    let stem = xsd.file_stem().and_then(|s| s.to_str()).unwrap_or("schema");
-    validate_within(xsd, docs, COMMAND_LINE, stem).0
-}
-
-/// [`validate`], in `xmllint` runs whose command lines stay within `limit`, over
-/// scratch copies in a directory named for `scratch`; also the number of runs.
-fn validate_within(
-    xsd: &Path,
-    docs: &[&Doc],
-    limit: usize,
-    scratch: &str,
-) -> (BTreeMap<String, Vec<String>>, usize) {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("schema-gate-{scratch}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("scratch directory");
-    let files: Vec<PathBuf> = docs
-        .iter()
-        .enumerate()
-        .map(|(i, d)| {
-            let f = dir.join(format!("{i:05}.xml"));
-            std::fs::write(&f, &d.xml).expect("write scratch document");
-            f
-        })
-        .collect();
-
-    let mut failures: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let runs = batches(
-        &[
-            OsStr::new("xmllint"),
-            OsStr::new("--noout"),
-            OsStr::new("--schema"),
-            xsd.as_os_str(),
-        ],
-        &files,
-        limit,
-    );
-    let mut first = 0;
-    for run in &runs {
-        lint(xsd, run, &docs[first..first + run.len()], &mut failures);
-        first += run.len();
-    }
-    (failures, runs.len())
-}
-
-/// One `xmllint` run over `files`, the scratch copies of `docs`; adds the
-/// failures by origin.
-fn lint(
-    xsd: &Path,
-    files: &[PathBuf],
-    docs: &[&Doc],
-    failures: &mut BTreeMap<String, Vec<String>>,
-) {
-    let run = Command::new("xmllint")
-        .arg("--noout")
-        .arg("--schema")
-        .arg(xsd) // one argument: the path holds spaces and parentheses
-        .args(files)
-        .output()
-        .expect("run xmllint");
-    let stderr = String::from_utf8_lossy(&run.stderr);
-    assert!(
-        !stderr.contains("failed to compile") && !stderr.contains("WXS schema"),
-        "xmllint could not load the schema {}:\n{stderr}",
-        xsd.display()
-    );
-
-    // Lines look like `<file>:<line>: element …: Schemas validity error : …`
-    // and `<file> fails to validate`; map each back to its origin.
-    let mut named = false;
-    for line in stderr.lines() {
-        let Some((i, f)) = files
-            .iter()
-            .enumerate()
-            .find(|(_, f)| line.starts_with(&*f.to_string_lossy()))
-        else {
-            continue;
-        };
-        // Status lines carry no message; the errors before them do.
-        let Some(message) = line[f.to_string_lossy().len()..].strip_prefix(':') else {
-            continue;
-        };
-        named = true;
-        failures
-            .entry(docs[i].origin.clone())
-            .or_default()
-            .push(format!("line {message}"));
-    }
-    // A non-zero exit with nothing attributed means the output was misread.
-    // Judged per run: another run's failures say nothing about this one's.
-    assert!(
-        run.status.success() || named,
-        "xmllint exited {:?} and no document was named:\n{stderr}",
-        run.status.code()
-    );
-}
-
 /// Gate every `syntax` document the suites write against `schemas`.
 fn gate(syntax: Syntax, name: &str, schemas: &[&str], floor: usize, expected_exempt: usize) {
     let Some(root) = common::spec_root() else {
-        skip(name, "the reference corpus (`cargo xtask fetch`)");
+        xmllint::skip(name, "the reference corpus (`cargo xtask fetch`)");
         return;
     };
-    for xsd in schemas {
-        if !root.join(xsd).is_file() {
-            skip(name, &format!("the schema at {}", root.join(xsd).display()));
-            return;
-        }
-    }
-    if xmllint().is_none() {
-        skip(name, "`xmllint` (libxml2) on PATH");
-        return;
-    }
 
     let (docs, exempt) = written(syntax);
     assert_eq!(
@@ -363,8 +199,13 @@ fn gate(syntax: Syntax, name: &str, schemas: &[&str], floor: usize, expected_exe
     );
     let mut failures = BTreeMap::new();
     for xsd in schemas {
-        let group: Vec<&Doc> = docs.iter().filter(|d| d.xsd == *xsd).collect();
-        failures.extend(validate(&root.join(xsd), &group));
+        let group: Vec<_> = (docs.iter().filter(|d| d.xsd == *xsd))
+            .map(|d| (&*d.origin, d.xml.as_bytes()))
+            .collect();
+        let Some(failed) = xmllint::validate(name, &root.join(xsd), &group) else {
+            return;
+        };
+        failures.extend(failed);
     }
     let report: Vec<String> = failures
         .iter()
@@ -452,17 +293,9 @@ fn the_gated_documents_fit_windows_command_lines() {
 fn a_document_is_judged_alike_on_either_side_of_a_run_boundary() {
     let name = "batched CII";
     let Some(xsd) = common::spec_root().map(|root| root.join(CII_XSD)) else {
-        skip(name, "the reference corpus (`cargo xtask fetch`)");
+        xmllint::skip(name, "the reference corpus (`cargo xtask fetch`)");
         return;
     };
-    if !xsd.is_file() {
-        skip(name, &format!("the schema at {}", xsd.display()));
-        return;
-    }
-    if xmllint().is_none() {
-        skip(name, "`xmllint` (libxml2) on PATH");
-        return;
-    }
 
     let (valid, _) = write(Syntax::Cii, &common::maximal()).expect("written");
     let invalid = valid.replacen(
@@ -474,25 +307,24 @@ fn a_document_is_judged_alike_on_either_side_of_a_run_boundary() {
     // Runs of three: valid only | an invalid one last | an invalid one first |
     // a short run of one invalid document.
     let bad = [5, 6, 9];
-    let docs: Vec<Doc> = (0..10)
-        .map(|i| Doc {
-            origin: format!("document {i}"),
-            xsd: CII_XSD,
-            xml: if bad.contains(&i) { &invalid } else { &valid }.clone(),
+    let origins: Vec<String> = (0..10).map(|i| format!("document {i}")).collect();
+    let docs: Vec<_> = (origins.iter().enumerate())
+        .map(|(i, origin)| {
+            let xml = if bad.contains(&i) { &invalid } else { &valid };
+            (&**origin, xml.as_bytes())
         })
         .collect();
-    let docs: Vec<&Doc> = docs.iter().collect();
 
     let fixed: usize = ["xmllint", "--noout", "--schema"]
         .iter()
         .map(|a| cost(OsStr::new(a)))
         .sum::<usize>()
         + cost(xsd.as_os_str());
-    let scratch = "batched";
-    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("schema-gate-{scratch}"))
-        .join("00000.xml");
-    let (split, runs) = validate_within(&xsd, &docs, fixed + 3 * cost(file.as_os_str()), scratch);
+    let file = xmllint::scratch(name, &xsd).join("00000.xml");
+    let limit = fixed + 3 * cost(file.as_os_str());
+    let Some((split, runs)) = xmllint::validate_within(name, &xsd, &docs, limit) else {
+        return;
+    };
     assert_eq!(runs, 4);
     assert_eq!(
         split.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -505,7 +337,6 @@ fn a_document_is_judged_alike_on_either_side_of_a_run_boundary() {
         );
     }
 
-    let (whole, runs) = validate_within(&xsd, &docs, usize::MAX, scratch);
-    assert_eq!(runs, 1);
-    assert_eq!(split, whole);
+    let whole = xmllint::validate_within(name, &xsd, &docs, usize::MAX);
+    assert_eq!(whole, Some((split, 1)));
 }

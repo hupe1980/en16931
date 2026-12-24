@@ -3,8 +3,13 @@
 //! reference corpus.
 
 #![allow(dead_code)]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
 
 pub mod watchdog;
+pub mod xmllint;
 
 /// The documentation reader `en16931`'s `documented_numbers` suite uses.
 #[path = "../../../en16931/tests/common/docs.rs"]
