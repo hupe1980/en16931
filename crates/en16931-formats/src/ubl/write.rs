@@ -264,7 +264,7 @@ pub(crate) fn write(inv: &Invoice, waived: &'static [&'static str]) -> Written {
         x.group("cac:PayeeParty", |x| {
             if let Some(i) = &p.identifier {
                 x.group("cac:PartyIdentification", |x| {
-                    ident(x, "cbc:ID", i, "BT-60")
+                    ident(x, "cbc:ID", i, "BT-60");
                 });
             }
             if let Some(n) = &p.name {
@@ -649,7 +649,7 @@ fn party(x: &mut Xml, wrapper: &str, p: &Party, sepa_creditor: Option<&str>) -> 
                     continue;
                 }
                 x.group("cac:PartyIdentification", |x| {
-                    ident(x, "cbc:ID", i, identifier)
+                    ident(x, "cbc:ID", i, identifier);
                 });
             }
             if let Some(c) = sepa_creditor.filter(|c| !c.trim().is_empty()) {

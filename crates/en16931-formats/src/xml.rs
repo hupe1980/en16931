@@ -625,8 +625,11 @@ pub(crate) fn accounting_vat_total<'a>(
     path: &str,
 ) -> Option<Result<(&'a str, en16931::InvoiceAmount), Entry>> {
     let total = inv.totals.vat_total_accounting?;
-    let currency = inv.vat_accounting_currency.as_ref().map(|c| c.as_str());
-    let same = inv.currency.as_ref().map(|c| c.as_str()) == currency;
+    let currency = inv
+        .vat_accounting_currency
+        .as_ref()
+        .map(en16931::invoice::Code::as_str);
+    let same = inv.currency.as_ref().map(en16931::invoice::Code::as_str) == currency;
     match (currency, inv.totals.vat_total) {
         (Some(_), Some(t)) if same && t == total => None,
         (Some(c), t) if !same || t.is_none() => Some(Ok((c, total))),
