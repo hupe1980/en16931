@@ -721,7 +721,7 @@ fn settlement(x: &mut Xml, inv: &Invoice, ccy: &str, flavour: Flavour) {
                 x.leaf("ram:TaxTotalAmount", &[("currencyID", ccy)], &amt(v));
             }
             let path = "ram:SpecifiedTradeSettlementHeaderMonetarySummation/ram:TaxTotalAmount";
-            match crate::xml::accounting_vat_total(inv, path) {
+            match crate::xml::accounting_vat_total(inv, t.vat_total, path) {
                 Some(Ok((c, v))) => x.leaf("ram:TaxTotalAmount", &[("currencyID", c)], &amt(v)),
                 Some(Err(entry)) => x.note(entry),
                 None => {}

@@ -156,10 +156,13 @@ syntaxes! {
     // `UBLExtensions` is forbidden by UBL-CR-001 and appears only in negative
     // instances; `CreditAccount` is a UBL payment element EN 16931 does not use.
     //
-    // `InvoiceLine/DocumentReference/DocumentTypeCode`: a line reference other
+    // `InvoiceLine/DocumentReference`: a line reference other
     // than BT-128 (Peppol `R101`).
     "ubl" => (ubl, Ubl, 200, &[
-        "InvoiceLine/DocumentReference/DocumentTypeCode",
+        "InvoiceLine/DocumentReference",
+        // `BR-DEX-03`'s failing case: several VAT categories on a sub-line.
+        "ClassifiedTaxCategory/ID",
+        "ClassifiedTaxCategory/Percent",
         "Invoice/UBLExtensions",
         // BT-32 is the seller's; so in CII below.
         "Invoice/AccountingCustomerParty/Party/PartyTaxScheme",

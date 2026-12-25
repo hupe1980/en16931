@@ -265,6 +265,42 @@ fn a_term_without_the_one_that_carries_it_is_dropped_by_name() {
     );
 }
 
+/// Where BT-6 is BT-5 and UBL gets BT-110 as the sum of BT-117, that element is
+/// BT-111 too: the same amount is not written twice, another is dropped by name.
+#[test]
+fn a_derived_vat_total_is_the_accounting_one_in_the_same_currency() {
+    use en16931_formats::report::Kind;
+
+    let mut inv = common::maximal();
+    inv.vat_accounting_currency = inv.currency.clone();
+    inv.totals.vat_total = None;
+    let sum = en16931::InvoiceAmount::checked_sum(inv.vat_breakdown.iter().map(|b| b.tax_amount))
+        .expect("a sum");
+    for (accounting, dropped) in [
+        (sum, None),
+        (
+            en16931::InvoiceAmount::parse("1200.00").expect("an amount"),
+            Some("1200.00"),
+        ),
+    ] {
+        inv.totals.vat_total_accounting = Some(accounting);
+        let out = write_unchecked(&inv, Syntax::Ubl).expect("writable");
+        let entry = out.entries.iter().find(|e| e.kind == Kind::Dropped);
+        assert_eq!(
+            entry.map(|e| (e.term.as_deref(), e.value.as_deref())),
+            dropped.map(|v| (Some("BG-22/BT-111"), Some(v))),
+        );
+        let back = read(out.xml.as_bytes()).expect("readable");
+        assert_eq!(
+            back.entries_of(Kind::Duplicate).count(),
+            0,
+            "{:?}",
+            back.entries
+        );
+        assert_eq!(back.invoice.totals.vat_total, Some(sum));
+    }
+}
+
 /// EN 16931 has a scheme version for BT-158 alone: on any other identifier
 /// neither writer emits it, and both say so.
 #[test]

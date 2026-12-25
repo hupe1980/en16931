@@ -391,9 +391,9 @@ fn an_unknown_reference_type_code_is_reported() {
     );
     let got = read(cii.as_bytes()).unwrap();
     assert!(
-        got.entries
-            .iter()
-            .any(|e| e.kind == Kind::Unmapped && e.value.as_deref() == Some("999")),
+        got.entries.iter().any(|e| e.kind == Kind::Unmapped
+            && e.value.as_deref() == Some("DOC-1")
+            && e.message.contains("type code 999")),
         "CII: {:#?}",
         got.entries
     );
@@ -706,4 +706,86 @@ fn sweep_every_element_value_currency_and_absence() {
     );
     assert_eq!(excused.len(), EXCEPTIONS.len());
     common::assert_page_pastes("conformance.md", &summary);
+}
+
+/// A payment means without an account is no BG-17 of the model: its entry gives
+/// the position of the element and no index.
+#[test]
+fn a_payment_means_without_an_account_is_named_by_its_position() {
+    for (syntax, element, rule) in [
+        (Syntax::Ubl, "cac:PaymentMeans", "BR-61"),
+        (
+            Syntax::Cii,
+            "ram:SpecifiedTradeSettlementPaymentMeans",
+            "CII-SR-470",
+        ),
+    ] {
+        let xml = en16931_formats::write_unchecked(&common::maximal(), syntax)
+            .expect("writable")
+            .xml;
+        let at = xml.find(&format!("<{element}>")).expect("BG-16");
+        let code = match syntax {
+            Syntax::Ubl => "<cbc:PaymentMeansCode>58</cbc:PaymentMeansCode>",
+            _ => "<ram:TypeCode>58</ram:TypeCode>",
+        };
+        let first = format!("<{element}>{code}</{element}>");
+        let got =
+            read(format!("{}{first}{}", &xml[..at], &xml[at..]).as_bytes()).expect("readable");
+        let transfers = &got
+            .invoice
+            .payment
+            .as_ref()
+            .expect("BG-16")
+            .credit_transfers;
+        assert_eq!(transfers.len(), 1, "{syntax}");
+        assert!(transfers[0].account_identifier.is_some(), "{syntax}");
+        let e = (got.entries.iter())
+            .find(|e| e.rule.as_deref() == Some(rule))
+            .expect("said");
+        let local = element.split(':').next_back().expect("a name");
+        assert!(e.path.ends_with(&format!("/{local}[1]")), "{e}");
+        assert_eq!(e.term.as_deref(), Some("BG-16"), "{e}");
+    }
+}
+
+/// A line's document reference other than BT-128 is said by its identifier and
+/// its type.
+#[test]
+fn a_line_document_reference_of_another_type_is_said_by_its_identifier() {
+    for (syntax, anchor, reference, code) in [
+        (
+            Syntax::Ubl,
+            "<cac:Item>",
+            "<cac:DocumentReference><cbc:ID>LOSTREF</cbc:ID>@<cbc:DocumentType>x\
+             </cbc:DocumentType></cac:DocumentReference>",
+            "<cbc:DocumentTypeCode>916</cbc:DocumentTypeCode>",
+        ),
+        (
+            Syntax::Cii,
+            "<ram:ReceivableSpecifiedTradeAccountingAccount>",
+            "<ram:AdditionalReferencedDocument><ram:IssuerAssignedID>LOSTREF\
+             </ram:IssuerAssignedID>@</ram:AdditionalReferencedDocument>",
+            "<ram:TypeCode>916</ram:TypeCode>",
+        ),
+    ] {
+        let mut inv = common::maximal();
+        if syntax == Syntax::Ubl {
+            // CEN allows a line one reference: the other takes its place.
+            inv.lines[0].object_identifier = None;
+        }
+        let xml = en16931_formats::write_unchecked(&inv, syntax)
+            .expect("writable")
+            .xml;
+        let at = xml.find(anchor).expect("in a line");
+        for (code, says) in [(code, "of type code 916"), ("", "without a type code")] {
+            let more = reference.replace('@', code);
+            let got =
+                read(format!("{}{more}{}", &xml[..at], &xml[at..]).as_bytes()).expect("readable");
+            let e = (got.entries.iter())
+                .find(|e| e.value.as_deref() == Some("LOSTREF"))
+                .unwrap_or_else(|| panic!("{syntax}: {:#?}", got.entries));
+            assert_eq!(e.term.as_deref(), Some("BG-25[0]/BT-128"), "{e}");
+            assert!(e.message.contains(says), "{e}");
+        }
+    }
 }

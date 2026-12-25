@@ -184,6 +184,57 @@ pub(crate) fn child_text(n: Node<'_, '_>, want: &str) -> Option<String> {
     kid(n, want).and_then(text)
 }
 
+/// The text of `n`, or of the one element it wraps (`udt:Indicator`).
+pub(crate) fn wrapped_text(n: Node<'_, '_>) -> Option<String> {
+    let mut at = n;
+    loop {
+        let mut inside = kids(at);
+        match (inside.next(), inside.next()) {
+            (None, _) => return text(at),
+            (Some(only), None) => at = only,
+            _ => return None,
+        }
+    }
+}
+
+/// Reads `leaf` into `slot`, which holds one value: the first is kept, and a
+/// further one is an entry.
+pub(crate) fn keep<'a, 'i, T>(
+    entries: &mut Collector,
+    slot: &mut Option<T>,
+    leaf: Option<Node<'a, 'i>>,
+    term: Term<'_>,
+    read: impl FnOnce(Node<'a, 'i>) -> Option<T>,
+) {
+    let Some(leaf) = leaf else { return };
+    if slot.is_none() {
+        *slot = read(leaf);
+    } else if text(leaf).is_some() {
+        entries.push(further(leaf, term));
+    }
+}
+
+/// The entry for a value after the first of a term the model holds once.
+pub(crate) fn further(leaf: Node<'_, '_>, term: Term<'_>) -> Entry {
+    let mut e = Entry::new(
+        Kind::Unmapped,
+        path_of(leaf),
+        "a further occurrence of a term the model holds once; the first is read, this one is not",
+    )
+    .term(term.to_string());
+    e.value = text(leaf);
+    e
+}
+
+/// [`further`] of each of `terms` the group `n` gives a value.
+pub(crate) fn further_group(entries: &mut Collector, n: Node<'_, '_>, terms: &[(&str, Term<'_>)]) {
+    for (want, term) in terms {
+        if let Some(leaf) = kid(n, want).filter(|l| text(*l).is_some()) {
+            entries.push(further(leaf, *term));
+        }
+    }
+}
+
 /// `text` as a [`rust_decimal::Decimal`] when it is an `xs:decimal` a decimal
 /// holds exactly ([`en16931::numeric::parse_decimal`]); the error is the
 /// entry's message.
@@ -583,6 +634,43 @@ pub(crate) fn is_empty(n: Node<'_, '_>) -> bool {
     kids(n).next().is_none() && text(n).is_none()
 }
 
+/// `of type code 916`, or that there is none.
+pub(crate) fn of_type(code: Option<&str>) -> String {
+    code.map_or_else(
+        || "without a type code".to_owned(),
+        |c| format!("of type code {}", cut(c)),
+    )
+}
+
+/// The entry for a line's document reference that is not the invoiced object
+/// (BT-128), by its identifier in `id`.
+pub(crate) fn other_line_document(n: Node<'_, '_>, id: &str, code: &str, group: &str) -> Entry {
+    let parent = n.parent_element().map_or("", |p| name(p));
+    let mut e = Entry::new(
+        Kind::Unmapped,
+        format!("{parent}/{}", name(n)),
+        format!(
+            "a line-level document reference {}, where BT-128 is type code 130; not read",
+            of_type(child_text(n, code).as_deref())
+        ),
+    )
+    .term(format!("{group}/BT-128"));
+    e.value = child_text(n, id);
+    e
+}
+
+/// The entry for the payment means `n`, the document's `index`th, whose credit
+/// transfer has no account. It is no BG-17 of the model, which the path makes up
+/// for with its position.
+pub(crate) fn no_account(n: Node<'_, '_>, index: usize) -> Entry {
+    Entry::new(
+        Kind::Schema,
+        format!("{}[{}]", path_of(n), index + 1),
+        "a credit transfer without an account identifier (BT-84)",
+    )
+    .term("BG-16")
+}
+
 /// The categories (BT-118) whose unused breakdown CEN's UBL assertion of
 /// `BR-*-01` rejects; see `en16931::validation::Binding`.
 #[cfg(feature = "ubl")]
@@ -639,9 +727,10 @@ pub(crate) fn not_the_buyers(path: &str, term: &str, value: Option<&String>) -> 
 
 /// BT-111 and its currency, or the entry for one the syntax cannot carry. Both
 /// tell BT-111 from BT-110 by currency, so where BT-6 is BT-5 the element of
-/// BT-110 is both.
+/// BT-110, `written`, is both.
 pub(crate) fn accounting_vat_total<'a>(
     inv: &'a en16931::Invoice,
+    written: Option<en16931::InvoiceAmount>,
     path: &str,
 ) -> Option<Result<(&'a str, en16931::InvoiceAmount), Entry>> {
     let total = inv.totals.vat_total_accounting?;
@@ -650,7 +739,7 @@ pub(crate) fn accounting_vat_total<'a>(
         .as_ref()
         .map(en16931::invoice::Code::as_str);
     let same = inv.currency.as_ref().map(en16931::invoice::Code::as_str) == currency;
-    match (currency, inv.totals.vat_total) {
+    match (currency, written) {
         (Some(_), Some(t)) if same && t == total => None,
         (Some(c), t) if !same || t.is_none() => Some(Ok((c, total))),
         _ => Some(Err(dropped_without(

@@ -19,7 +19,7 @@ use en16931::{
 use crate::report::{Collector, Entry, Kind};
 use crate::unmapped::Unmapped;
 use crate::xml::Term;
-use crate::xml::{Node, kid, kids, name};
+use crate::xml::{Node, further, further_group, keep, kid, kids, name};
 
 /// Reads one `rsm:CrossIndustryInvoice` into an [`Invoice`].
 #[derive(Default)]
@@ -92,6 +92,9 @@ const LINE_ALLOWANCE_CHARGE: &[&str] = &[
     "ReasonCode",
 ];
 
+/// What an allowance on the gross price is read for.
+const PRICE_ALLOWANCE: &[&str] = &["ChargeIndicator", "ActualAmount"];
+
 impl Reader {
     /// A reader that adds to what is said of the document already.
     pub(crate) fn new(entries: Collector) -> Self {
@@ -114,6 +117,13 @@ impl Reader {
                 .term(term.to_string())
                 .value(value),
         );
+    }
+
+    /// The amounts in `want` after the first, which D16B allows.
+    fn further_amounts(&mut self, n: Node<'_, '_>, want: &str, term: Term<'_>) {
+        for c in kids(n).filter(|c| name(*c) == want).skip(1) {
+            self.entries.push(further(c, term));
+        }
     }
 
     /// The identifier of a document reference that has nothing else to give.
@@ -144,6 +154,7 @@ impl Reader {
     /// An amount in `want`, recording one the model cannot hold: not an
     /// amount, more than two decimals, or in another currency than BT-5.
     fn amount(&mut self, n: Node<'_, '_>, want: &str, term: Term<'_>) -> Option<InvoiceAmount> {
+        self.further_amounts(n, want, term);
         let raw = text(n, want)?;
         let path = format!("{}/{want}", name(n));
         if let Some(e) = kid(n, want)
@@ -217,6 +228,7 @@ impl Reader {
         want: &str,
         term: Term<'_>,
     ) -> Option<en16931::UnitPriceAmount> {
+        self.further_amounts(n, want, term);
         if let Some(e) = kid(n, want)
             && !self.in_document_currency(e, &format!("{}/{want}", name(n)), term)
         {
@@ -327,7 +339,6 @@ impl Reader {
     ) -> InvoiceAmount {
         if text(n, want).is_none() {
             self.missing(n, term, what);
-            return InvoiceAmount::default();
         }
         self.amount(n, want, term).unwrap_or_default()
     }
@@ -583,17 +594,18 @@ impl Reader {
             // known one, reading it as a supporting document is a guess. CEN's
             // artefact has no rule against it, so the document stays valid.
             other => {
-                let e = Entry::new(
+                let mut e = Entry::new(
                     Kind::Unmapped,
                     "ApplicableHeaderTradeAgreement/AdditionalReferencedDocument",
-                    "a document reference without a type code the CII binding defines; which of \
-                     BT-17 (50), BT-18 (130) or BG-24 (916) it is cannot be told; not read",
+                    format!(
+                        "a document reference {}, where the CII binding defines 50 (BT-17), 130 \
+                         (BT-18) and 916 (BG-24); which it is cannot be told; not read",
+                        crate::xml::of_type(other)
+                    ),
                 )
                 .term(format!("BG-24[{}]", inv.attachments.len()));
-                self.entries.push(match other {
-                    Some(v) => e.value(v.to_owned()),
-                    None => e,
-                });
+                e.value = non_empty(id);
+                self.entries.push(e);
                 return;
             }
         }
@@ -622,7 +634,21 @@ impl Reader {
         };
         self.unmapped.rest(n, read);
         match text(n, "TypeCode").as_deref() {
+            Some("50") if inv.tender_reference.is_some() => {
+                further_group(
+                    &mut self.entries,
+                    n,
+                    &[("IssuerAssignedID", Term::new("", "BT-17"))],
+                );
+            }
             Some("50") => inv.tender_reference = Some(DocumentReference::new(id)),
+            Some("130") if inv.object_identifier.is_some() => {
+                further_group(
+                    &mut self.entries,
+                    n,
+                    &[("IssuerAssignedID", Term::new("", "BT-18"))],
+                );
+            }
             Some("130") => {
                 let mut i = Identifier::new(id);
                 if let Some(s) = text(n, "ReferenceTypeCode") {
@@ -710,7 +736,13 @@ impl Reader {
                 // BT-29 from both `ram:GlobalID` and `ram:ID`.
                 "ID" | "GlobalID" => p.identifiers.push(identifier(c)),
                 "Name" => p.name = non_empty(own_text(c)),
-                "Description" if seller => p.additional_legal_information = non_empty(own_text(c)),
+                "Description" if seller => keep(
+                    &mut self.entries,
+                    &mut p.additional_legal_information,
+                    Some(c),
+                    Term::new("", "BT-33"),
+                    crate::xml::text,
+                ),
                 "SpecifiedLegalOrganization" => {
                     self.unmapped.rest(c, &["ID", "TradingBusinessName"]);
                     p.legal_registration = kid(c, "ID").map(identifier);
@@ -750,17 +782,26 @@ impl Reader {
                     self.unmapped.rest(c, &["ID"]);
                     let Some(id) = kid(c, "ID") else { continue };
                     // `VA` is BT-31/BT-48; anything else is BT-32, the seller's.
-                    if id.attribute("schemeID") == Some("VA") {
-                        p.vat_identifier = non_empty(own_text(id));
+                    let (slot, term) = if id.attribute("schemeID") == Some("VA") {
+                        let term = if seller { "BT-31" } else { "BT-48" };
+                        (&mut p.vat_identifier, term)
                     } else if seller {
-                        p.tax_registration = non_empty(own_text(id));
+                        (&mut p.tax_registration, "BT-32")
                     } else {
                         (self.entries).push(crate::xml::sellers_only(
                             c,
                             "BT-32",
                             non_empty(own_text(id)),
                         ));
-                    }
+                        continue;
+                    };
+                    keep(
+                        &mut self.entries,
+                        slot,
+                        Some(id),
+                        Term::new("", term),
+                        crate::xml::text,
+                    );
                 }
                 _ => self.unmapped.element(c),
             }
@@ -1054,6 +1095,20 @@ impl Reader {
                         Term::new(&g, "BT-102"),
                         Term::new(&g, "BT-103"),
                     );
+                    for d in kids(c).filter(|d| name(*d) == "Description").skip(1) {
+                        self.entries.push(further(d, Term::new(&g, "BT-104")));
+                    }
+                    for t in kids(c).filter(|t| name(*t) == "AppliedTradeTax").skip(1) {
+                        self.unmapped.rest(t, TRADE_TAX);
+                        further_group(
+                            &mut self.entries,
+                            t,
+                            &[
+                                ("CategoryCode", Term::new(&g, "BT-102")),
+                                ("RateApplicablePercent", Term::new(&g, "BT-103")),
+                            ],
+                        );
+                    }
                     inv.charges.push(DocumentAllowanceCharge {
                         amount: self.required_amount(
                             c,
@@ -1114,12 +1169,22 @@ impl Reader {
                 }
                 "ReceivableSpecifiedTradeAccountingAccount" => {
                     self.unmapped.rest(c, &["ID"]);
-                    inv.accounting_reference = text(c, "ID");
+                    keep(
+                        &mut self.entries,
+                        &mut inv.accounting_reference,
+                        kid(c, "ID"),
+                        Term::new("", "BT-19"),
+                        crate::xml::text,
+                    );
                 }
                 // BT-179, an amount collected for a third party.
                 "SpecifiedFinancialAdjustment" if self.extended => {
                     self.unmapped.rest(c, &["ActualAmount", "Reason"]);
                     let term = format!("BG-DEX-09[{}]", inv.extensions.third_party_payments.len());
+                    for r in kids(c).filter(|r| name(*r) == "Reason").skip(1) {
+                        self.entries
+                            .push(further(r, Term::new(&term, "BT-DEX-003")));
+                    }
                     let payment = ThirdPartyPayment {
                         payment_type: None,
                         amount: self.amount(c, "ActualAmount", Term::new(&term, "BT-DEX-002")),
@@ -1155,12 +1220,8 @@ impl Reader {
             for (i, m) in means.enumerate() {
                 let account = kid(m, "PayeePartyCreditorFinancialAccount");
                 if account.is_none_or(|a| kid(a, "IBANID").or(kid(a, "ProprietaryID")).is_none()) {
-                    self.syntax_rule(
-                        m,
-                        &format!("BG-17[{i}]/BT-84"),
-                        "CII-SR-470",
-                        "a credit transfer without an account identifier",
-                    );
+                    self.entries
+                        .push(crate::xml::no_account(m, i).rule("CII-SR-470"));
                 }
             }
         }
@@ -1537,6 +1598,7 @@ impl Reader {
             item: Item::default(),
         };
         let mut gross_basis = None;
+        let mut net_read = false;
         for c in kids(n) {
             match name(c) {
                 "AssociatedDocumentLineDocument" => {
@@ -1569,6 +1631,18 @@ impl Reader {
                                 l.order_line_reference =
                                     text(p, "LineID").map(DocumentReference::new);
                             }
+                            "GrossPriceProductTradePrice" if gross_basis.is_some() => {
+                                further_group(
+                                    &mut self.entries,
+                                    p,
+                                    &[("ChargeAmount", Term::new(group, "BT-148"))],
+                                );
+                            }
+                            "NetPriceProductTradePrice" if net_read => further_group(
+                                &mut self.entries,
+                                p,
+                                &[("ChargeAmount", Term::new(group, "BT-146"))],
+                            ),
                             "GrossPriceProductTradePrice" => {
                                 self.unmapped.rest(
                                     p,
@@ -1586,8 +1660,21 @@ impl Reader {
                                     Some(a) => self.price_discount(a, group),
                                     None => None,
                                 };
+                                // D16B allows several; BT-147 is one amount.
+                                for a in kids(p)
+                                    .filter(|c| name(*c) == "AppliedTradeAllowanceCharge")
+                                    .skip(1)
+                                {
+                                    self.unmapped.rest(a, PRICE_ALLOWANCE);
+                                    further_group(
+                                        &mut self.entries,
+                                        a,
+                                        &[("ActualAmount", Term::new(group, "BT-147"))],
+                                    );
+                                }
                             }
                             "NetPriceProductTradePrice" => {
+                                net_read = true;
                                 self.unmapped.rest(p, &["ChargeAmount", "BasisQuantity"]);
                                 l.price.net_price = self
                                     .unit_price(p, "ChargeAmount", Term::new(group, "BT-146"))
@@ -1710,7 +1797,6 @@ impl Reader {
     /// has no term in EN 16931, and reading its amount as a discount would
     /// reverse its sign.
     fn price_discount(&mut self, a: Node<'_, '_>, group: &str) -> Option<en16931::UnitPriceAmount> {
-        self.unmapped.rest(a, &["ChargeIndicator", "ActualAmount"]);
         let term = Term::new(group, "BT-147");
         let raw = self.indicator(a);
         match raw.as_deref() {
@@ -1731,6 +1817,7 @@ impl Reader {
                     .value(raw.unwrap_or_default())
                     .rule("CII-SR-119"),
                 );
+                self.unmapped.rest(a, &["ChargeIndicator"]);
                 return None;
             }
             Some(other) => {
@@ -1744,9 +1831,11 @@ impl Reader {
                     .value(other.to_owned())
                     .hint("the value must be `true` or `false`"),
                 );
+                self.unmapped.rest(a, &["ChargeIndicator"]);
                 return None;
             }
         }
+        self.unmapped.rest(a, PRICE_ALLOWANCE);
         self.unit_price(a, "ActualAmount", term)
     }
 
@@ -1809,17 +1898,12 @@ impl Reader {
                 }
                 // BT-128 is the line's only referenced document, type 130.
                 "AdditionalReferencedDocument" if text(c, "TypeCode").as_deref() != Some("130") => {
-                    let e = Entry::new(
-                        Kind::Unmapped,
-                        "SpecifiedLineTradeSettlement/AdditionalReferencedDocument",
-                        "a line-level referenced document is BT-128, type code 130; this one is \
-                         not, and is not read",
-                    )
-                    .term(format!("{group}/BT-128"));
-                    self.entries.push(match text(c, "TypeCode") {
-                        Some(v) => e.value(v),
-                        None => e,
-                    });
+                    self.entries.push(crate::xml::other_line_document(
+                        c,
+                        "IssuerAssignedID",
+                        "TypeCode",
+                        group,
+                    ));
                 }
                 "AdditionalReferencedDocument" if text(c, "IssuerAssignedID").is_none() => {
                     self.missing(
@@ -1839,7 +1923,13 @@ impl Reader {
                 }
                 "ReceivableSpecifiedTradeAccountingAccount" => {
                     self.unmapped.rest(c, &["ID"]);
-                    l.accounting_reference = text(c, "ID");
+                    keep(
+                        &mut self.entries,
+                        &mut l.accounting_reference,
+                        kid(c, "ID"),
+                        Term::new(group, "BT-133"),
+                        crate::xml::text,
+                    );
                 }
                 _ => self.unmapped.element(c),
             }

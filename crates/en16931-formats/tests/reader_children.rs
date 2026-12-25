@@ -4,9 +4,10 @@
 //!
 //! Every child the schema declares ([`en16931_formats::ubl::order`],
 //! [`en16931_formats::cii::order`]) is inserted under every parent the
-//! authorities' published documents and the complete fixtures show. Its value
-//! must reach the model without pushing out another one, or an entry must name
-//! it.
+//! authorities' published documents and the complete fixtures show: once and
+//! twice, a group with all its leaves and with each alone. Every value written
+//! must be in the model or in an entry for it or its group, and none that was
+//! there may go missing.
 
 #![allow(
     clippy::disallowed_methods,
@@ -35,11 +36,8 @@ const EXCEPTIONS: &[(Syntax, &str, &str)] = &[
     ),
 ];
 
-/// Values no published document holds, by the type the name tells.
+/// Text no published document holds.
 const TEXT: &str = "SWEPT";
-const DATE: &str = "2031-07-19";
-const NUMBER: &str = "7531";
-const AMOUNT: &str = "7531.86";
 
 fn children_of(syntax: Syntax, parent: &str) -> Option<&'static [&'static str]> {
     match syntax {
@@ -48,55 +46,95 @@ fn children_of(syntax: Syntax, parent: &str) -> Option<&'static [&'static str]> 
     }
 }
 
-/// The element `name` with a value of its type — a group with one in every
-/// leaf the table declares — and the values written.
-fn filled(syntax: Syntax, name: &str, values: &mut Vec<&'static str>) -> String {
-    let mut leaf = |attributes: &str, value: &'static str| {
-        values.push(value);
-        format!("<{name}{attributes}>{value}</{name}>")
-    };
-    let ends = |suffixes: &[&str]| suffixes.iter().any(|s| name.ends_with(s));
-    match syntax {
-        _ if ends(&["Indicator"]) => {
-            values.push("true");
-            match syntax {
-                Syntax::Ubl => format!("<{name}>true</{name}>"),
-                _ => format!("<{name}><Indicator>true</Indicator></{name}>"),
+/// A value written, and the end of its element's path.
+struct Leaf {
+    tail: String,
+    value: String,
+}
+
+/// Writes elements whose every leaf has a value of its own, which no published
+/// document holds.
+struct Filler {
+    syntax: Syntax,
+    leaves: Vec<Leaf>,
+}
+
+impl Filler {
+    /// The leaf `name` under `parent`, with a value of the type its name tells.
+    fn leaf(&mut self, parent: &str, name: &str) -> String {
+        let n = self.leaves.len();
+        let ends = |suffixes: &[&str]| suffixes.iter().any(|s| name.ends_with(s));
+        let date = format!("2031-{:02}-{:02}", n / 28 + 1, n % 28 + 1);
+        let digits = date.replace('-', "");
+        let (value, xml) = match self.syntax {
+            Syntax::Ubl if ends(&["Indicator"]) => ("true".into(), "<@>true</@>".into()),
+            Syntax::Cii if ends(&["Indicator"]) => {
+                let xml = "<@><Indicator>true</Indicator></@>".into();
+                ("true".into(), xml)
             }
-        }
-        Syntax::Cii if ends(&["DateTime"]) => {
-            values.push(DATE);
-            let digits = DATE.replace('-', "");
-            format!("<{name}><DateTimeString format=\"102\">{digits}</DateTimeString></{name}>")
-        }
-        Syntax::Cii if ends(&["PointDate"]) => {
-            values.push(DATE);
-            let digits = DATE.replace('-', "");
-            format!("<{name}><DateString format=\"102\">{digits}</DateString></{name}>")
-        }
-        _ if ends(&["Date"]) => leaf("", DATE),
-        _ if ends(&["Amount"]) => leaf(" currencyID=\"EUR\"", AMOUNT),
-        _ if ends(&["Quantity"]) => leaf(" unitCode=\"C62\"", NUMBER),
-        _ if ends(&["Percent", "Rate", "Numeric"]) => leaf("", NUMBER),
-        _ => match children_of(syntax, name) {
-            Some(children) => {
-                let inner: String = children
-                    .iter()
-                    .filter(|c| children_of(syntax, c).is_none())
-                    .map(|c| filled(syntax, c, values))
-                    .collect();
-                format!("<{name}>{inner}</{name}>")
+            Syntax::Cii if ends(&["DateTime"]) => (
+                date,
+                format!("<@><DateTimeString format=\"102\">{digits}</DateTimeString></@>"),
+            ),
+            Syntax::Cii if ends(&["PointDate"]) => (
+                date,
+                format!("<@><DateString format=\"102\">{digits}</DateString></@>"),
+            ),
+            _ if ends(&["Date"]) => (date.clone(), format!("<@>{date}</@>")),
+            _ if ends(&["Amount"]) => {
+                let value = format!("{}.86", 7001 + n);
+                let xml = match self.syntax {
+                    Syntax::Ubl => format!("<@ currencyID=\"EUR\">{value}</@>"),
+                    _ => format!("<@>{value}</@>"),
+                };
+                (value, xml)
             }
-            None => leaf("", TEXT),
-        },
+            _ if ends(&["Quantity"]) => {
+                let value = (7001 + n).to_string();
+                let xml = format!("<@ unitCode=\"C62\">{value}</@>");
+                (value, xml)
+            }
+            _ if ends(&["Percent", "Rate", "Numeric"]) => {
+                let value = (7001 + n).to_string();
+                (value.clone(), format!("<@>{value}</@>"))
+            }
+            _ => {
+                let value = format!("{TEXT}-{n}");
+                (value.clone(), format!("<@>{value}</@>"))
+            }
+        };
+        self.leaves.push(Leaf {
+            tail: format!("{parent}/{name}"),
+            value,
+        });
+        xml.replace('@', name)
+    }
+
+    /// `child` under `parent`: a leaf, or a group of `leaves`.
+    fn element(&mut self, parent: &str, child: &str, leaves: Option<&[&str]>) -> String {
+        match leaves {
+            Some(leaves) => {
+                let inner: String = leaves.iter().map(|l| self.leaf(child, l)).collect();
+                format!("<{child}>{inner}</{child}>")
+            }
+            None => self.leaf(parent, child),
+        }
     }
 }
 
+/// Whether the schema gives `name` a value and no children.
+fn is_leaf(syntax: Syntax, name: &str) -> bool {
+    children_of(syntax, name).is_none()
+        || ["Indicator", "DateTime", "PointDate"]
+            .iter()
+            .any(|s| name.ends_with(s))
+}
+
 /// The values of a model, each as often as it occurs.
-fn leaves(v: &Value, out: &mut BTreeMap<String, usize>) {
+fn leaves_of(v: &Value, out: &mut BTreeMap<String, usize>) {
     match v {
-        Value::Object(m) => m.values().for_each(|v| leaves(v, out)),
-        Value::Array(a) => a.iter().for_each(|v| leaves(v, out)),
+        Value::Object(m) => m.values().for_each(|v| leaves_of(v, out)),
+        Value::Array(a) => a.iter().for_each(|v| leaves_of(v, out)),
         Value::Null => {}
         v => {
             let text = v.as_str().map_or_else(|| v.to_string(), str::to_owned);
@@ -118,7 +156,7 @@ impl Seed {
         let r = read(xml.as_bytes()).ok()?;
         common::assert_indexed(&origin, &r.entries);
         let mut model = BTreeMap::new();
-        leaves(&serde_json::to_value(&r.invoice).ok()?, &mut model);
+        leaves_of(&serde_json::to_value(&r.invoice).ok()?, &mut model);
         Some(Self {
             origin,
             xml,
@@ -137,41 +175,127 @@ impl Seed {
         })
     }
 
-    /// Whether `child`, inserted at `at`, is read or said.
-    fn answers(&self, syntax: Syntax, at: usize, child: &str) -> bool {
-        let mut values = Vec::new();
-        let xml = filled(syntax, child, &mut values);
+    /// What becomes of `times` occurrences of `parent`'s `child`, a group of
+    /// `leaves`, inserted at `at`.
+    fn insert(
+        &self,
+        syntax: Syntax,
+        at: usize,
+        (parent, child): (&str, &str),
+        leaves: Option<&[&str]>,
+        times: usize,
+    ) -> Vec<String> {
+        let mut filler = Filler {
+            syntax,
+            leaves: Vec::new(),
+        };
+        let xml: String = (0..times)
+            .map(|_| filler.element(parent, child, leaves))
+            .collect();
         let mutated = format!("{}{xml}{}", &self.xml[..at], &self.xml[at..]);
         let Ok(r) = read(mutated.as_bytes()) else {
-            return true; // Refused outright: said, as `Error`.
+            return Vec::new(); // Refused outright: said, as `Error`.
         };
         common::assert_indexed(&self.origin, &r.entries);
-        let leaf = !xml.contains("><");
-        let times = |all: &[Entry], e: &Entry| all.iter().filter(|o| *o == e).count();
-        let said = r.entries.iter().any(|e| {
-            times(&r.entries, e) > times(&self.entries, e)
-                && e.path.split('/').any(|s| s == child)
-                // What no term holds is given with its value.
-                && (e.kind != Kind::Unmapped || !leaf || e.value.is_some())
-        });
-        if said {
-            return true;
-        }
+        let occurs = |all: &[Entry], e: &Entry| all.iter().filter(|o| *o == e).count();
+        let new: Vec<&Entry> = (r.entries.iter())
+            .filter(|e| occurs(&r.entries, e) > occurs(&self.entries, e))
+            .collect();
+        // A group reported says its leaves. What is not mapped is one entry a
+        // path, everything else one an occurrence, the last ones.
+        let group = format!("/{child}");
+        let whole: usize = (new.iter())
+            .filter(|e| leaves.is_some() && e.path.ends_with(&group))
+            .filter(|e| matches!(e.kind, Kind::Unmapped | Kind::Duplicate | Kind::Repeated))
+            .map(|e| {
+                if e.message.ends_with(" times)") {
+                    times
+                } else {
+                    1
+                }
+            })
+            .sum();
+        let said = |v: &str| new.iter().any(|e| e.value.as_deref() == Some(v));
+        let named = |tail: &str| {
+            new.iter().any(|e| {
+                // An attribute's entry says nothing of its element's value.
+                !e.path.contains('@')
+                    && format!("/{}/", e.path).contains(&format!("/{tail}/"))
+                    // What no term holds is given with its value.
+                    && (e.kind != Kind::Unmapped || e.value.is_some())
+            })
+        };
         let mut model = BTreeMap::new();
-        leaves(
+        leaves_of(
             &serde_json::to_value(&r.invoice).expect("serialises"),
             &mut model,
         );
-        let kept = self
-            .model
-            .iter()
-            .all(|(v, n)| model.get(v).is_some_and(|m| m >= n));
         let count = |m: &BTreeMap<String, usize>, v: &str| m.get(v).copied().unwrap_or(0);
-        let arrived = values
-            .iter()
-            .any(|v| *v == "true" || count(&model, v) > count(&self.model, v));
-        kept && arrived && model != self.model
+        let per_occurrence = filler.leaves.len() / times;
+        let mut lost: Vec<String> = (filler.leaves.iter().enumerate())
+            .filter(|(i, l)| {
+                let read = match l.value.as_str() {
+                    // The one flag a reader follows and does not keep.
+                    "true" => l.tail.ends_with("/ChargeIndicator"),
+                    v => count(&model, v) > count(&self.model, v),
+                };
+                !(read || said(&l.value) || named(&l.tail) || *i / per_occurrence + whole >= times)
+            })
+            .map(|(_, l)| format!("{} = {}", l.tail, l.value))
+            .collect();
+        lost.extend(
+            (self.model.iter())
+                .filter(|(v, n)| count(&model, v) < **n && !said(v))
+                .map(|(v, _)| format!("pushed out: {v}")),
+        );
+        lost
     }
+
+    /// How many ways `child` was inserted at `at`, and what was lost: once and
+    /// twice, and a group also with each leaf alone.
+    fn insert_all(
+        &self,
+        syntax: Syntax,
+        at: usize,
+        (parent, child): (&str, &str),
+    ) -> (usize, Vec<String>) {
+        let group = (!is_leaf(syntax, child)).then(|| {
+            let mut all = children_of(syntax, child).expect("a group").to_vec();
+            all.retain(|c| is_leaf(syntax, c));
+            all
+        });
+        let mut ways = vec![(group.clone(), 1), (group.clone(), 2)];
+        ways.extend(group.into_iter().flatten().map(|l| (Some(vec![l]), 2)));
+        let mut lost = Vec::new();
+        for (leaves, times) in &ways {
+            lost.extend(self.insert(syntax, at, (parent, child), leaves.as_deref(), *times));
+        }
+        lost.sort();
+        lost.dedup();
+        (ways.len(), lost)
+    }
+}
+
+/// `f` of each item, in order, on every core.
+fn in_parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let share = items.len().div_ceil(threads).max(1);
+    std::thread::scope(|s| {
+        let running: Vec<_> = (0..threads)
+            .map(|t| {
+                let f = &f;
+                // Every nth, so that a large document's cases are spread.
+                s.spawn(move || items.iter().skip(t).step_by(threads).map(f).collect())
+            })
+            .collect();
+        let mut parts: Vec<std::vec::IntoIter<R>> = (running.into_iter())
+            .map(|h| h.join().expect("no panic"))
+            .map(Vec::into_iter)
+            .collect();
+        (0..share * threads)
+            .filter_map(|i| parts[i % threads].next())
+            .collect()
+    })
 }
 
 /// Each distinct parent (its path from the root), at the smallest document that
@@ -210,7 +334,7 @@ fn parents(syntax: Syntax, seeds: &[Seed]) -> (BTreeMap<String, (usize, usize)>,
 #[test]
 fn every_child_the_schema_declares_is_read_or_said() {
     let mut lines = vec!["children sweep".to_owned()];
-    let mut silent: Vec<(Syntax, String)> = Vec::new();
+    let mut silent: Vec<(Syntax, String, Vec<String>)> = Vec::new();
     let mut total = 0;
     for (syntax, label) in [(Syntax::Ubl, "UBL"), (Syntax::Cii, "CII")] {
         let mut seeds: Vec<Seed> = [common::maximal(), common::maximal_credit_note()]
@@ -231,7 +355,7 @@ fn every_child_the_schema_declares_is_read_or_said() {
                 .filter_map(|(path, xml)| Seed::new(path.display().to_string(), xml)),
         );
         let (parents, reported) = parents(syntax, &seeds);
-        let mut cases = 0;
+        let mut places = Vec::new();
         for (path, (seed, start)) in &parents {
             let seed = &seeds[*seed];
             let doc = roxmltree::Document::parse(&seed.xml).expect("parsed before");
@@ -251,10 +375,19 @@ fn every_child_the_schema_declares_is_read_or_said() {
                     .map(|k| k.range().start)
                     .or_else(|| kids.next_back().map(|k| k.range().end))
                     .expect("a parent of something");
-                cases += 1;
-                if !seed.answers(syntax, at, child) {
-                    silent.push((syntax, format!("{path}/{child}")));
-                }
+                places.push((format!("{path}/{child}"), seed, at));
+            }
+        }
+        let results = in_parallel(&places, |(path, seed, at)| {
+            let mut names = path.rsplit('/');
+            let (child, parent) = (names.next().unwrap(), names.next().unwrap());
+            seed.insert_all(syntax, *at, (parent, child))
+        });
+        let mut cases = 0;
+        for ((path, ..), (ways, lost)) in places.into_iter().zip(results) {
+            cases += ways;
+            if !lost.is_empty() {
+                silent.push((syntax, path, lost));
             }
         }
         lines.push(format!(
@@ -264,7 +397,7 @@ fn every_child_the_schema_declares_is_read_or_said() {
         ));
         total += cases;
     }
-    let excuse = |(syntax, path): &(Syntax, String)| {
+    let excuse = |(syntax, path, _): &(Syntax, String, Vec<String>)| {
         EXCEPTIONS
             .iter()
             .position(|(s, p, _)| s == syntax && path.ends_with(p))
@@ -272,7 +405,7 @@ fn every_child_the_schema_declares_is_read_or_said() {
     let unexcused: Vec<String> = silent
         .iter()
         .filter(|c| excuse(c).is_none())
-        .map(|(s, p)| format!("{s} {p}"))
+        .map(|(s, p, lost)| format!("{s} {p}: {}", lost.join(", ")))
         .collect();
     let stale: Vec<_> = EXCEPTIONS
         .iter()

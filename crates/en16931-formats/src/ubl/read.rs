@@ -9,7 +9,7 @@
 
 use crate::report::{Collector, Entry, Kind};
 use crate::unmapped::Unmapped;
-use crate::xml::{Node, kid, kids, name};
+use crate::xml::{Node, further, further_group, keep, kid, kids, name};
 use crate::xml::{Term, sellers_only};
 
 use en16931::invoice::{
@@ -198,10 +198,17 @@ impl Reader {
         out
     }
 
-    /// The `cbc:ID` of a document reference that has nothing else to give.
-    fn reference(&mut self, n: Node<'_, '_>) -> Option<DocumentReference> {
+    /// The `cbc:ID` of a document reference that has nothing else to give, read
+    /// into `slot`.
+    fn reference(&mut self, slot: &mut Option<DocumentReference>, n: Node<'_, '_>, term: &str) {
         self.unmapped.rest(n, &["ID"]);
-        text(n, "ID").map(DocumentReference::new)
+        keep(
+            &mut self.entries,
+            slot,
+            kid(n, "ID"),
+            Term::new("", term),
+            |id| crate::xml::text(id).map(DocumentReference::new),
+        );
     }
 
     /// Whether a `cac:AllowanceCharge` is a charge. An absent or unreadable
@@ -476,12 +483,20 @@ impl Reader {
                     }
                 }
                 "DespatchDocumentReference" => {
-                    inv.despatch_advice_reference = self.reference(c);
+                    self.reference(&mut inv.despatch_advice_reference, c, "BT-16");
                 }
-                "ReceiptDocumentReference" => inv.receiving_advice_reference = self.reference(c),
-                "OriginatorDocumentReference" => inv.tender_reference = self.reference(c),
-                "ContractDocumentReference" => inv.contract_reference = self.reference(c),
-                "ProjectReference" => inv.project_reference = self.reference(c),
+                "ReceiptDocumentReference" => {
+                    self.reference(&mut inv.receiving_advice_reference, c, "BT-15");
+                }
+                "OriginatorDocumentReference" => {
+                    self.reference(&mut inv.tender_reference, c, "BT-17");
+                }
+                "ContractDocumentReference" => {
+                    self.reference(&mut inv.contract_reference, c, "BT-12");
+                }
+                "ProjectReference" => {
+                    self.reference(&mut inv.project_reference, c, "BT-11");
+                }
                 "AdditionalDocumentReference" => self.additional_document(c, &mut inv),
                 "AccountingSupplierParty" => {
                     self.unmapped.rest(c, &["Party"]);
@@ -515,7 +530,12 @@ impl Reader {
                     if let Some(due) = kid(c, "PaymentDueDate") {
                         // BT-9 of a credit note, which has no `cbc:DueDate`.
                         if inv.kind == DocumentKind::CreditNote {
-                            inv.due_date = self.date(c, "PaymentDueDate", Term::new("", "BT-9"));
+                            let term = Term::new("", "BT-9");
+                            if inv.due_date.is_none() {
+                                inv.due_date = self.date(c, "PaymentDueDate", term);
+                            } else {
+                                self.entries.push(further(due, term));
+                            }
                         } else {
                             self.unmapped.element(due);
                         }
@@ -525,7 +545,13 @@ impl Reader {
                 // with a newline.
                 "PaymentTerms" => {
                     self.unmapped.rest(c, &["Note"]);
-                    inv.payment_terms = kid(c, "Note").and_then(crate::xml::raw_text);
+                    keep(
+                        &mut self.entries,
+                        &mut inv.payment_terms,
+                        kid(c, "Note"),
+                        Term::new("", "BT-20"),
+                        crate::xml::raw_text,
+                    );
                 }
                 "AllowanceCharge" => {
                     let as_allowance = format!("BG-20[{}]", inv.allowances.len());
@@ -703,7 +729,24 @@ impl Reader {
                 }
                 "PartyName" => {
                     self.unmapped.rest(c, &["Name"]);
-                    p.trading_name = text(c, "Name");
+                    // The payee's further ones are said by `payee`, under their rule.
+                    if role != Role::Payee || p.trading_name.is_none() {
+                        keep(
+                            &mut self.entries,
+                            &mut p.trading_name,
+                            kid(c, "Name"),
+                            Term::new(
+                                "",
+                                match role {
+                                    Role::Seller => "BT-28",
+                                    Role::Buyer => "BT-45",
+                                    Role::Payee => "BT-59",
+                                    Role::TaxRepresentative => "BT-62",
+                                },
+                            ),
+                            crate::xml::text,
+                        );
+                    }
                 }
                 "PostalAddress" if role != Role::Payee => p.address = self.address(c),
                 "PartyTaxScheme" => {
@@ -733,8 +776,27 @@ impl Reader {
                                 self.unmapped.element(id);
                             }
                         }
-                        Some(s) if is_vat(Some(&s)) => p.vat_identifier = id,
-                        Some(_) if seller => p.tax_registration = id,
+                        Some(s) if is_vat(Some(&s)) => keep(
+                            &mut self.entries,
+                            &mut p.vat_identifier,
+                            kid(c, "CompanyID"),
+                            Term::new(
+                                "",
+                                match role {
+                                    Role::Seller => "BT-31",
+                                    Role::TaxRepresentative => "BT-63",
+                                    _ => "BT-48",
+                                },
+                            ),
+                            crate::xml::text,
+                        ),
+                        Some(_) if seller => keep(
+                            &mut self.entries,
+                            &mut p.tax_registration,
+                            kid(c, "CompanyID"),
+                            Term::new("", "BT-32"),
+                            crate::xml::text,
+                        ),
                         Some(_) => self.entries.push(sellers_only(c, "BT-32", id)),
                         None => {}
                     }
@@ -964,12 +1026,8 @@ impl Reader {
             let means = kids(root).filter(|n| name(*n) == "PaymentMeans");
             for (i, n) in means.enumerate() {
                 if kid(n, "PayeeFinancialAccount").is_none() {
-                    self.syntax_rule(
-                        n,
-                        &format!("BG-17[{i}]/BT-84"),
-                        "BR-61",
-                        "a credit transfer without an account",
-                    );
+                    self.entries
+                        .push(crate::xml::no_account(n, i).rule("BR-61"));
                 }
             }
         }
@@ -1088,9 +1146,23 @@ impl Reader {
             self.missing(n, Term::new(&group, cat), "the VAT category code");
         }
         let mut vat = LineVat::default();
+        let mut taxed = false;
         for c in kids(n) {
             match name(c) {
+                // UBL allows several.
+                "TaxCategory" if taxed => {
+                    self.unmapped.rest(c, VAT_CATEGORY);
+                    further_group(
+                        &mut self.entries,
+                        c,
+                        &[
+                            ("ID", Term::new(&group, cat)),
+                            ("Percent", Term::new(&group, rate)),
+                        ],
+                    );
+                }
                 "TaxCategory" => {
+                    taxed = true;
                     vat = self.tax_category(
                         c,
                         Term::new(&group, cat),
@@ -1397,36 +1469,58 @@ impl Reader {
             vat: LineVat::default(),
             item: Item::default(),
         };
+        // CEN allows a line one of each; UBL allows several, and no rule counts a
+        // sub-line's.
+        for note in kids(n).filter(|c| name(*c) == "Note").skip(1) {
+            self.entries
+                .push(further(note, Term::new(&group, "BT-127")));
+        }
         for c in kids(n) {
             match name(c) {
+                "InvoicePeriod" if l.period.is_some() => {
+                    self.unmapped.rest(c, &["StartDate", "EndDate"]);
+                    further_group(
+                        &mut self.entries,
+                        c,
+                        &[
+                            ("StartDate", Term::new(&group, "BT-134")),
+                            ("EndDate", Term::new(&group, "BT-135")),
+                        ],
+                    );
+                }
                 "InvoicePeriod" => {
                     self.unmapped.rest(c, &["StartDate", "EndDate"]);
                     l.period = Some(self.period(c, &group, ["BT-134", "BT-135"]));
                 }
                 "OrderLineReference" => {
                     self.unmapped.rest(c, &["LineID"]);
-                    l.order_line_reference = text(c, "LineID").map(DocumentReference::new);
+                    keep(
+                        &mut self.entries,
+                        &mut l.order_line_reference,
+                        kid(c, "LineID"),
+                        Term::new(&group, "BT-132"),
+                        |id| crate::xml::text(id).map(DocumentReference::new),
+                    );
                 }
                 "DocumentReference" => {
                     if text(c, "DocumentTypeCode").as_deref() == Some("130") {
                         self.unmapped.rest(c, &["ID", "DocumentTypeCode"]);
-                        if let Some(id) = kid(c, "ID") {
-                            l.object_identifier = Some(identifier(id));
-                        }
+                        keep(
+                            &mut self.entries,
+                            &mut l.object_identifier,
+                            kid(c, "ID"),
+                            Term::new(&group, "BT-128"),
+                            |id| Some(identifier(id)),
+                        );
                     } else {
                         // BT-128 is the line's only document reference
                         // (`PEPPOL-EN16931-R101`); another is said, not dropped.
-                        let e = Entry::new(
-                            Kind::Unmapped,
-                            format!("{}/DocumentReference/DocumentTypeCode", name(n)),
-                            "a line-level document reference other than the invoiced object \
-                             (BT-128, type code 130); not mapped",
-                        )
-                        .term(format!("{group}/BT-128"));
-                        self.entries.push(match text(c, "DocumentTypeCode") {
-                            Some(v) => e.value(v),
-                            None => e,
-                        });
+                        self.entries.push(crate::xml::other_line_document(
+                            c,
+                            "ID",
+                            "DocumentTypeCode",
+                            &group,
+                        ));
                     }
                 }
                 "AllowanceCharge" => {
@@ -1572,6 +1666,7 @@ impl Reader {
                 .filter(|u| !u.trim().is_empty())
                 .map(Code::new),
         };
+        let mut discounted = false;
         for c in kids(n) {
             match name(c) {
                 "AllowanceCharge" => {
@@ -1592,8 +1687,26 @@ impl Reader {
                             .term(discount.to_string())
                             .value("true"),
                         );
+                        for amount in ["Amount", "BaseAmount"] {
+                            if let Some(a) = kid(c, amount) {
+                                self.unmapped.element(a);
+                            }
+                        }
                         continue;
                     }
+                    // UBL allows several; BT-147 is one amount.
+                    if discounted {
+                        further_group(
+                            &mut self.entries,
+                            c,
+                            &[
+                                ("Amount", discount),
+                                ("BaseAmount", Term::new(group, "BT-148")),
+                            ],
+                        );
+                        continue;
+                    }
+                    discounted = true;
                     p.price_discount = self.unit_price(c, "Amount", discount);
                     p.gross_price = self.unit_price(c, "BaseAmount", Term::new(group, "BT-148"));
                 }
@@ -1617,10 +1730,50 @@ impl Reader {
             origin_country: kid(n, "OriginCountry").and_then(|c| code(c, "IdentificationCode")),
             attributes: vec![],
         };
+        for d in kids(n).filter(|c| name(*c) == "Description").skip(1) {
+            self.entries.push(further(d, Term::new(group, "BT-154")));
+        }
+        // `BR-DEX-03` finds a sub-line without one, and `sub_lines` leaves it so.
+        let undecided = n
+            .parent_element()
+            .is_some_and(|p| name(p) == "SubInvoiceLine")
+            && kids(n)
+                .filter(|c| name(*c) == "ClassifiedTaxCategory")
+                .count()
+                > 1;
         let mut vat = LineVat::default();
+        let mut taxed = false;
         for c in kids(n) {
             match name(c) {
+                "ClassifiedTaxCategory" if undecided => {
+                    self.unmapped.rest(c, VAT_CATEGORY);
+                    for (want, term) in [("ID", "BT-151"), ("Percent", "BT-152")] {
+                        let Some(value) = text(c, want) else { continue };
+                        self.entries.push(
+                            Entry::new(
+                                Kind::Unmapped,
+                                format!("ClassifiedTaxCategory/{want}"),
+                                "one of several VAT categories of a sub-line, which takes exactly \
+                                 one; none is read",
+                            )
+                            .term(Term::new(group, term).to_string())
+                            .value(value),
+                        );
+                    }
+                }
+                "ClassifiedTaxCategory" if taxed => {
+                    self.unmapped.rest(c, VAT_CATEGORY);
+                    further_group(
+                        &mut self.entries,
+                        c,
+                        &[
+                            ("ID", Term::new(group, "BT-151")),
+                            ("Percent", Term::new(group, "BT-152")),
+                        ],
+                    );
+                }
                 "ClassifiedTaxCategory" => {
+                    taxed = true;
                     vat = self.tax_category(
                         c,
                         Term::new(group, "BT-151"),
@@ -1665,7 +1818,13 @@ impl Reader {
         // in a credit note is BT-11. Everything else is BG-24.
         if text(n, "DocumentTypeCode").as_deref() == Some("130") {
             self.unmapped.rest(n, &["ID", "DocumentTypeCode"]);
-            inv.object_identifier = kid(n, "ID").map(identifier);
+            keep(
+                &mut self.entries,
+                &mut inv.object_identifier,
+                kid(n, "ID"),
+                Term::new("", "BT-18"),
+                |id| Some(identifier(id)),
+            );
             if text(n, "ID").is_none() {
                 self.missing(n, Term::new("", "BT-18"), "the invoiced object identifier");
             }

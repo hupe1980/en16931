@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use crate::report::{Entry, Kind};
-use crate::xml::{Node, kids, name, text};
+use crate::xml::{Node, kids, name, wrapped_text};
 
 const ELEMENT: &str = "not mapped: outside the EN 16931 subset, or an extension the declared \
                        profile does not define";
@@ -17,7 +17,7 @@ pub(crate) struct Unmapped(BTreeMap<String, Seen>);
 
 struct Seen {
     message: &'static str,
-    /// The first occurrence's text; `None` for a group.
+    /// The first occurrence's text; `None` for a group of several.
     value: Option<String>,
     times: usize,
 }
@@ -29,9 +29,7 @@ impl Unmapped {
             Some(p) => format!("{}/{}", name(p), name(n)),
             None => name(n).to_owned(),
         };
-        self.add(path, ELEMENT, || {
-            kids(n).next().is_none().then(|| text(n)).flatten()
-        });
+        self.add(path, ELEMENT, || wrapped_text(n));
     }
 
     /// Every child of `n` the caller does not read.

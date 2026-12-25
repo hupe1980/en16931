@@ -599,8 +599,9 @@ fn the_reader_maps_everything_the_suite_uses() {
     ///
     /// A `cbc:DocumentTypeCode` other than 130: on BG-24 the binding maps no
     /// code (`BR-CL-07`'s cases use 100 to show a reference that is not
-    /// BT-18), and on a line it is not BT-128 (`PEPPOL-EN16931-R101`). The
-    /// reader says it, as `Unmapped`, rather than dropping it.
+    /// BT-18), and on a line the reference is not BT-128
+    /// (`PEPPOL-EN16931-R101`). The reader says it, as `Unmapped`, rather than
+    /// dropping it.
     ///
     /// A `cac:PartyTaxScheme` with no scheme identifier: CEN binds BT-31 and
     /// BT-32 by the scheme (`= 'VAT'`, `!= 'VAT'`), so it is neither. A tax
@@ -609,7 +610,7 @@ fn the_reader_maps_everything_the_suite_uses() {
     /// scheme.
     const NO_BUSINESS_TERM: &[&str] = &[
         "AdditionalDocumentReference/DocumentTypeCode",
-        "InvoiceLine/DocumentReference/DocumentTypeCode",
+        "InvoiceLine/DocumentReference",
         "Party/PartyTaxScheme/TaxScheme",
         "Invoice/TaxRepresentativeParty/PartyTaxScheme",
         "CreditNote/TaxRepresentativeParty/PartyTaxScheme",

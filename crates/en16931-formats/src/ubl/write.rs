@@ -419,7 +419,7 @@ pub(crate) fn write(inv: &Invoice, waived: &'static [&'static str]) -> Written {
         });
     }
     // BT-111: a second cac:TaxTotal carrying only an amount, in BT-6's currency.
-    match crate::xml::accounting_vat_total(inv, "cac:TaxTotal/cbc:TaxAmount") {
+    match crate::xml::accounting_vat_total(inv, vat_total, "cac:TaxTotal/cbc:TaxAmount") {
         Some(Ok((c, t))) => x.group("cac:TaxTotal", |x| {
             x.leaf("cbc:TaxAmount", &[("currencyID", c)], &amt(t));
         }),

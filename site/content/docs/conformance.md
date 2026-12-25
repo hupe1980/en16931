@@ -250,14 +250,16 @@ reader sweep
 ```
 
 `reader_children` asks the opposite: every child the schema declares is inserted
-under every parent the published documents and those two fixtures show. Its value
-must reach the model without pushing out another one, or an entry must name it:
+under every parent the published documents and those two fixtures show — once and
+twice, a group with all its leaves and with each alone. Each inserted value is
+unique and must be in the model or in an entry for it or its group, and no value
+that was there may go missing without one:
 
 ```text
 children sweep
-  UBL:                   2009  (under 160 parents; 1 more reported whole)
-  CII:                    994  (under 85 parents; 1 more reported whole)
-  cases:                 3003
+  UBL:                   6744  (under 160 parents; 1 more reported whole)
+  CII:                   3289  (under 85 parents; 1 more reported whole)
+  cases:                10033
   excused:                  3  (each with its reason)
   silent:                   0
 ```
