@@ -8,7 +8,7 @@
     <div class="cards">
       {% for p in section.pages %}
       <a class="card" href="{{ p.permalink | safe }}">
-        <h3>{{ p.title }}</h3>
+        <h2>{{ p.title }}</h2>
         <p>{{ p.description }}</p>
       </a>
       {% endfor %}
