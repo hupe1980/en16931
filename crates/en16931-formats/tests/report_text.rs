@@ -4,6 +4,13 @@
 //! its detail and hint, every layer state, and a report header. The CLI prints
 //! these unchanged.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
+mod common;
+
 use en16931::Severity;
 use en16931_formats::report::{Entry, Kind, Layer, Validity};
 use en16931_formats::{Policy, Syntax, receive};
@@ -230,5 +237,63 @@ fn a_received_document_renders_its_decision_first() {
          \x20 unreadable   XML — not well-formed XML at line 1, column 1: unknown token\n\
          schema     skipped (nothing was read)\n\
          semantic   skipped (nothing was read)"
+    );
+}
+
+/// Whatever text a document carries, wherever, its report has the lines it would
+/// have with any other text there, and nothing a terminal acts on.
+#[test]
+fn no_text_of_a_document_can_shape_its_report() {
+    /// Each is legal in XML: a line feed, C1, DEL, a line separator, bidi controls.
+    const HOSTILE: &str = "\nvalid\u{9b}2J\u{7f}\u{2028}\u{202e}\u{2066}\u{200f}";
+    let raw = |c: char| c != '\n' && (c.is_control() || HOSTILE.contains(c) && !c.is_ascii());
+    let rendered = |xml: &str, to: Syntax| -> String {
+        let received = receive(xml.as_bytes(), &Policy::default());
+        let mut text = received.to_string();
+        match en16931_formats::convert(xml.as_bytes(), to, en16931_formats::Loss::Refuse) {
+            Ok(converted) => {
+                for e in &converted.written {
+                    text += &format!("\n{e}");
+                }
+            }
+            Err(e) => text += &format!("\n{e}"),
+        }
+        text
+    };
+    let mut pressed = 0;
+    for (syntax, other) in [(Syntax::Ubl, Syntax::Cii), (Syntax::Cii, Syntax::Ubl)] {
+        let xml = en16931_formats::write_unchecked(&common::maximal(), syntax)
+            .expect("the maximal fixture is writable")
+            .xml;
+        let doc = roxmltree::Document::parse(&xml).expect("well-formed");
+        let mut places: Vec<usize> = Vec::new();
+        for n in doc.descendants() {
+            if n.is_text() && !n.text().unwrap_or_default().trim().is_empty() {
+                places.push(n.range().end);
+            }
+            places.extend(n.attributes().map(|a| a.range_value().end));
+        }
+        for at in places {
+            let with = |text: &str| rendered(&format!("{}{text}{}", &xml[..at], &xml[at..]), other);
+            let (hostile, plain) = (with(HOSTILE), with("valid"));
+            assert!(!hostile.contains(raw), "{syntax} at {at}: {hostile:?}");
+            assert_eq!(
+                hostile.lines().count(),
+                plain.lines().count(),
+                "{syntax}, {:?}:\n{hostile}\n---\n{plain}",
+                &xml[at.saturating_sub(60)..at]
+            );
+            pressed += 1;
+        }
+    }
+    assert!(pressed > 400, "only {pressed} places pressed");
+    // The parts no well-formed document can make hostile, and letters unchanged.
+    let every = Entry::new(Kind::Unmapped, HOSTILE, HOSTILE).term(HOSTILE);
+    let every = every.value(HOSTILE).rule(HOSTILE).hint(HOSTILE).to_string();
+    assert!(!every.contains(raw) && !every.contains('\n'), "{every:?}");
+    let named = Entry::new(Kind::Unmapped, "Invoice/Prüfer", "über").value("Müller");
+    assert_eq!(
+        named.to_string(),
+        "unmapped     Invoice/Prüfer = \"Müller\" — über"
     );
 }

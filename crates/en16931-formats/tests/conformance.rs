@@ -8,6 +8,10 @@
 //! still runs, see [`absent_charge_indicator`]).
 
 #![cfg(feature = "ubl")]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
 
 mod common;
 

@@ -57,7 +57,10 @@ en16931 validate out/*.xml --quiet || exit 1
 ```
 
 Hostile input is rejected, never a crash. A document nested more than 64 elements
-deep (`en16931_formats::MAX_DEPTH`) is refused **before** parsing. Entity
+deep, or with more than 256 attributes on one element, is refused **before**
+parsing. Of many entries or findings alike, the first 100 are printed and the rest
+is counted (`… and 9900 more`). What a document says is printed escaped: a control or
+bidirectional character in it shows as `\u{…}`. Entity
 expansion and XXE need a DTD, and the parser rejects any document carrying one.
 A PDF is extracted under limits — see `extract` below.
 
@@ -149,7 +152,7 @@ CEN's unit-code table lags UN/ECE's, so a strict build fails on invoices Germany
 accepts — see
 [severity](@/docs/validation.md#severity-is-the-authority-s-not-ours).
 
-**JSON** is the interchange shape `en16931-report/4` — an array with one report
+**JSON** is the interchange shape `en16931-report/5` — an array with one report
 per document, carrying the layers and their entries, the identity, the
 declaration, the recommendation and its reasons, the findings, and the report
 as required nested in `required`; read it with `en16931::report::Report`.

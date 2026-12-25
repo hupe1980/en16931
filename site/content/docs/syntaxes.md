@@ -97,15 +97,23 @@ To validate as well and get a decision, read with
 | **entity expansion** (billion laughs) | needs a DTD; the parser rejects every document carrying one |
 | **external entities** (XXE, file disclosure) | the same DTD refusal |
 | **nesting** | refused past `MAX_DEPTH` **before** parsing |
+| **attributes** | more than `MAX_ATTRIBUTES` on one element, or as many namespaces in scope, refused **before** parsing |
 
-The XML parser recurses once per level, and a stack overflow aborts the process
-rather than panicking. Nesting is therefore measured in one linear scan first;
-a document past the limit is `Error::TooDeep`. The limit is 64;
+The readers recurse once per level, and a stack overflow aborts the process
+rather than panicking; the parser compares the attributes of one element
+pairwise. Both are therefore measured in one linear scan first; a document past a
+limit is `Error::TooDeep` or `Error::TooManyAttributes`. The limit is 64;
 the deepest of the 501 published instances is **9**, and the corpus suite fails
-if an artefact release ships anything within three times the limit.
+if an artefact release ships anything within three times the limit. At most 256 attributes
+are accepted; no published instance has more than **54**. The XMP
+packet of a PDF is read under the same limits.
 
-Input size and time are not bounded here: the caller reading from a socket
-owns that decision.
+A report keeps the first 100 entries of each kind and rule, at most 1,000 of a kind
+that cite no rule, and states how many it leaves out, so a small document cannot make a large report. The verdict and the
+conversion check count every entry.
+
+Time is in proportion to the size of the input, and the size is not bounded here:
+the caller reading from a socket owns that decision.
 
 ### Time zones and boolean spellings the schema allows
 

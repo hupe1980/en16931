@@ -1092,12 +1092,13 @@ fn a_second_vat_total_in_one_currency_rejects() {
             ),
         ] {
             let once = String::from_utf8(xml(&inv, syntax)).expect("UTF-8");
-            let repeats = |xml: &str| -> Vec<_> {
+            let repeats = |xml: &str| -> Vec<en16931_formats::report::Entry> {
                 en16931_formats::read(xml.as_bytes())
                     .expect("readable")
                     .entries
-                    .into_iter()
+                    .iter()
                     .filter(|e| e.value.as_deref() == Some("99.99") || e.kind == Kind::Duplicate)
+                    .cloned()
                     .collect()
             };
             assert_eq!(repeats(&once), [], "{bt24} {syntax}");

@@ -604,9 +604,7 @@ mod tests {
         assert_eq!(STRUCTURAL_BY_TYPE.len(), 16);
         assert_eq!(DECIMALS.len(), 21, "Table 26 has 21 rows in the artefacts");
         for r in STRUCTURAL_BY_TYPE.iter().chain(DECIMALS.iter()) {
-            let mut out = Vec::new();
-            let mut sink = crate::validation::Findings::for_test(&mut out, r);
-            (r.eval)(&Invoice::default(), &mut sink);
+            let out = crate::validation::raised(r, &Invoice::default());
             assert!(out.is_empty(), "{} fired on an empty invoice", r.id);
         }
     }
@@ -615,9 +613,7 @@ mod tests {
     #[test]
     fn the_undecidable_four_never_fire() {
         for r in [&BR_CO_05, &BR_CO_06, &BR_CO_07, &BR_CO_08] {
-            let mut out = Vec::new();
-            let mut sink = crate::validation::Findings::for_test(&mut out, r);
-            (r.eval)(&Invoice::default(), &mut sink);
+            let out = crate::validation::raised(r, &Invoice::default());
             assert!(out.is_empty(), "{} fired", r.id);
         }
     }

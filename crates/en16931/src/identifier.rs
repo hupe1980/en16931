@@ -3,6 +3,7 @@
 //! Two distinct semantic types: an identifier may carry a scheme, a document
 //! reference never does.
 
+use crate::fmt::Escaped;
 use core::fmt;
 
 /// An identifier — EN 16931-1 §6.5.6 `Identifier. Type`.
@@ -162,11 +163,12 @@ impl Identifier {
 impl fmt::Display for Identifier {
     /// `scheme:content` when a scheme is present, otherwise the bare content.
     ///
-    /// A diagnostic rendering, not a wire format.
+    /// A diagnostic rendering, control characters escaped; [`Self::content`] is
+    /// the value.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.scheme {
-            Some(s) => write!(f, "{s}:{}", self.content),
-            None => f.write_str(&self.content),
+            Some(s) => write!(f, "{}:{}", Escaped(s), Escaped(&self.content)),
+            None => write!(f, "{}", Escaped(&self.content)),
         }
     }
 }

@@ -24,8 +24,9 @@ pub(crate) struct Schema {
 }
 
 impl Schema {
-    /// Every breach below `n`, `n` included.
-    pub(crate) fn check(&self, n: Node<'_, '_>, out: &mut Vec<Entry>) {
+    /// Say every breach below `n`, `n` included.
+    pub(crate) fn check(&self, n: Node<'_, '_>, say: &mut dyn FnMut(Entry)) {
+        let mut breach = |path, message| say(Entry::new(Kind::Schema, path, message));
         let parent = name(n);
         if parent == self.foreign {
             return;
@@ -41,20 +42,18 @@ impl Schema {
                 if let Some(i) = sequence[at..].iter().position(|s| *s == child) {
                     at += i;
                 } else if sequence.contains(&child) {
-                    Self::say(
+                    breach(
                         path_of(c),
                         format!(
                             "out of order: {} has {child} before {}",
                             self.name, sequence[at]
                         ),
-                        out,
                     );
                 } else {
                     strange = true;
-                    Self::say(
+                    breach(
                         path_of(c),
                         format!("{} has no {child} in {parent}", self.name),
-                        out,
                     );
                 }
             }
@@ -66,27 +65,21 @@ impl Schema {
             for wanted in self.required[i].1 {
                 if !wanted.split('|').any(|w| kid(n, w).is_some()) {
                     let what = wanted.replace('|', " or ");
-                    Self::say(
+                    breach(
                         format!("{}/{}", path_of(n), wanted.split('|').next().unwrap_or("")),
                         format!("absent: {} requires {what} in {parent}", self.name),
-                        out,
                     );
                 }
             }
         }
         if first && self.never_blank.iter().any(|e| parent.ends_with(e)) && text(n).is_none() {
-            Self::say(
+            breach(
                 path_of(n),
                 format!("blank: {} wants a value in {parent}", self.name),
-                out,
             );
         }
         for c in kids(n) {
-            self.check(c, out);
+            self.check(c, say);
         }
-    }
-
-    fn say(path: String, message: String, out: &mut Vec<Entry>) {
-        out.push(Entry::new(Kind::Schema, path, message));
     }
 }

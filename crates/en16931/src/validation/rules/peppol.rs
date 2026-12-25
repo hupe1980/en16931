@@ -976,17 +976,13 @@ mod tests {
 
     /// Runs `rule` alone on `inv` and returns its findings' hints.
     fn hints(rule: &'static Rule, inv: &Invoice) -> Vec<Option<String>> {
-        let mut out = Vec::new();
-        let mut sink = crate::validation::Findings::for_test(&mut out, rule);
-        (rule.eval)(inv, &mut sink);
+        let out = crate::validation::raised(rule, inv);
         out.into_iter().map(|f| f.hint).collect()
     }
 
     /// Runs `rule` alone on `inv` and returns its findings' paths.
     fn fired(rule: &'static Rule, inv: &Invoice) -> Vec<String> {
-        let mut out = Vec::new();
-        let mut sink = crate::validation::Findings::for_test(&mut out, rule);
-        (rule.eval)(inv, &mut sink);
+        let out = crate::validation::raised(rule, inv);
         out.iter().map(|f| f.path.to_string()).collect()
     }
 
@@ -1600,9 +1596,7 @@ mod tests {
             identifier: Some(bad),
             ..Default::default()
         });
-        let mut out = Vec::new();
-        let mut sink = crate::validation::Findings::for_test(&mut out, &COMMON_R040);
-        (COMMON_R040.eval)(&inv, &mut sink);
+        let out = crate::validation::raised(&COMMON_R040, &inv);
         let at: Vec<String> = out.iter().map(|f| f.path.to_string()).collect();
         assert_eq!(at.len(), 3, "{at:?}");
     }
@@ -2277,9 +2271,8 @@ pub static FOR_XRECHNUNG: &[&Rule] = &[
 mod hint_tests {
     #[test]
     fn the_r001_hint_names_the_constant() {
-        let mut out = Vec::new();
         let inv = crate::Invoice::default();
-        (super::R001.eval)(&inv, &mut super::Findings::for_test(&mut out, &super::R001));
+        let out = crate::validation::raised(&super::R001, &inv);
         let hint = out[0].hint.as_deref().expect("R001 carries a hint");
         assert!(
             hint.contains(crate::profiles::PEPPOL_BILLING_PROCESS),
@@ -2341,14 +2334,8 @@ mod merge_tests {
                 ..Default::default()
             }
         };
-        let fires = |rule: &'static Rule, inv: &Invoice| {
-            let mut out = Vec::new();
-            (rule.eval)(
-                inv,
-                &mut crate::validation::Findings::for_test(&mut out, rule),
-            );
-            !out.is_empty()
-        };
+        let fires =
+            |rule: &'static Rule, inv: &Invoice| !crate::validation::raised(rule, inv).is_empty();
         for (price, holds) in [
             ("10.5", true),
             ("9.5", true),

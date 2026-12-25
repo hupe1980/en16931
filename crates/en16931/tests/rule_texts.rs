@@ -8,6 +8,11 @@
 //! Everything outside the holes must match exactly — the authority's own
 //! spelling, quotation marks and language (KoSIT's texts are German).
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 mod common;
 
 use en16931::profiles;

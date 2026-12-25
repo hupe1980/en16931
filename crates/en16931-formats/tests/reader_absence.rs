@@ -11,6 +11,11 @@
 //! or record an entry at that element. That sweep is the check that the
 //! readers record what they refuse.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 mod common;
 
 use en16931::invoice::Code;

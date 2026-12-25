@@ -1,6 +1,11 @@
 //! Reading Peppol's Schematron at the pinned commit: every assert's flag, and
 //! which ids are national rules.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 use std::collections::BTreeMap;
 
 /// Peppol's UBL Schematron, relative to the reference corpus.

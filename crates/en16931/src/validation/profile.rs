@@ -16,7 +16,7 @@ use core::marker::PhantomData;
 
 use crate::bt::{BtId, Path};
 use crate::invoice::Invoice;
-use crate::validation::{Finding, Rule, Severity, ValidationReport, validate_with_all};
+use crate::validation::{Collected, Finding, Rule, Severity, ValidationReport, validate_with_all};
 
 /// What a [`TermAccessor`] returns: one `(where, value)` per occurrence.
 ///
@@ -308,7 +308,8 @@ impl Restriction {
     }
 
     /// Evaluate it, producing findings with paths taken from the accessor.
-    fn check(&self, inv: &Invoice, out: &mut Vec<Finding>) {
+    fn check(&self, inv: &Invoice, out: &mut Collected) {
+        out.next_check();
         let acc = self.term();
         for (path, value) in (acc.read)(inv) {
             let (ok, hint) = match self {
@@ -497,10 +498,10 @@ impl Profile {
             .extensions
             .contains(&crate::extensions::SUB_INVOICE_LINES)
         {
-            report.findings.retain(|f| f.rule != "UBL-CR-646");
+            report.withdraw(|rule| rule == "UBL-CR-646");
         }
 
-        let mut findings = Vec::new();
+        let mut findings = Collected::default();
         for restriction in self.restrictions {
             restriction.check(invoice, &mut findings);
         }

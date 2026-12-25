@@ -18,7 +18,10 @@
 //! ```
 
 use core::fmt;
+use std::collections::{HashMap, HashSet};
 
+use en16931::fmt::Escaped;
+pub use en16931::validation::MAX_PER_GROUP;
 use en16931::{Severity, ValidationReport};
 
 /// What an [`Entry`] is about.
@@ -90,6 +93,20 @@ impl Kind {
             | Self::Unreadable
             | Self::Ambiguous => Severity::Fatal,
         }
+    }
+
+    /// See [`Entry::is_loss`].
+    pub(crate) const fn is_loss(self) -> bool {
+        matches!(
+            self,
+            Self::Unmapped
+                | Self::Malformed
+                | Self::Missing
+                | Self::Duplicate
+                | Self::Repeated
+                | Self::Dropped
+                | Self::Prohibited
+        )
     }
 
     /// The word the text rendering leads with.
@@ -199,16 +216,7 @@ impl Entry {
     /// or may not carry.
     #[must_use]
     pub fn is_loss(&self) -> bool {
-        matches!(
-            self.kind,
-            Kind::Unmapped
-                | Kind::Malformed
-                | Kind::Missing
-                | Kind::Duplicate
-                | Kind::Repeated
-                | Kind::Dropped
-                | Kind::Prohibited
-        )
+        self.kind.is_loss()
     }
 }
 
@@ -216,22 +224,291 @@ impl fmt::Display for Entry {
     /// `kind         path (term) = "value" — message [rule] [hint: …]`
     ///
     /// The kind is padded to a column; optional parts appear only when present.
+    /// Always one line: the document's text is escaped.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:<12} {}", self.kind, self.path)?;
+        write!(f, "{:<12} {}", self.kind, Escaped(&self.path))?;
         if let Some(t) = &self.term {
-            write!(f, " ({t})")?;
+            write!(f, " ({})", Escaped(t))?;
         }
         if let Some(v) = &self.value {
             write!(f, " = {v:?}")?;
         }
-        write!(f, " — {}", self.message)?;
+        write!(f, " — {}", Escaped(&self.message))?;
         if let Some(r) = &self.rule {
-            write!(f, " [{r}]")?;
+            write!(f, " [{}]", Escaped(r))?;
         }
         if let Some(h) = &self.hint {
-            write!(f, " [hint: {h}]")?;
+            write!(f, " [hint: {}]", Escaped(h))?;
         }
         Ok(())
+    }
+}
+
+/// The most entries of one [`Kind`] kept that cite no rule. Such entries are
+/// grouped by path, and a document can have as many paths as elements.
+pub const MAX_WITHOUT_RULE: usize = 1000;
+
+/// What a reader or writer reported, in order: the first [`MAX_PER_GROUP`]
+/// entries of each kind and rule, or kind and path where no rule is cited, and
+/// at most [`MAX_WITHOUT_RULE`] of a kind without a rule. The rest is counted
+/// ([`omitted`](Self::omitted)), never dropped unsaid.
+///
+/// A slice of the entries kept. The first entry of a kind and rule always is, so
+/// whether a layer is valid, or a conversion loses something, never depends on an
+/// omitted one.
+///
+/// ```
+/// use en16931_formats::report::{Entries, Entry, Kind};
+///
+/// let all: Entries = (0..250)
+///     .map(|_| Entry::new(Kind::Duplicate, "Invoice/ID", "a second one"))
+///     .collect();
+/// assert_eq!((all.len(), all.total()), (100, 250));
+/// assert_eq!(
+///     all.omitted()[0].to_string(),
+///     "duplicate    … and 150 more at Invoice/ID"
+/// );
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+pub struct Entries {
+    pub(crate) kept: Vec<Entry>,
+    pub(crate) omitted: Vec<Omitted>,
+}
+
+impl Entries {
+    /// What was left out, by group.
+    #[must_use]
+    pub fn omitted(&self) -> &[Omitted] {
+        &self.omitted
+    }
+
+    /// How many entries there were, the omitted ones included.
+    #[must_use]
+    pub fn total(&self) -> usize {
+        self.kept.len() + self.omitted.iter().map(|o| o.count).sum::<usize>()
+    }
+
+    /// The entries for which `keep` holds, given the rule and whether KoSIT's
+    /// configuration treats it otherwise there ([`kosit_differs`]). An omitted
+    /// group shares both, so it is in or out as a whole.
+    #[cfg(any(feature = "ubl", feature = "cii"))]
+    pub(crate) fn under(&self, keep: impl Fn(Option<&str>, bool) -> bool) -> Self {
+        let kept = self.kept.iter();
+        let omitted = self.omitted.iter();
+        Self {
+            kept: kept
+                .filter(|e| keep(e.rule.as_deref(), kosit_differs(e)))
+                .cloned()
+                .collect(),
+            omitted: omitted
+                .filter(|o| keep(o.rule.as_deref(), o.kosit_differs))
+                .map(|o| Omitted {
+                    kosit_differs: false,
+                    ..o.clone()
+                })
+                .collect(),
+        }
+    }
+
+    /// These, then `more`, whose groups are others.
+    #[cfg(any(feature = "ubl", feature = "cii"))]
+    pub(crate) fn and(mut self, more: Self) -> Self {
+        self.kept.extend(more.kept);
+        self.omitted.extend(more.omitted);
+        self
+    }
+
+    /// Those of a kind for which `keep` holds.
+    #[cfg(any(feature = "ubl", feature = "cii"))]
+    pub(crate) fn of_kind(&self, keep: impl Fn(Kind) -> bool) -> Self {
+        let kept = self.kept.iter().filter(|e| keep(e.kind));
+        let omitted = self.omitted.iter().filter(|o| keep(o.kind));
+        Self {
+            kept: kept.cloned().collect(),
+            omitted: omitted.cloned().collect(),
+        }
+    }
+}
+
+impl core::ops::Deref for Entries {
+    type Target = [Entry];
+
+    fn deref(&self) -> &[Entry] {
+        &self.kept
+    }
+}
+
+impl<'a> IntoIterator for &'a Entries {
+    type Item = &'a Entry;
+    type IntoIter = core::slice::Iter<'a, Entry>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.kept.iter()
+    }
+}
+
+impl FromIterator<Entry> for Entries {
+    fn from_iter<I: IntoIterator<Item = Entry>>(entries: I) -> Self {
+        let mut out = Collector::default();
+        out.extend(entries);
+        out.finish()
+    }
+}
+
+/// Entries of one group beyond those a report keeps ([`Entries`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+pub struct Omitted {
+    /// Their kind.
+    pub kind: Kind,
+    /// The artefact rule all of them cite.
+    pub rule: Option<String>,
+    /// The path all of them are at, when they cite no rule. `None` beside no
+    /// `rule`: the rest of the kind, at further paths.
+    pub path: Option<String>,
+    /// How many.
+    pub count: usize,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    kosit_differs: bool,
+}
+
+impl fmt::Display for Omitted {
+    /// `duplicate    … and 9900 more [UBL-SR-02]`, `… at Invoice/ID`, or `… at
+    /// further paths`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:<12} … and {} more ", self.kind, self.count)?;
+        match (&self.rule, &self.path) {
+            (Some(rule), _) => write!(f, "[{}]", Escaped(rule)),
+            (None, Some(path)) => write!(f, "at {}", Escaped(path)),
+            (None, None) => f.write_str("at further paths"),
+        }
+    }
+}
+
+/// Whether KoSIT's configuration treats `e`'s rule otherwise than its authority
+/// does, at this place:
+///
+/// * its UBL form of Peppol's `R008` lets the `cbc:ID` UBL requires beside BT-14
+///   be empty;
+/// * its older CEN artefact reaches `CII-DT-015` to `-030` on the header's
+///   supporting documents (BG-24, BT-17, BT-18), where `CII-SR-475` shadows them
+///   in CEN's own.
+fn kosit_differs(e: &Entry) -> bool {
+    e.rule.as_deref().is_some_and(|rule| {
+        (rule == "PEPPOL-EN16931-R008" && e.path.ends_with("/OrderReference/ID"))
+            || (("CII-DT-015"..="CII-DT-030").contains(&rule)
+                && e.path
+                    .contains("/ApplicableHeaderTradeAgreement/AdditionalReferencedDocument/"))
+    })
+}
+
+/// The first of `names` joined, and how many of `total` they leave out: a
+/// sentence names what a person reads, the report has the rest.
+pub(crate) fn list(total: usize, separator: &str, names: impl Iterator<Item = String>) -> String {
+    const NAMED: usize = 20;
+    let mut out: Vec<String> = names.take(NAMED).collect();
+    if total > out.len() {
+        out.push(format!("and {} more", total - out.len()));
+    }
+    out.join(separator)
+}
+
+/// Builds [`Entries`], counting as entries come: a report cut at the end would
+/// have needed the memory first.
+#[derive(Debug, Default)]
+pub(crate) struct Collector {
+    out: Entries,
+    groups: HashMap<Group, Seen>,
+    /// How many entries without a rule are kept, by kind.
+    without_rule: HashMap<Kind, usize>,
+    /// Where a fatal entry was pushed, by [`tail`].
+    fatal_at: HashSet<String>,
+}
+
+/// What [`Entries`] bounds together. `path` only where `rule` is `None`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Group {
+    kind: Kind,
+    rule: Option<String>,
+    path: Option<String>,
+    kosit_differs: bool,
+}
+
+#[derive(Debug, Default)]
+struct Seen {
+    kept: usize,
+    /// Its index in [`Entries::omitted`].
+    omitted: Option<usize>,
+}
+
+impl Collector {
+    pub(crate) fn push(&mut self, e: Entry) {
+        if e.level() == Severity::Fatal {
+            self.fatal_at.insert(tail(&e.path));
+        }
+        self.keep(e);
+    }
+
+    /// [`push`](Self::push), unless a fatal entry pushed there names the fault
+    /// already: one fault, one entry.
+    #[cfg(any(feature = "ubl", feature = "cii"))]
+    pub(crate) fn push_unsaid(&mut self, e: Entry) {
+        if !self.fatal_at.contains(&tail(&e.path)) {
+            self.keep(e);
+        }
+    }
+
+    /// Keep `e`, or count it.
+    fn keep(&mut self, e: Entry) {
+        let mut group = Group {
+            kind: e.kind,
+            rule: e.rule.clone(),
+            path: e.rule.is_none().then(|| e.path.clone()),
+            kosit_differs: kosit_differs(&e),
+        };
+        let without_rule = self.without_rule.entry(e.kind).or_default();
+        let full = e.rule.is_none() && *without_rule >= MAX_WITHOUT_RULE;
+        if full && !self.groups.contains_key(&group) {
+            group.path = None;
+        }
+        let seen = self.groups.entry(group.clone()).or_default();
+        if seen.kept < MAX_PER_GROUP && !full {
+            seen.kept += 1;
+            *without_rule += usize::from(e.rule.is_none());
+            self.out.kept.push(e);
+            return;
+        }
+        let at = *seen.omitted.get_or_insert_with(|| {
+            self.out.omitted.push(Omitted {
+                kind: group.kind,
+                rule: group.rule,
+                path: group.path,
+                count: 0,
+                kosit_differs: group.kosit_differs,
+            });
+            self.out.omitted.len() - 1
+        });
+        self.out.omitted[at].count += 1;
+    }
+
+    pub(crate) fn finish(self) -> Entries {
+        self.out
+    }
+}
+
+/// The last two segments of a path, the readers' own form, without an attribute.
+fn tail(path: &str) -> String {
+    let path = path.split_once("/@").map_or(path, |(element, _)| element);
+    let cut = path.rmatch_indices('/').nth(1).map_or(0, |(i, _)| i + 1);
+    path[cut..].to_owned()
+}
+
+impl Extend<Entry> for Collector {
+    fn extend<I: IntoIterator<Item = Entry>>(&mut self, entries: I) {
+        entries.into_iter().for_each(|e| self.push(e));
     }
 }
 
@@ -278,17 +555,14 @@ pub struct Layer {
     /// Whether it passed.
     pub validity: Validity,
     /// What it has to say, in document order.
-    pub entries: Vec<Entry>,
+    pub entries: Entries,
 }
 
 impl Layer {
     /// A layer whose validity follows from its entries.
     #[must_use]
-    pub fn of(entries: Vec<Entry>) -> Self {
-        Self {
-            validity: Validity::of(entries.iter().map(Entry::level)),
-            entries,
-        }
+    pub fn of(entries: impl IntoIterator<Item = Entry>) -> Self {
+        Self::from(entries.into_iter().collect::<Entries>())
     }
 
     /// A layer that did not run.
@@ -296,7 +570,16 @@ impl Layer {
     pub fn skipped(why: impl Into<String>) -> Self {
         Self {
             validity: Validity::Skipped(why.into()),
-            entries: Vec::new(),
+            entries: Entries::default(),
+        }
+    }
+}
+
+impl From<Entries> for Layer {
+    fn from(entries: Entries) -> Self {
+        Self {
+            validity: Validity::of(entries.iter().map(Entry::level)),
+            entries,
         }
     }
 }
@@ -416,13 +699,19 @@ impl Report {
         .all(|v| **v != Validity::Invalid)
     }
 
-    /// Every entry of the three document layers, container first.
+    /// The entries of the three document layers, container first.
     pub fn entries(&self) -> impl Iterator<Item = &Entry> {
-        self.container
-            .entries
-            .iter()
-            .chain(&self.syntax.entries)
-            .chain(&self.schema.entries)
+        self.document_layers().into_iter().flat_map(|l| &l.entries)
+    }
+
+    /// What the three document layers left out, container first.
+    pub fn omitted(&self) -> impl Iterator<Item = &Omitted> {
+        let layers = self.document_layers().into_iter();
+        layers.flat_map(|l| l.entries.omitted())
+    }
+
+    fn document_layers(&self) -> [&Layer; 3] {
+        [&self.container, &self.syntax, &self.schema]
     }
 }
 
@@ -430,7 +719,10 @@ impl fmt::Display for Report {
     /// The header — document, rule set, most severe level — then each layer
     /// with its validity and what it holds, then the findings.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let or_absent = |v: &Option<String>| v.clone().unwrap_or_else(|| "(absent)".to_owned());
+        let or_absent = |v: &Option<String>| match v {
+            Some(v) => Escaped(v).to_string(),
+            None => "(absent)".to_owned(),
+        };
         writeln!(
             f,
             "document: {} — invoice {} of {}",
@@ -465,6 +757,9 @@ impl fmt::Display for Report {
             writeln!(f, "{name:<10} {}", layer.validity)?;
             for e in &layer.entries {
                 writeln!(f, "  {e}")?;
+            }
+            for o in layer.entries.omitted() {
+                writeln!(f, "  {o}")?;
             }
         }
         write!(f, "{:<10} {}", "semantic", self.semantic.validity)?;
@@ -515,7 +810,7 @@ impl Validity {
 pub(crate) fn interchange_layer(
     name: &'static str,
     validity: &Validity,
-    entries: &[Entry],
+    entries: &Entries,
 ) -> en16931::report::Layer {
     let (word, reason) = validity.to_interchange();
     en16931::report::Layer {
@@ -523,6 +818,17 @@ pub(crate) fn interchange_layer(
         validity: word.into(),
         reason,
         entries: entries.iter().map(Entry::to_interchange).collect(),
+        omitted: entries
+            .omitted()
+            .iter()
+            .map(|o| en16931::report::Omitted {
+                kind: Some(o.kind.as_str().to_owned()),
+                level: en16931::report::severity_name(o.kind.level()).into(),
+                rule: o.rule.clone(),
+                path: o.path.clone(),
+                count: o.count,
+            })
+            .collect(),
     }
 }
 
@@ -555,7 +861,7 @@ impl Report {
             ),
             interchange_layer("syntax", &self.syntax.validity, &self.syntax.entries),
             interchange_layer("schema", &self.schema.validity, &self.schema.entries),
-            interchange_layer("semantic", &self.semantic.validity, &[]),
+            interchange_layer("semantic", &self.semantic.validity, &Entries::default()),
         ];
         out
     }
@@ -571,5 +877,58 @@ pub(crate) fn semantic(report: ValidationReport) -> Semantic {
             Validity::Invalid
         },
         report: Some(report),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(kind: Kind, paths: impl Iterator<Item = String>) -> Vec<Entry> {
+        paths.map(|p| Entry::new(kind, p, "")).collect()
+    }
+
+    /// A document can have as many paths as elements; past a number of them the
+    /// rest is one group. The other kinds are kept whatever came before.
+    #[test]
+    fn a_flood_of_paths_is_bounded_and_hides_no_other_kind() {
+        let paths = (0..3000).map(|i| format!("Invoice/x{i}"));
+        let mut all = at(Kind::Unmapped, paths);
+        all.extend(at(Kind::Duplicate, ["Invoice/ID".to_owned()].into_iter()));
+        let entries: Entries = all.into_iter().collect();
+        assert_eq!(entries.total(), 3001);
+        assert_eq!(entries.len(), MAX_WITHOUT_RULE + 1);
+        let [rest] = entries.omitted() else {
+            panic!("{:?}", entries.omitted());
+        };
+        assert_eq!(rest.count, 2000);
+        assert_eq!(
+            rest.to_string(),
+            "unmapped     … and 2000 more at further paths"
+        );
+        assert_eq!(Layer::from(entries).validity, Validity::Invalid);
+    }
+
+    /// A rule judged by place is counted by place, so that a profile leaves out
+    /// exactly its own share of what was not kept.
+    #[cfg(any(feature = "ubl", feature = "cii"))]
+    #[test]
+    fn what_kosit_judges_otherwise_is_counted_apart() {
+        let entry = |path: &str| Entry::new(Kind::Schema, path, "").rule("CII-DT-016");
+        let header = "X/ApplicableHeaderTradeAgreement/AdditionalReferencedDocument/StatusCode";
+        let entries: Entries = (0..300)
+            .map(|i| entry(if i % 3 == 0 { header } else { "X/Y/StatusCode" }))
+            .chain([entry(header)])
+            .collect();
+        assert_eq!(entries.under(|_, differs| differs).total(), 101);
+        assert_eq!(entries.under(|_, differs| !differs).total(), 200);
+        assert_eq!(entries.under(|_, _| true).total(), 301);
+    }
+
+    #[test]
+    fn a_sentence_names_the_first_and_counts_the_rest() {
+        let names = |n: usize| (0..n).map(|i| i.to_string());
+        assert_eq!(list(3, ", ", names(3)), "0, 1, 2");
+        assert!(list(500, ", ", names(100)).ends_with("19, and 480 more"));
     }
 }

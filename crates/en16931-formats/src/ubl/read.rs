@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::report::{Entry, Kind};
+use crate::report::{Collector, Entry, Kind};
 use crate::xml::{Node, kid, kids, name};
 use crate::xml::{Term, sellers_only};
 
@@ -32,7 +32,7 @@ pub(crate) struct Reader {
     tax_amounts: Vec<TaxAmountSeen>,
     /// Everything else the reader has to say, in document order — values
     /// present and not representable, combinations the model cannot hold.
-    entries: Vec<Entry>,
+    entries: Collector,
     /// BT-90 where UBL puts it on the payee.
     payee_creditor: Option<String>,
     /// `cbc:ID[@schemeID = 'SEPA']` seen on any party (`UBL-SR-29`).
@@ -157,6 +157,14 @@ fn identifier(n: Node<'_, '_>) -> Identifier {
 }
 
 impl Reader {
+    /// A reader that adds to what is said of the document already.
+    pub(crate) fn new(entries: Collector) -> Self {
+        Self {
+            entries,
+            ..Self::default()
+        }
+    }
+
     /// Note an element this reader does not map.
     fn skip(&mut self, parent: &str, n: Node<'_, '_>) {
         self.unmapped.insert(format!("{parent}/{}", name(n)));
@@ -164,7 +172,7 @@ impl Reader {
 
     /// Everything the reader has to say: its own entries in document order, then
     /// each unmapped path once, sorted.
-    pub(crate) fn finish(self) -> Vec<Entry> {
+    pub(crate) fn finish(self) -> Collector {
         let mut out = self.entries;
         out.extend(self.unmapped.into_iter().map(|path| {
             Entry::new(
@@ -277,7 +285,10 @@ impl Reader {
                     Entry::new(
                         Kind::Malformed,
                         path,
-                        format!("an amount in {ccy}, not in the invoice currency (BT-5 = {doc}); not read"),
+                        format!(
+                            "an amount in {ccy}, not in the invoice currency (BT-5 = {}); not read",
+                            crate::xml::cut(doc)
+                        ),
                     )
                     .term(term.to_string())
                     .value(ccy.to_owned()),

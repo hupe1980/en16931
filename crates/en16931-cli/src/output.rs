@@ -7,11 +7,12 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
+use en16931::fmt::Escaped;
 use en16931::validation::profile::{Profile, Restriction};
 use en16931::validation::{Rule, Source};
 use en16931_formats::{Received, Recommendation, SyntaxRule};
 
-use crate::input::Loaded;
+use crate::input::{Loaded, shown};
 use crate::{Format, ReportFormat};
 
 /// Every profile a document can be checked under.
@@ -36,7 +37,7 @@ fn validation_text(o: &mut String, results: &[(PathBuf, Received)]) {
         if i > 0 {
             let _ = writeln!(o);
         }
-        let _ = writeln!(o, "{}", source.display());
+        let _ = writeln!(o, "{}", shown(source));
         let _ = writeln!(o, "{received}");
     }
     if results.len() > 1 {
@@ -103,7 +104,7 @@ pub fn inspect_text(o: &mut String, docs: &[Loaded]) {
             let _ = writeln!(o);
         }
         let inv = &d.read.invoice;
-        let _ = writeln!(o, "{}", d.source.display());
+        let _ = writeln!(o, "{}", shown(&d.source));
         let _ = writeln!(o, "  syntax        {}", container(d));
         if let Some(pdf) = &d.read.pdf {
             let _ = writeln!(o, "  ZUGFeRD       {:?}", pdf.profile);
@@ -133,14 +134,18 @@ pub fn inspect_text(o: &mut String, docs: &[Loaded]) {
         let _ = writeln!(o, "  BG-23 groups  {}", inv.vat_breakdown.len());
         let _ = writeln!(o, "  BT-112 gross  {}", inv.totals.gross_total);
         let _ = writeln!(o, "  BT-115 due    {}", inv.totals.due);
-        for e in d.read.report().entries() {
+        let report = d.read.report();
+        for e in report.entries() {
             let _ = writeln!(o, "  ! {e}");
+        }
+        for omitted in report.omitted() {
+            let _ = writeln!(o, "  ! {omitted}");
         }
     }
 }
 
 fn row(o: &mut String, label: &str, value: Option<&str>) {
-    let _ = writeln!(o, "  {label:<13} {}", value.unwrap_or("—"));
+    let _ = writeln!(o, "  {label:<13} {}", Escaped(value.unwrap_or("—")));
 }
 
 /// The same, as the interchange shape with no rules run.
@@ -389,10 +394,13 @@ fn marker(d: &Difference) -> char {
 }
 
 pub fn diff_text(o: &mut String, a: &Loaded, b: &Loaded, differences: &[Difference]) {
-    let _ = writeln!(o, "--- {} — {}", a.source.display(), container(a));
-    let _ = writeln!(o, "+++ {} — {}", b.source.display(), container(b));
+    let _ = writeln!(o, "--- {} — {}", shown(&a.source), container(a));
+    let _ = writeln!(o, "+++ {} — {}", shown(&b.source), container(b));
     for e in a.read.entries.iter().chain(&b.read.entries) {
         let _ = writeln!(o, "  ! {e}");
+    }
+    for omitted in (a.read.entries.omitted().iter()).chain(b.read.entries.omitted()) {
+        let _ = writeln!(o, "  ! {omitted}");
     }
 
     if differences.is_empty() {
@@ -413,8 +421,8 @@ pub fn diff_text(o: &mut String, a: &Loaded, b: &Loaded, differences: &[Differen
             "  {} {:<width$}  {} → {}",
             marker(d),
             d.at,
-            d.left,
-            d.right
+            Escaped(&d.left),
+            Escaped(&d.right)
         );
     }
 }

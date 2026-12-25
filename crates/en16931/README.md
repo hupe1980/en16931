@@ -133,7 +133,7 @@ assert_eq!(report.fatal().map(|f| f.rule.as_str()).collect::<Vec<_>>(), ["BR-DE-
 - **Pre-flight.** `Party::missing_for` and `Profile::missing_terms` list what a
   profile will ask for; `VatCategory::can_share_document` answers whether VAT
   categories may share one invoice.
-- **Reports.** `Report` is a versioned JSON shape (`en16931-report/4`); the
+- **Reports.** `Report` is a versioned JSON shape (`en16931-report/5`); the
   `svrl` feature renders it as SVRL.
 - **Code lists.** Generated from the pinned CEN artefacts; `codes::guard`
   checks a code at the point of mapping and names the fix (`9958` → `0204`).

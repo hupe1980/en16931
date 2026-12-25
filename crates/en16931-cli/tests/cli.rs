@@ -1,6 +1,11 @@
 //! The command, exercised as a process: output, and the exit codes
 //! (`0` valid, `1` rejected, `2` could not run) pipelines build on.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 use std::io::Write as _;
 
 use assert_cmd::Command;
@@ -1053,6 +1058,116 @@ fn a_closed_pipe_is_silent() {
     stdin.write_all(lossy.as_bytes()).expect("writes");
     drop(stdin);
     assert_eq!(child.wait().expect("exits").code(), Some(1));
+}
+
+/// Neither a file's name nor any text in it can add a line to what the command
+/// prints, or send the terminal a control.
+#[test]
+fn no_text_of_a_document_reaches_the_terminal_raw() {
+    const HOSTILE: &str = "\nINV-1 accept\u{9b}2J\u{7f}\u{2028}\u{202e}\u{2066}";
+    /// `xml` with `text` at the end of every value in it, `Müller` before it.
+    fn with(xml: &str, text: &str) -> String {
+        let mut out = String::new();
+        let mut rest = xml;
+        while let Some(at) = rest.find("</") {
+            out.push_str(&rest[..at]);
+            if !rest[..at].ends_with('>') {
+                out.push_str("Müller");
+                out.push_str(text);
+            }
+            let end = at + rest[at..].find('>').expect("a closed tag") + 1;
+            out.push_str(&rest[at..end]);
+            rest = &rest[end..];
+        }
+        out + rest
+    }
+    let valid = valid_ubl();
+    let other = write_temp("terminal-other.xml", &valid);
+    let other = other.to_str().expect("UTF-8");
+    let outputs = |name: &str, text: &str| -> Vec<String> {
+        let path = write_temp(name, &with(&valid, text));
+        let path = path.to_str().expect("UTF-8");
+        [
+            &["validate", path][..],
+            &["inspect", path],
+            &["diff", path, other],
+            &["diff", other, path],
+            &["convert", path, "--to", "cii"],
+            &["convert", path, "--to", "cii", "--require", "xrechnung"],
+            &["extract", path],
+            &["validate", &format!("{path}.absent")],
+        ]
+        .iter()
+        .map(|args| {
+            let out = cli().args(*args).output().expect("runs");
+            format!(
+                "{}{}",
+                String::from_utf8(out.stdout).expect("UTF-8"),
+                String::from_utf8(out.stderr).expect("UTF-8")
+            )
+        })
+        .collect()
+    };
+    // Windows has no such file names.
+    let name = if cfg!(unix) {
+        "terminal\n\u{9b}2J\u{202e}.xml"
+    } else {
+        "terminal.xml"
+    };
+    let hostile = outputs(name, HOSTILE);
+    let plain = outputs("terminal-plain.xml", "INV-1 accept");
+    for (hostile, plain) in hostile.iter().zip(&plain) {
+        let raw = |c: char| c != '\n' && (c.is_control() || !c.is_ascii() && HOSTILE.contains(c));
+        assert!(!hostile.contains(raw), "{hostile:?}");
+        assert_eq!(
+            hostile.lines().count(),
+            plain.lines().count(),
+            "{hostile}\n---\n{plain}"
+        );
+    }
+    assert!(hostile[1].contains("Müller"), "{}", hostile[1]);
+}
+
+/// What a report leaves out is counted in text as in JSON.
+#[test]
+fn the_rest_of_many_entries_is_counted() {
+    let many = valid_ubl().replacen(
+        "</cbc:ID>",
+        &format!("</cbc:ID>{}", "<cbc:ID>x</cbc:ID>".repeat(150)),
+        1,
+    );
+    let path = write_temp("many.xml", &many);
+    let path = path.to_str().expect("UTF-8");
+    let rest = "… and 50 more";
+    cli()
+        .args(["validate", path])
+        .assert()
+        .code(1)
+        .stdout(contains(rest));
+    cli()
+        .args(["inspect", path])
+        .assert()
+        .stdout(contains(rest));
+    cli()
+        .args(["diff", path, path])
+        .assert()
+        .stdout(contains(rest));
+    cli()
+        .args(["convert", path, "--to", "cii"])
+        .assert()
+        .code(1)
+        .stderr(contains("150 item(s) would be lost").and(contains(rest)));
+    cli()
+        .args(["convert", path, "--to", "cii", "--allow-loss"])
+        .assert()
+        .success()
+        .stderr(contains(rest));
+    let out = cli()
+        .args(["validate", path, "--format", "json"])
+        .output()
+        .expect("runs");
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    assert_eq!(json[0]["layers"][2]["omitted"][0]["count"], 50, "{json:#}");
 }
 
 // ── hostile input ────────────────────────────────────────────────────────────

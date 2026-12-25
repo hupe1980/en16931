@@ -3,6 +3,11 @@
 //! A second occurrence of a single-occurrence element is reported, and the
 //! first is read.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 mod common;
 
 use en16931_formats::report::Kind;

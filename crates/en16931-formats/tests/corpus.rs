@@ -6,6 +6,11 @@
 //! The corpus is not committed (`cargo xtask fetch`). Absent, the suites skip
 //! with a message; CI sets `EN16931_REQUIRE_SPEC=1` to make that a failure.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 mod common;
 
 use std::path::{Path, PathBuf};
@@ -178,15 +183,26 @@ syntaxes! {
     ]),
 }
 
-/// The depth limit leaves headroom over every published UBL and CII instance.
+/// The limits on nesting and attributes leave headroom over every published UBL
+/// and CII instance.
 ///
-/// `MAX_DEPTH` guards `roxmltree`'s per-level recursion; the asserted floor is
-/// that no corpus document is deeper than a third of it.
+/// The asserted floor is that no corpus document reaches a third of either.
 #[test]
-fn the_depth_limit_clears_every_published_document() {
-    // One limit, shared by both readers.
+fn the_limits_clear_every_published_document() {
+    // One pair of limits, shared by both readers.
     let limit = en16931_formats::MAX_DEPTH;
-    common::assert_page_states("cli.md", &[("nested more than <N> elements", limit)]);
+    let widest = en16931_formats::MAX_ATTRIBUTES;
+    common::assert_page_states(
+        "cli.md",
+        &[
+            ("nested more than <N> elements", limit),
+            ("more than <N> attributes on one element", widest),
+            (
+                "the first <N> are printed",
+                en16931_formats::report::MAX_PER_GROUP,
+            ),
+        ],
+    );
     let syntaxes = [
         #[cfg(feature = "ubl")]
         en16931_formats::Syntax::Ubl,
@@ -196,12 +212,14 @@ fn the_depth_limit_clears_every_published_document() {
 
     let mut deepest = 0usize;
     let mut worst = String::new();
+    let mut most = 0usize;
     let mut seen = 0usize;
     for syntax in syntaxes {
         for (path, text) in documents(syntax) {
             seen += 1;
             // Counted independently of the crate's own scanner.
-            let d = nesting(&text);
+            let (d, attributes) = nesting_and_attributes(&text);
+            most = most.max(attributes);
             assert!(
                 d <= limit,
                 "{} is {d} levels deep and the reader will refuse it",
@@ -216,16 +234,27 @@ fn the_depth_limit_clears_every_published_document() {
     if seen == 0 {
         return; // no artefacts; `common::require` has already said so
     }
-    println!("deepest of {seen} published documents: {deepest} ({worst})");
+    println!("of {seen} published documents: deepest {deepest} ({worst}), most attributes {most}");
     assert!(
         deepest * 3 <= limit,
         "the deepest published document is {deepest} levels ({worst}) and the \
          limit is {limit}. That is less than three times the headroom — raise the \
          limit deliberately, or find out why a document grew."
     );
+    assert!(
+        most * 3 <= widest,
+        "a published document has {most} attributes on one element or namespaces in scope, \
+         and the limit is {widest}"
+    );
     common::assert_page_states(
         "syntaxes.md",
         &[
+            ("At most <N> attributes", widest),
+            ("has more than **<N>**", most),
+            (
+                "keeps the first <N> entries",
+                en16931_formats::report::MAX_PER_GROUP,
+            ),
             ("The limit is <N>;", limit),
             ("the deepest of the <N> published", seen),
             ("instances is **<N>**", deepest),
@@ -233,17 +262,18 @@ fn the_depth_limit_clears_every_published_document() {
     );
 }
 
-/// The corpus's own depth counter, independent of the crate's.
-fn nesting(xml: &str) -> usize {
-    let doc = match roxmltree::Document::parse(xml) {
-        Ok(d) => d,
-        Err(_) => return 0, // the negative instances include unparseable ones
+/// The corpus's own counter, independent of the crate's: the deepest nesting, and
+/// the most attributes on one element or namespaces in scope of one.
+fn nesting_and_attributes(xml: &str) -> (usize, usize) {
+    let Ok(doc) = roxmltree::Document::parse(xml) else {
+        return (0, 0); // the negative instances include unparseable ones
     };
-    doc.descendants()
-        .filter(roxmltree::Node::is_element)
-        .map(|n| n.ancestors().filter(roxmltree::Node::is_element).count())
-        .max()
-        .unwrap_or(0)
+    (doc.descendants().filter(roxmltree::Node::is_element)).fold((0, 0), |(depth, most), n| {
+        let above = n.ancestors().filter(roxmltree::Node::is_element).count();
+        let declared = n.parent_element().map_or(0, |p| p.namespaces().len());
+        let own = n.namespaces().len().saturating_sub(declared) + n.attributes().len();
+        (depth.max(above), most.max(own).max(n.namespaces().len()))
+    })
 }
 
 /// The syntaxes page states the single-occurrence tables' sizes.

@@ -42,7 +42,7 @@ rust_decimal.workspace = true
 roxmltree = { workspace = true, optional = true }
 
 # PDF parsing and writing for `zugferd`, without its date and threading features.
-lopdf = { version = "0.44", default-features = false, optional = true }
+lopdf = { version = "0.48", default-features = false, optional = true }
 # Strict, bounded `/FlateDecode` inflation. Already in the graph through `lopdf`.
 flate2 = { version = "1.1", optional = true }
 
@@ -66,7 +66,7 @@ required-features = ["ubl"]
 en16931      = { workspace = true, features = ["serde", "billing", "svrl"] }
 # `tests/billing_seam.rs`: a derived `billing` document through both writers.
 billing      = "0.21"
-lopdf        = { version = "0.44", default-features = false }
+lopdf        = { version = "0.48", default-features = false }
 proptest     = "1.11"
 # The suites parse what the writers emit under every feature set.
 roxmltree    = { workspace = true }

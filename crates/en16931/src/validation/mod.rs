@@ -11,6 +11,7 @@ pub mod rules;
 use core::fmt;
 
 use crate::bt::{BtId, Path};
+use crate::fmt::Escaped;
 use crate::invoice::Invoice;
 
 // ── RuleId ────────────────────────────────────────────────────────────────────
@@ -216,15 +217,53 @@ impl fmt::Display for Finding {
         write!(
             f,
             "{:<12} [{}] {} — {}",
-            self.severity, self.rule, self.path, self.message
+            self.severity,
+            self.rule,
+            self.path,
+            Escaped(&self.message)
         )?;
         if let Some(d) = &self.detail {
-            write!(f, " (expected {}, found {})", d.expected, d.actual)?;
+            let (expected, actual) = (Escaped(&d.expected), Escaped(&d.actual));
+            write!(f, " (expected {expected}, found {actual})")?;
         }
         if let Some(h) = &self.hint {
-            write!(f, " [hint: {h}]")?;
+            write!(f, " [hint: {}]", Escaped(h))?;
         }
         Ok(())
+    }
+}
+
+/// How many findings of one rule a report keeps, and how many entries of one
+/// group the syntax layers of `en16931-formats` do.
+///
+/// A line of 20 bytes can break a dozen rules, so a report of everything would be
+/// hundreds of times the size of a hostile document. What is left out is counted
+/// ([`Omitted`]).
+pub const MAX_PER_GROUP: usize = 100;
+
+/// Findings of one rule beyond the first [`MAX_PER_GROUP`].
+///
+/// The first ones are always in the report, so a rule left out in part is still
+/// one that fired, at the same severity: no verdict depends on an omitted finding.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Omitted {
+    /// Which rule.
+    pub rule: String,
+    /// How badly.
+    pub severity: Severity,
+    /// How many more findings it raised.
+    pub count: usize,
+}
+
+impl fmt::Display for Omitted {
+    /// `fatal        [BR-21] … and 9900 more`
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{:<12} [{}] … and {} more",
+            self.severity, self.rule, self.count
+        )
     }
 }
 
@@ -235,6 +274,7 @@ impl fmt::Display for Finding {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ValidationReport {
     findings: Vec<Finding>,
+    omitted: Vec<Omitted>,
     checked: usize,
     /// Which profile produced this; `None` for a bare [`validate`].
     profile: Option<String>,
@@ -257,10 +297,27 @@ impl ValidationReport {
         !self.findings.iter().any(|f| f.severity == Severity::Fatal)
     }
 
-    /// Every finding, most severe first, then by path.
+    /// The findings, most severe first, then by path: the first
+    /// [`MAX_PER_GROUP`] of each rule, the rest counted in
+    /// [`omitted`](Self::omitted).
     #[must_use]
     pub fn findings(&self) -> &[Finding] {
         &self.findings
+    }
+
+    /// How many more findings there were, by rule. Empty for an ordinary
+    /// invoice.
+    #[must_use]
+    pub fn omitted(&self) -> &[Omitted] {
+        &self.omitted
+    }
+
+    /// How many findings of `severity` there were, the omitted ones included.
+    #[must_use]
+    pub fn count(&self, severity: Severity) -> usize {
+        let kept = self.findings.iter().filter(|f| f.severity == severity);
+        let omitted = self.omitted.iter().filter(|o| o.severity == severity);
+        kept.count() + omitted.map(|o| o.count).sum::<usize>()
     }
 
     /// The authority releases the rules that ran were verified against.
@@ -355,29 +412,58 @@ impl ValidationReport {
         if levels.is_empty() {
             return;
         }
-        for f in &mut self.findings {
-            if let Some((_, level)) = levels.iter().find(|(id, _)| canonical_eq(&f.rule, id)) {
-                f.severity = *level;
-            }
-        }
-        sort_findings(&mut self.findings);
+        self.set_severities(|rule| {
+            let level = levels.iter().find(|(id, _)| canonical_eq(rule, id));
+            level.map(|(_, level)| *level)
+        });
     }
 
-    /// Merge additional findings in, keeping the stable order.
-    pub(crate) fn absorb(&mut self, extra: Vec<Finding>, checked: usize) {
-        self.findings.extend(extra);
+    /// Give every finding, kept or omitted, the severity `level` has for its rule,
+    /// then re-sort.
+    fn set_severities(&mut self, level: impl Fn(&str) -> Option<Severity>) {
+        let findings = self.findings.iter_mut().map(|f| (&f.rule, &mut f.severity));
+        let omitted = self.omitted.iter_mut().map(|o| (&o.rule, &mut o.severity));
+        for (rule, severity) in findings.chain(omitted) {
+            if let Some(level) = level(rule) {
+                *severity = level;
+            }
+        }
+        self.sort();
+    }
+
+    /// Withdraw the findings, kept and omitted, of the rules `drop` names.
+    pub(crate) fn withdraw(&mut self, drop: impl Fn(&str) -> bool) {
+        self.findings.retain(|f| !drop(&f.rule));
+        self.omitted.retain(|o| !drop(&o.rule));
+    }
+
+    /// Merge the findings of `checked` more checks in, keeping the stable order.
+    pub(crate) fn absorb(&mut self, extra: Collected, checked: usize) {
+        self.findings.extend(extra.findings);
+        self.omitted.extend(extra.omitted);
         self.checked += checked;
-        sort_findings(&mut self.findings);
+        self.sort();
+    }
+
+    /// Severity, then path, then rule id — so two runs are byte-identical.
+    fn sort(&mut self) {
+        self.findings.sort_by(|a, b| {
+            a.severity
+                .cmp(&b.severity)
+                .then_with(|| a.path.cmp(&b.path))
+                .then_with(|| a.rule.cmp(&b.rule))
+        });
+        self.omitted
+            .sort_by(|a, b| (a.severity, &a.rule).cmp(&(b.severity, &b.rule)));
     }
 
     /// ` (1 fatal, 2 information)`, or empty when fewer than two severities
     /// are present. Zero counts are left out.
     fn breakdown(&self) -> String {
-        let count = |s: Severity| self.findings.iter().filter(|f| f.severity == s).count();
         let counts = [
-            (count(Severity::Fatal), "fatal"),
-            (count(Severity::Warning), "warning"),
-            (count(Severity::Info), "information"),
+            (self.count(Severity::Fatal), "fatal"),
+            (self.count(Severity::Warning), "warning"),
+            (self.count(Severity::Info), "information"),
         ];
         let present: Vec<String> = counts
             .iter()
@@ -422,7 +508,7 @@ impl fmt::Display for ValidationReport {
             self.profile.as_deref().unwrap_or("EN 16931"),
             self.edition,
             self.checked,
-            self.findings.len(),
+            self.findings.len() + self.omitted.iter().map(|o| o.count).sum::<usize>(),
             self.breakdown(),
             if self.is_valid() {
                 ", valid"
@@ -435,7 +521,7 @@ impl fmt::Display for ValidationReport {
                 f,
                 "  ⚠ {} rule(s) suppressed and NOT checked: {}",
                 self.suppressed.len(),
-                self.suppressed.join(", ")
+                Escaped(self.suppressed.join(", "))
             )?;
         }
         if !self.relevelled.is_empty() {
@@ -448,11 +534,14 @@ impl fmt::Display for ValidationReport {
                 f,
                 "  ⚠ {} rule(s) re-levelled by the caller: {}",
                 self.relevelled.len(),
-                list.join(", ")
+                Escaped(list.join(", "))
             )?;
         }
         for finding in &self.findings {
             writeln!(f, "  {finding}")?;
+        }
+        for omitted in &self.omitted {
+            writeln!(f, "  {omitted}")?;
         }
         if !self.artefacts.is_empty() {
             let refs: Vec<String> = self.artefacts.iter().map(ToString::to_string).collect();
@@ -471,9 +560,43 @@ impl core::error::Error for ValidationReport {}
 /// Rules push through this rather than building [`Finding`] values, so the id,
 /// severity and text come from the registry entry and cannot drift from it.
 pub struct Findings<'a> {
-    out: &'a mut Vec<Finding>,
+    out: &'a mut Collected,
     rule: &'static Rule,
     binding: Binding,
+}
+
+/// Findings as the checks raise them, bounded as they come: a report cut at the
+/// end would have needed the memory first.
+#[derive(Debug, Default)]
+pub(crate) struct Collected {
+    pub(crate) findings: Vec<Finding>,
+    omitted: Vec<Omitted>,
+    /// How many findings of the check now running are kept.
+    kept: usize,
+}
+
+impl Collected {
+    /// The findings pushed from here on are another check's.
+    pub(crate) fn next_check(&mut self) {
+        self.kept = 0;
+    }
+
+    /// Keep `finding`, or count it when its check has [`MAX_PER_GROUP`] already.
+    pub(crate) fn push(&mut self, finding: Finding) {
+        if self.kept < MAX_PER_GROUP {
+            self.kept += 1;
+            self.findings.push(finding);
+            return;
+        }
+        match self.omitted.last_mut() {
+            Some(o) if o.rule == finding.rule => o.count += 1,
+            _ => self.omitted.push(Omitted {
+                rule: finding.rule,
+                severity: finding.severity,
+                count: 1,
+            }),
+        }
+    }
 }
 
 /// Which syntax's assertions a run holds the VAT breakdown to.
@@ -520,16 +643,10 @@ impl Binding {
     }
 }
 
-impl<'a> Findings<'a> {
-    /// Build a sink directly, for testing a rule in isolation.
-    #[cfg(test)]
-    pub(crate) fn for_test(out: &'a mut Vec<Finding>, rule: &'static Rule) -> Self {
-        Self {
-            out,
-            rule,
-            binding: Binding::Both,
-        }
-    }
+/// What `rule` alone raises on `invoice`.
+#[cfg(test)]
+pub(crate) fn raised(rule: &'static Rule, invoice: &Invoice) -> Vec<Finding> {
+    validate_with(invoice, &[rule]).findings
 }
 
 impl Findings<'_> {
@@ -613,65 +730,41 @@ impl fmt::Debug for Rule {
 /// Run `rules` over `invoice`. Findings are ordered by severity, path, rule id.
 #[must_use]
 pub fn validate_with(invoice: &Invoice, rules: &[&'static Rule]) -> ValidationReport {
-    let mut findings = Vec::new();
+    validate_with_all(invoice, rules.iter().copied(), Binding::Both)
+}
+
+/// [`validate_with`] under one syntax's assertions, over a sequence that need
+/// not be collected first.
+pub(crate) fn validate_with_all(
+    invoice: &Invoice,
+    rules: impl Iterator<Item = &'static Rule>,
+    binding: Binding,
+) -> ValidationReport {
+    let mut out = Collected::default();
+    let mut checked = 0usize;
     for rule in rules {
+        checked += 1;
+        out.next_check();
         let mut sink = Findings {
-            out: &mut findings,
+            out: &mut out,
             rule,
-            binding: Binding::Both,
+            binding,
         };
         (rule.eval)(invoice, &mut sink);
     }
-    sort_findings(&mut findings);
-    ValidationReport {
-        findings,
-        checked: rules.len(),
+    let mut report = ValidationReport {
+        findings: Vec::new(),
+        omitted: Vec::new(),
+        checked: 0,
         profile: None,
         edition: crate::DEFAULT_EDITION,
         suppressed: Vec::new(),
         relevelled: Vec::new(),
         // `Profile::validate` replaces this with the profile's own list.
         artefacts: crate::profiles::EN16931.artefacts,
-    }
-}
-
-/// Run `rules` as one pass, without collecting them into a `Vec` first.
-pub(crate) fn validate_with_all(
-    invoice: &Invoice,
-    rules: impl Iterator<Item = &'static Rule>,
-    binding: Binding,
-) -> ValidationReport {
-    let mut findings = Vec::new();
-    let mut checked = 0usize;
-    for rule in rules {
-        checked += 1;
-        let mut sink = Findings {
-            out: &mut findings,
-            rule,
-            binding,
-        };
-        (rule.eval)(invoice, &mut sink);
-    }
-    sort_findings(&mut findings);
-    ValidationReport {
-        findings,
-        checked,
-        profile: None,
-        edition: crate::DEFAULT_EDITION,
-        suppressed: Vec::new(),
-        relevelled: Vec::new(),
-        artefacts: crate::profiles::EN16931.artefacts,
-    }
-}
-
-/// Severity, then path, then rule id — so two runs are byte-identical.
-fn sort_findings(findings: &mut [Finding]) {
-    findings.sort_by(|a, b| {
-        a.severity
-            .cmp(&b.severity)
-            .then_with(|| a.path.cmp(&b.path))
-            .then_with(|| a.rule.cmp(&b.rule))
-    });
+    };
+    report.absorb(out, checked);
+    report
 }
 
 /// Run the full EN 16931 core rule set; `rules_checked()` is
@@ -806,24 +899,17 @@ impl Check {
     pub fn run(&self, invoice: &Invoice) -> ValidationReport {
         let mut report = self.profile.validate_as(invoice, self.binding);
         if !self.suppressed.is_empty() {
-            report
-                .findings
-                .retain(|f| !self.suppressed.iter().any(|s| canonical_eq(&f.rule, s)));
+            report.withdraw(|rule| self.suppressed.iter().any(|s| canonical_eq(rule, s)));
             report.checked = report.checked.saturating_sub(self.skipped());
             report.suppressed.clone_from(&self.suppressed);
         }
         if !self.relevelled.is_empty() {
-            for f in &mut report.findings {
-                if let Some((_, level)) = self
-                    .relevelled
-                    .iter()
-                    .rev()
-                    .find(|(id, _)| canonical_eq(&f.rule, id))
-                {
-                    f.severity = *level;
-                }
-            }
-            sort_findings(&mut report.findings);
+            report.set_severities(|rule| {
+                let mut levels = self.relevelled.iter().rev();
+                levels
+                    .find(|(id, _)| canonical_eq(rule, id))
+                    .map(|(_, level)| *level)
+            });
             report.relevelled.clone_from(&self.relevelled);
         }
         report
@@ -1033,5 +1119,51 @@ mod tests {
         let via_profile = profiles::EN16931.validate(&inv);
         assert_eq!(bare.rules_checked(), via_profile.rules_checked());
         assert_eq!(bare.findings(), via_profile.findings());
+    }
+
+    /// 250 lines without a name (BR-25): the first findings are kept, the rest
+    /// counted, and count, verdict, suppression and re-levelling are over all.
+    #[test]
+    fn a_rule_keeps_its_first_findings_and_counts_the_rest() {
+        let one = crate::Quantity::new(rust_decimal::Decimal::ONE);
+        let line =
+            crate::InvoiceLine::new("1", "", one, "C62", crate::InvoiceAmount::ZERO, "S", None);
+        let lines = |n| Invoice {
+            lines: vec![line.clone(); n],
+            ..Invoice::default()
+        };
+        let profile = &crate::profiles::EN16931;
+        let of = |r: &ValidationReport| {
+            let kept = r.findings().iter().filter(|f| f.rule == "BR-25").count();
+            let omitted = r.omitted().iter().find(|o| o.rule == "BR-25").cloned();
+            (kept, omitted.map(|o| (o.severity, o.count)))
+        };
+
+        let whole = profile.validate(&lines(MAX_PER_GROUP));
+        assert_eq!(of(&whole), (MAX_PER_GROUP, None));
+        assert!(whole.omitted().is_empty());
+
+        let report = profile.validate(&lines(250));
+        assert_eq!(of(&report), (MAX_PER_GROUP, Some((Severity::Fatal, 150))));
+        let line = |i| format!("BG-25[{i}]");
+        let paths: Vec<String> = (report.findings().iter())
+            .filter(|f| f.rule == "BR-25")
+            .map(|f| f.path.to_string())
+            .collect();
+        assert!(paths[0].starts_with(&line(0)) && paths[99].starts_with(&line(99)));
+        let text = report.to_string();
+        assert!(
+            text.contains("  fatal        [BR-25] … and 150 more\n"),
+            "{text}"
+        );
+        let all = report.count(Severity::Fatal) + report.count(Severity::Warning);
+        assert!(text.contains(&format!("{all} finding(s)")), "{text}");
+
+        let without = Check::new(profile).without("BR-25").run(&lines(250));
+        assert_eq!(of(&without), (0, None));
+        let lowered = Check::new(profile)
+            .relevel("BR-25", Severity::Warning)
+            .run(&lines(250));
+        assert_eq!(of(&lowered), (100, Some((Severity::Warning, 150))));
     }
 }

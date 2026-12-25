@@ -614,6 +614,20 @@ fn an_unreadable_xmp_packet_is_refused() {
     assert!(matches!(refusal(&pdf), EmbedError::Metadata(_)));
 }
 
+/// The limits on an invoice's nesting and attributes hold for the packet too.
+#[test]
+fn a_hostile_xmp_packet_is_refused() {
+    common::watchdog::isolated("a_hostile_xmp_packet_is_refused", || {
+        let lawful = packet("3", "");
+        for hostile in common::hostile_elements() {
+            let xmp = lawful.replacen("</x:xmpmeta>", &format!("{hostile}</x:xmpmeta>"), 1);
+            assert_ne!(xmp, lawful);
+            let refused = refusal(&blank_with(&xmp, false, None));
+            assert!(matches!(refused, EmbedError::Metadata(_)), "{refused:?}");
+        }
+    });
+}
+
 #[test]
 fn an_encrypted_pdf_is_refused() {
     // The last trailer names an `/Encrypt` dictionary; nothing else is needed
