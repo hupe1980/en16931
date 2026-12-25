@@ -77,8 +77,8 @@ pub enum Divergence {
         /// The profile the payload claims, which is what makes it wrong.
         profile: Profile,
     },
-    /// The PDF carries no XMP metadata this crate reads: no packet, one it
-    /// cannot parse, or one with neither invoice nor PDF/A properties.
+    /// The PDF carries no XMP invoice metadata: no packet, one that cannot be
+    /// parsed, or one without the ZUGFeRD / Factur-X properties.
     NoXmp,
     /// The invoice is not listed in the document catalogue's `/AF` array.
     ///
@@ -1133,9 +1133,17 @@ fn diverge(
     }
 
     // ── what the metadata says ───────────────────────────────────────────────
+    let invoice = [
+        &xmp.document_type,
+        &xmp.document_filename,
+        &xmp.version,
+        &xmp.conformance_level,
+    ];
+    if invoice.into_iter().all(Option::is_none) {
+        out.push(Divergence::NoXmp);
+    }
     if *xmp == Xmp::default() {
         // No packet implies no PDF/A part; reported once.
-        out.push(Divergence::NoXmp);
         return out;
     }
     if xmp.pdfa_part.as_deref() != Some("3") {

@@ -662,6 +662,30 @@ fn every_divergence_reads_as_prose() {
     }
 }
 
+/// A PDF/A-3 packet without the invoice properties tells a receiver that reads
+/// metadata first no more than none does.
+#[test]
+fn a_packet_without_invoice_properties_is_no_xmp() {
+    let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+ <rdf:Description rdf:about="" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/">
+  <pdfaid:part>PART</pdfaid:part><pdfaid:conformance>B</pdfaid:conformance>
+ </rdf:Description>
+</rdf:RDF></x:xmpmeta>"#;
+    let divergence = |part: &str| {
+        let packet = packet.replace("PART", part);
+        let pdf = build(&[("factur-x.xml", INVOICE.as_bytes())], Some(&packet));
+        let got = en16931_formats::zugferd::extract(&pdf, &Limits::default()).expect("extract");
+        got.divergence
+    };
+    use en16931_formats::zugferd::Divergence;
+    assert_eq!(divergence("3"), [Divergence::NoXmp]);
+    let part = Some("2".to_owned());
+    assert_eq!(
+        divergence("2"),
+        [Divergence::NoXmp, Divergence::NotPdfA3 { part }]
+    );
+}
+
 /// A mangled metadata packet must not stop a readable invoice being extracted.
 #[test]
 fn broken_xmp_does_not_prevent_extraction() {

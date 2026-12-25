@@ -57,6 +57,7 @@ exclude_globs = [
     "crates/en16931/src/codes/generated.rs",
     "crates/en16931-formats/src/ubl/order.rs",
     "crates/en16931-formats/src/ubl/once.rs",
+    "crates/en16931-formats/src/ubl/exactly_one.rs",
     "crates/en16931-formats/src/ubl/prohibitions_generated.rs",
     "crates/en16931-formats/src/cii/order.rs",
     "crates/en16931-formats/src/cii/once.rs",

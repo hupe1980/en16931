@@ -328,7 +328,7 @@ guarded! {
 
     /// BT-121 — the VAT exemption reason code.
     VATEX / vatex = VATEX_CODES,
-        terms: "BT-121", list: "the CEF VATEX code list", rule: "PEPPOL-EN16931-CL002";
+        terms: "BT-121", list: "the CEF VATEX code list", rule: "BR-CL-22";
 
     /// BT-98 / BT-140 — the allowance reason code.
     ALLOWANCE_REASON / allowance_reason = ALLOWANCE_REASON_CODES,
@@ -344,7 +344,7 @@ guarded! {
 
     /// BT-8 — the VAT point date code.
     VAT_POINT_DATE / vat_point_date = VAT_POINT_DATE_CODES,
-        terms: "BT-8", list: "UNTDID 2005, the three EN 16931 values", rule: "BR-CL-05";
+        terms: "BT-8", list: "UNTDID 2005, the three EN 16931 values", rule: "BR-CL-06";
 
     /// BT-18-1 / BT-128-1 — the invoiced object identifier scheme.
     REFERENCE_QUALIFIER / reference_qualifier = REFERENCE_QUALIFIERS,
@@ -538,11 +538,19 @@ mod tests {
         assert_eq!(VAT_CATEGORY.values, lists::VAT_CATEGORY_CODES);
         for list in ALL {
             assert!(!list.values.is_empty(), "{} is empty", list.name);
+            let rule = crate::validation::rules::CORE
+                .iter()
+                .find(|r| r.id.as_str() == list.rule)
+                .unwrap_or_else(|| panic!("{} names {}, no core rule", list.name, list.rule));
+            // `BT-18-1` is a component of BT-18.
+            let first = list.terms.split([' ', '/']).next().expect("a term");
+            let term: String = first.splitn(3, '-').take(2).collect::<Vec<_>>().join("-");
             assert!(
-                list.rule.starts_with("BR-") || list.rule.starts_with("PEPPOL-"),
-                "{} names {}, which is not a rule id",
-                list.name,
-                list.rule
+                rule.terms.iter().any(|t| t.to_string() == term),
+                "{} names {}, which is about {:?}",
+                list.terms,
+                list.rule,
+                rule.terms
             );
         }
     }

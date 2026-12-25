@@ -76,7 +76,7 @@ test-all:
 #
 # What CI runs. Use it after `just references`: a skipped suite and a passing one
 # look the same in the summary line.
-[doc("As test-all, but a missing the reference corpus is a failure rather than a skip.")]
+[doc("As test-all, but a missing reference corpus is a failure rather than a skip.")]
 test-artefacts:
     EN16931_REQUIRE_SPEC=1 cargo test --workspace --all-targets --all-features
 

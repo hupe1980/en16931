@@ -289,7 +289,7 @@ pub(crate) fn write_as(inv: &Invoice, flavour: Flavour) -> Written {
     // ---- 3. the transaction ---------------------------------------------
     x.group_required("rsm:SupplyChainTradeTransaction", |x| {
         for (i, l) in inv.lines.iter().enumerate() {
-            line(x, l, i, ccy);
+            line(x, l, i);
         }
         agreement(x, inv);
         delivery(x, inv);
@@ -853,8 +853,7 @@ fn payment_means(x: &mut Xml, p: &PaymentInstructions) {
 // lines
 // ---------------------------------------------------------------------------
 
-fn line(x: &mut Xml, l: &InvoiceLine, i: usize, ccy: &str) {
-    let _ = ccy;
+fn line(x: &mut Xml, l: &InvoiceLine, i: usize) {
     x.group("ram:IncludedSupplyChainTradeLineItem", |x| {
         x.group("ram:AssociatedDocumentLineDocument", |x| {
             x.leaf("ram:LineID", &[], &l.id);

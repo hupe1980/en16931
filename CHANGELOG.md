@@ -96,6 +96,9 @@ memory in proportion to its size.
 - Where BT-6 equals BT-5, the writers emit one tax total, not two; a BT-111 that differs
   from BT-110 is reported as dropped.
 - SVRL leaves out U+FFFE and U+FFFF, which XML forbids.
+- `codes::guard::vatex` and `vat_point_date` name the rules that check them, `BR-CL-22` and
+  `BR-CL-06`.
+- `zugferd::extract` reports `NoXmp` for a PDF whose metadata declares PDF/A but no invoice.
 
 ### Performance
 

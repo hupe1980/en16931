@@ -122,8 +122,7 @@ fn main() {
     for entry in &out.entries {
         println!("  {entry}");
     }
-    println!("  (UBL's <CreditNote> has no cbc:DueDate, so BT-9 has nowhere to go —");
-    println!("   reported rather than discarded quietly)");
+    println!("  (a UBL credit note states BT-9 on its payment means, and this one has none)");
 }
 
 /// The first lines of a document, and what the writer had to say about it.

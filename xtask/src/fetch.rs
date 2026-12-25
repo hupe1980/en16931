@@ -236,8 +236,7 @@ pub static REPOS: &[Repo] = &[
         channel: Channel::Head("master"),
         only: &[],
         purpose: "The ZUGFeRD community corpus (Apache-2.0) — real ZUGFeRD / Factur-X \
-                  PDFs from real producers, pinned for the extraction sweep the \
-                  assurance work will assert.",
+                  PDFs from real producers, for the extraction sweep.",
     },
     Repo {
         name: "mustang",
@@ -600,7 +599,7 @@ nobody reads is how a fetch step gets skipped.
     eInvoicing-EN16931/*/schematron/preprocessed/                     contexts fully resolved — the
                                                                      only form in which a prohibition
                                                                      can be read with its context
-    eInvoicing-EN16931/test/Invoice-unit-UBL/                         207 per-rule test files
+    eInvoicing-EN16931/test/Invoice-unit-UBL/                         per-rule test files
     peppol-bis-invoice-3/rules/sch/PEPPOL-EN16931-UBL.sch             Peppol + country rules
     xrechnung-schematron/src/validation/schematron/                   BR-DE-*
 
