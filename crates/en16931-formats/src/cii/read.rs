@@ -159,8 +159,10 @@ impl Reader {
                     Entry::new(
                         Kind::Malformed,
                         path.to_owned(),
-                        // Cut: every amount of the document repeats it.
-                        format!("an amount in {ccy}, not in the invoice currency (BT-5 = {doc:.20}); not read"),
+                        format!(
+                            "an amount in {ccy}, not in the invoice currency (BT-5 = {}); not read",
+                            crate::xml::cut(doc)
+                        ),
                     )
                     .term(term.to_string())
                     .value(ccy.to_owned()),

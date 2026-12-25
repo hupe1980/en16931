@@ -1344,6 +1344,14 @@ pub(crate) fn decode_base64(s: &str) -> Result<Vec<u8>, &'static str> {
     Ok(out)
 }
 
+/// `value`, cut where every element of a document may repeat it.
+pub(crate) fn cut(value: &str) -> Cow<'_, str> {
+    match value.char_indices().nth(20) {
+        Some((at, _)) => Cow::Owned(format!("{}…", &value[..at])),
+        None => Cow::Borrowed(value),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

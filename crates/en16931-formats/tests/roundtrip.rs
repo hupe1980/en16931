@@ -1432,3 +1432,17 @@ fn an_incomplete_item_attribute_names_its_line() {
         );
     }
 }
+
+/// A BT-5 longer than any currency code is not repeated on every amount, but
+/// BT-5 itself still arrives.
+#[cfg(feature = "ubl")]
+#[test]
+fn a_long_invoice_currency_survives() {
+    let mut inv = common::maximal();
+    inv.currency = Some("EURABCDEFGHIJKLMNOPQRSTUVWX".into());
+    let xml = en16931_formats::write_unchecked(&inv, en16931_formats::Syntax::Ubl)
+        .expect("writable")
+        .xml;
+    let back = en16931_formats::read(xml.as_bytes()).expect("readable");
+    assert_eq!(back.invoice.currency, inv.currency);
+}

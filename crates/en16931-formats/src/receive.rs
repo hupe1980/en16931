@@ -414,15 +414,18 @@ fn fatal_entries(layer: &Layer) -> String {
     report::list(fatal.total(), "; ", names)
 }
 
-/// `"2 fatal finding(s): BR-CO-10, BR-CO-15"`, or `None` when nothing is fatal.
+/// `"3 fatal finding(s): BR-25, BR-CO-15"`, each rule once, or `None` when
+/// nothing is fatal.
 fn fatal_findings(report: &Report) -> Option<String> {
     let r = report.semantic.report.as_ref()?;
     let count = r.count(Severity::Fatal);
-    let rules = r.fatal().map(|f| f.rule.clone());
-    (count > 0).then(|| {
-        let rules = report::list(count, ", ", rules);
-        format!("{count} fatal finding(s): {rules}")
-    })
+    let mut rules: Vec<&str> = Vec::new();
+    for f in r.fatal() {
+        if !rules.contains(&f.rule.as_str()) {
+            rules.push(&f.rule);
+        }
+    }
+    (count > 0).then(|| format!("{count} fatal finding(s): {}", rules.join(", ")))
 }
 
 /// The container's entries: for a hybrid PDF, every disagreement between its

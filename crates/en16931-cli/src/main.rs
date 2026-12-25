@@ -317,7 +317,7 @@ enum Generate {
 enum Format {
     /// For a person.
     Text,
-    /// The interchange shape, `en16931-report/4` — see `en16931::report`.
+    /// The interchange shape, `en16931-report/5` — see `en16931::report`.
     Json,
     /// What every Schematron tool in this field speaks.
     Svrl,

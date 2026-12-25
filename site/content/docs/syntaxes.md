@@ -108,8 +108,8 @@ if an artefact release ships anything within three times the limit. At most 256 
 are accepted; no published instance has more than **54**. The XMP
 packet of a PDF is read under the same limits.
 
-A report keeps the first 100 entries of each kind and rule and states how many it
-leaves out, so a small document cannot make a large report. The verdict and the
+A report keeps the first 100 entries of each kind and rule, at most 1,000 of a kind
+that cite no rule, and states how many it leaves out, so a small document cannot make a large report. The verdict and the
 conversion check count every entry.
 
 Time is in proportion to the size of the input, and the size is not bounded here:

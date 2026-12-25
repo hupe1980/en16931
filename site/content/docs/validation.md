@@ -335,7 +335,7 @@ fills:
 
 | Field | Content |
 |---|---|
-| `layers` | container, syntax, schema, semantic — each `valid`, `invalid` or `skipped`, with entries carrying a kind, a level, a syntax path, the business term, the value and the cited artefact rule; `omitted` counts those past the first 100 of a kind and rule |
+| `layers` | container, syntax, schema, semantic — each `valid`, `invalid` or `skipped`, with entries carrying a kind, a level, a syntax path, the business term, the value and the cited artefact rule; `omitted` counts those past the first 100 of a kind and rule, or 1,000 of a kind that cite none |
 | `identity` | seller, BT-1, BT-2 |
 | `declaration` | what the document's BT-24 declares, as classified |
 | `recommendation`, `reasons` | `accept`, `reject` or `undefined`, and why |

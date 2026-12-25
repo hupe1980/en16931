@@ -95,7 +95,7 @@ prohibitions extracted from CEN's syntax rules.
 The XML parser rejects any document with a DTD, so entity expansion and XXE are
 unreachable, and nesting deeper than `MAX_DEPTH` (64) or more than `MAX_ATTRIBUTES`
 (256) on one element is refused before parsing. A report keeps the first 100 entries
-of each kind and rule and counts the rest.
+of each kind and rule, at most 1,000 of a kind that cite none, and counts the rest.
 A PDF is read under `zugferd::Limits`: the defaults by `read`, the caller's by
 `read_with` and by `receive` (`Policy::limits`).
 
