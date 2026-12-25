@@ -3,6 +3,10 @@
 //! under Peppol BIS, once per node.
 
 #![cfg(feature = "ubl")]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
 
 mod common;
 
@@ -68,8 +72,8 @@ fn read(xml: &str) -> en16931_formats::Read {
     en16931_formats::read(xml.as_bytes()).expect("readable")
 }
 
-/// For this crate's own writer: a complete invoice or credit note
-/// written for Peppol meets every cardinality rule.
+/// A complete invoice or credit note this crate writes for Peppol meets every
+/// cardinality rule.
 #[test]
 fn a_complete_peppol_document_draws_no_cardinality_entry() {
     for credit_note in [false, true] {
@@ -78,9 +82,9 @@ fn a_complete_peppol_document_draws_no_cardinality_entry() {
     }
 }
 
-/// US3-1/2: an absent `cbc:RegistrationName` is `R212` (an invoice's; `R143`
-/// is a credit note's), once, at its path, under Peppol; under XRechnung no
-/// Peppol cardinality entry appears.
+/// An absent `cbc:RegistrationName` is `R212` (an invoice's; `R143` is a credit
+/// note's), once, at its path, under Peppol; under XRechnung no Peppol
+/// cardinality entry appears.
 #[test]
 fn an_absent_required_child_is_missing_under_peppol_only() {
     let name = buyer_element(&written(PEPPOL_ID, false), "cbc:RegistrationName");

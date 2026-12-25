@@ -7,7 +7,8 @@
 //! * `en16931_formats::write` takes a `Validated<P>` and stamps BT-24 from the
 //!   proved profile.
 //! * `Written::entries` names every term the target syntax had no place for
-//!   (UBL's `<CreditNote>` has no `cbc:DueDate`; CII's document element does).
+//!   (UBL's `<CreditNote>` has no `cbc:DueDate`, and BT-9 goes on the payment
+//!   means only where the invoice states BT-81).
 //! * `en16931_formats::convert` reads, writes, and reports what did not cross.
 
 use en16931::invoice::*;
@@ -121,8 +122,7 @@ fn main() {
     for entry in &out.entries {
         println!("  {entry}");
     }
-    println!("  (UBL's <CreditNote> has no cbc:DueDate, so BT-9 has nowhere to go —");
-    println!("   reported rather than discarded quietly)");
+    println!("  (a UBL credit note states BT-9 on its payment means, and this one has none)");
 }
 
 /// The first lines of a document, and what the writer had to say about it.

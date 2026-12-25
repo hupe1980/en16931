@@ -1,26 +1,31 @@
 # en16931
 
-> Rust crates for the EN 16931 European e-invoice: the semantic data model and its business rules, UBL 2.1 and UN/CEFACT CII in both directions, XRechnung, Peppol BIS Billing 3.0 and ZUGFeRD 2.6 / Factur-X. Verdicts are tested against KoSIT's validator and FeRD's Schematron. Licensed MIT OR Apache-2.0.
+> Rust crates and a command for the EN 16931 European e-invoice: validate, build, read, write and convert XRechnung 3.0, Peppol BIS Billing 3.0, UBL 2.1, UN/CEFACT CII and ZUGFeRD 2.6 / Factur-X invoices. No Java. Verdicts are tested against KoSIT's validator and FeRD's Schematron. Licensed MIT OR Apache-2.0.
 
-- `en16931`: the model, the rules and a typed proof of validity; no XML, no I/O, builds for wasm32.
-- `en16931-formats`: reads and writes UBL and CII, extracts and embeds ZUGFeRD / Factur-X payloads.
-- `en16931-cli`: the command `en16931` (validate, convert, diff, inspect, extract, embed, explain).
+- `en16931`: the semantic model, the business rules and a typed proof of validity; no XML, no I/O, builds for wasm32.
+- `en16931-formats`: reads, validates, writes and converts UBL and CII; extracts and embeds ZUGFeRD / Factur-X payloads.
+- `en16931-cli`: the command `en16931` (validate, convert, diff, extract, embed, inspect, categories, explain, rules, profiles, generate).
+
+To validate a file: `en16931 validate rechnung.xml -r xrechnung`; exit code 0 accepted, 1 rejected or undefined, 2 unreadable. In Rust: `en16931_formats::receive(&bytes, &Policy { require: Some(&profiles::XRECHNUNG), ..Policy::default() })`.
+
+Not supported: EN 16931-1:2026, rendering PDFs, converting to PDF/A, sending over Peppol, and Peppol's national rules other than Germany's.
 
 ## Docs
 
-- [Getting started](https://hupe1980.github.io/en16931/docs/getting-started/): build, validate and serialise a first invoice.
-- [The semantic model](https://hupe1980.github.io/en16931/docs/model/): business terms and groups as Rust types; amounts, codes, identifiers.
-- [Validation](https://hupe1980.github.io/en16931/docs/validation/): the business rules, findings, severities and the proof type.
-- [Profiles](https://hupe1980.github.io/en16931/docs/profiles/): EN 16931, XRechnung, Peppol BIS Billing and ZUGFeRD as profiles; CIUS versus Extension.
-- [Syntaxes: UBL and CII](https://hupe1980.github.io/en16931/docs/syntaxes/): reading, writing and converting UBL 2.1 and UN/CEFACT CII.
-- [ZUGFeRD and Factur-X](https://hupe1980.github.io/en16931/docs/zugferd/): extracting, validating and embedding the XML of a hybrid PDF/A-3 invoice; every profile from MINIMUM to EXTENDED.
+- [Getting started](https://hupe1980.github.io/en16931/docs/getting-started/): install, validate a file, build and check a first invoice.
+- [The semantic model](https://hupe1980.github.io/en16931/docs/model/): business terms and groups as Rust types; amounts, dates, percentages, code lists.
+- [Validation](https://hupe1980.github.io/en16931/docs/validation/): the business rules, severities, tolerances, suppression, and JSON and SVRL reports.
+- [Profiles](https://hupe1980.github.io/en16931/docs/profiles/): EN 16931, XRechnung, Peppol BIS Billing and ZUGFeRD; CIUS versus Extension; the typed proof.
+- [Syntaxes: UBL and CII](https://hupe1980.github.io/en16931/docs/syntaxes/): reading, writing and converting; what the reader reports; hostile input.
+- [ZUGFeRD and Factur-X](https://hupe1980.github.io/en16931/docs/zugferd/): extracting, validating and embedding the XML of a hybrid PDF/A-3 invoice.
 - [The command line](https://hupe1980.github.io/en16931/docs/cli/): every subcommand, its output and exit codes.
-- [Bridging a billing engine](https://hupe1980.github.io/en16931/docs/billing/): turning a computed bill into a valid invoice.
-- [Conformance and performance](https://hupe1980.github.io/en16931/docs/conformance/): how the verdicts are measured against KoSIT, FeRD, CEN and Peppol.
-- [Contributing](https://hupe1980.github.io/en16931/docs/contributing/): the reference corpus, generated code and the CI gates.
+- [Bridging a billing engine](https://hupe1980.github.io/en16931/docs/billing/): a computed bill and a header to an invoice; Skonto; advance payments.
+- [Conformance and performance](https://hupe1980.github.io/en16931/docs/conformance/): agreement with KoSIT, FeRD, CEN and Peppol; pinned releases; benchmarks.
+- [Contributing](https://hupe1980.github.io/en16931/docs/contributing/): the reference corpus, the checks, generated code and releasing.
 
 ## Optional
 
-- [API reference](https://docs.rs/en16931)
+- [API reference: en16931](https://docs.rs/en16931)
+- [API reference: en16931-formats](https://docs.rs/en16931-formats)
 - [Source](https://github.com/hupe1980/en16931)
 - [Changelog](https://github.com/hupe1980/en16931/blob/main/CHANGELOG.md)

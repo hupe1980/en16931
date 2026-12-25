@@ -1,9 +1,9 @@
 [package]
 name        = "en16931-formats"
 description = """\
-UBL 2.1, UN/CEFACT CII and ZUGFeRD / Factur-X for the EN 16931 e-invoice: \
-read, receive, write and convert documents in both syntaxes, and extract or \
-embed the invoice in a PDF/A-3 hybrid. The business rules come from en16931.\
+Read, validate, write and convert EN 16931 e-invoices in UBL 2.1 and \
+UN/CEFACT CII, and extract or embed the XML of ZUGFeRD / Factur-X PDFs. \
+Supports XRechnung and Peppol BIS Billing 3.0.\
 """
 keywords   = ["einvoice", "en16931", "ubl", "zugferd", "xrechnung"]
 categories = ["finance", "encoding", "parser-implementations"]
@@ -14,6 +14,7 @@ edition.workspace      = true
 rust-version.workspace = true
 authors.workspace      = true
 license.workspace      = true
+homepage.workspace     = true
 repository.workspace   = true
 
 [package.metadata.docs.rs]
@@ -28,7 +29,7 @@ ubl = ["dep:roxmltree"]
 cii = ["dep:roxmltree"]
 # ZUGFeRD / Factur-X: `extract` and `embed`. Off by default: it takes the graph
 # from 13 crates to 57 and does not build for `wasm32-unknown-unknown`.
-zugferd = ["dep:lopdf", "dep:flate2", "cii"]
+zugferd = ["dep:lopdf", "dep:flate2", "dep:memchr", "cii"]
 # `serde` on this crate's own public types.
 serde = ["dep:serde", "en16931/serde"]
 
@@ -42,9 +43,11 @@ rust_decimal.workspace = true
 roxmltree = { workspace = true, optional = true }
 
 # PDF parsing and writing for `zugferd`, without its date and threading features.
-lopdf = { version = "0.44", default-features = false, optional = true }
+lopdf = { version = "0.48", default-features = false, optional = true }
 # Strict, bounded `/FlateDecode` inflation. Already in the graph through `lopdf`.
 flate2 = { version = "1.1", optional = true }
+# Finds `endstream` in a large PDF. In the graph through `lopdf` too.
+memchr = { version = "2", optional = true }
 
 serde = { workspace = true, optional = true }
 
@@ -66,7 +69,7 @@ required-features = ["ubl"]
 en16931      = { workspace = true, features = ["serde", "billing", "svrl"] }
 # `tests/billing_seam.rs`: a derived `billing` document through both writers.
 billing      = "0.21"
-lopdf        = { version = "0.44", default-features = false }
+lopdf        = { version = "0.48", default-features = false }
 proptest     = "1.11"
 # The suites parse what the writers emit under every feature set.
 roxmltree    = { workspace = true }

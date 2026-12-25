@@ -3,11 +3,16 @@
 //!
 //! CEN cases are Difi `testSet` files: `<error>` means the rule must fire on the
 //! fragment, `<success>` that it must not; each maps onto `ValidationReport::has`.
-//! Cases for type-retired or undecidable rules, and fragments the reader reports
-//! as [`Kind::Malformed`], are skipped and counted (an absent `cbc:ChargeIndicator`
+//! A case for a rule in [`BY_TYPE`] is judged by the reader's report. Cases for
+//! other rules nothing evaluates, and fragments the reader reports as
+//! [`Kind::Malformed`], are skipped and counted (an absent `cbc:ChargeIndicator`
 //! still runs, see [`absent_charge_indicator`]).
 
 #![cfg(feature = "ubl")]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
 
 mod common;
 
@@ -57,13 +62,12 @@ struct Case {
     xml: String,
 }
 
+/// CEN cases judged by the reader's report; see [`BY_TYPE`].
+const CEN_BY_TYPE_ASSERTIONS: usize = 66;
+
 /// Exact counts of what each suite runs at the pinned releases (CEN
 /// `validation-1.3.17`, KoSIT `v2.6.0`, Peppol BIS Billing 3.1.0), so a
 /// truncated fetch or moved directory cannot pass with a smaller denominator.
-/// CEN cases for the type-retired rules at the pinned release, each judged by
-/// the reader's report rather than skipped.
-const CEN_BY_TYPE_ASSERTIONS: usize = 66;
-
 const CEN_ASSERTIONS: usize = 1_027;
 /// See [`CEN_ASSERTIONS`]. 381 mutations run of 471 runnable.
 const KOSIT_MUTATIONS: usize = 381;
@@ -173,12 +177,8 @@ fn cases() -> Vec<Case> {
 
 /// Rules with no evaluation, by construction — the corpus declares why.
 fn unevaluated() -> BTreeSet<String> {
-    /// The rules `tests/corpus.rs` declares `Why::Retired` or `Why::Undecidable`.
-    /// Duplicated, not shared; `the_unevaluated_set_matches_the_corpus` keeps them in sync.
-    ///
-    /// The type-retired rules are in it too: `the_unevaluated_set_matches_the_corpus`
-    /// compares against the corpus's whole list. They are not *skipped*: a case
-    /// for one of [`BY_TYPE`] is judged by the reader's report instead.
+    /// The core rules `en16931`'s `tests/corpus.rs` declares `Why::Retired` or
+    /// `Why::Undecidable`, copied by hand; those in [`BY_TYPE`] are not skipped.
     const UNEVALUATED: &[&str] = &[
         "BR-12", "BR-13", "BR-14", "BR-15", "BR-22", "BR-24", "BR-26", "BR-31", "BR-32", "BR-36",
         "BR-37", "BR-41", "BR-43", "BR-45", "BR-46", "BR-CL-03", "BR-CO-05", "BR-CO-06",
@@ -195,8 +195,8 @@ fn unevaluated() -> BTreeSet<String> {
 }
 
 /// The rules the model's types retire, and the term each requires. No state of
-/// a built invoice can make them fire; a *document* can lack the term, and the
-/// reader must then say so (`Kind::Missing`) — which is what these cases check.
+/// a built invoice can make them fire; a document can lack the term, and the
+/// reader must then say so (`Kind::Missing`).
 /// `BR-CL-03` (currency codes) is the reader's `@currencyID` check: an amount
 /// in another currency than BT-5 is `Malformed`, and an invalid BT-5 is
 /// `BR-CL-04`'s.
@@ -286,7 +286,7 @@ const DIVERGENCES: &[(&str, &str, &str)] = &[
         "a <cac:InvoicePeriod/> with no dates is an absent BG-14 here",
     ),
     // UBL permits two `cac:TaxTotal` in the same currency; BT-110 is the first,
-    // and the reader reports the second as `Unmapped` (Peppol `R053` catches it).
+    // and the reader reports the second as a `Duplicate`.
     (
         "BR-CO-15.xml",
         "BR-CO-15",
@@ -301,8 +301,7 @@ fn run(case: &Case, unevaluated: &BTreeSet<String>) -> Outcome {
         .find(|r| r.id.matches(&case.rule))
         .map(|r| r.id.as_str().to_owned());
     let Some(canonical) = canonical else {
-        // `UBL-*` and `CII-*` are syntax rules — element order, cardinality,
-        // datatype facets. They belong to `en16931-formats` by construction.
+        // Syntax rules are the readers' and writers', not the registry's.
         if case.rule.starts_with("UBL-") || case.rule.starts_with("CII-") {
             return Outcome::SkippedSyntaxRule;
         }
@@ -593,21 +592,25 @@ fn the_reader_maps_everything_the_suite_uses() {
     }
     /// UBL elements with no EN 16931 business term behind them.
     ///
-    /// A `cbc:DocumentTypeCode` other than 130: on BG-24 the binding maps no
-    /// code (`BR-CL-07`'s cases use 100 to show a reference that is not
-    /// BT-18), and on a line it is not BT-128 (`PEPPOL-EN16931-R101`). The
-    /// reader says it, as `Unmapped`, rather than dropping it.
-    ///
-    /// A `cac:PartyTaxScheme` with no scheme identifier: CEN binds BT-31 and
-    /// BT-32 by the scheme (`= 'VAT'`, `!= 'VAT'`), so it is neither. A tax
-    /// representative's registration under another scheme than VAT: BG-11
-    /// holds only BT-63.
+    /// - A `cbc:DocumentTypeCode` other than 130: on BG-24 the binding maps no
+    ///   code, and on a line the reference is not BT-128 (`PEPPOL-EN16931-R101`).
+    /// - A `cac:PartyTaxScheme` with no scheme identifier: CEN binds BT-31 and
+    ///   BT-32 by the scheme (`= 'VAT'`, `!= 'VAT'`), so it is neither.
+    /// - A tax representative's identifier, or registration under another scheme
+    ///   than VAT: BG-11 holds only BT-63.
+    /// - A scheme on BT-31 or BT-122.
     const NO_BUSINESS_TERM: &[&str] = &[
         "AdditionalDocumentReference/DocumentTypeCode",
-        "InvoiceLine/DocumentReference/DocumentTypeCode",
+        "InvoiceLine/DocumentReference",
         "Party/PartyTaxScheme/TaxScheme",
         "Invoice/TaxRepresentativeParty/PartyTaxScheme",
         "CreditNote/TaxRepresentativeParty/PartyTaxScheme",
+        "TaxRepresentativeParty/PartyIdentification",
+        "PartyTaxScheme/CompanyID/@schemeID",
+        "AdditionalDocumentReference/ID/@schemeID",
+        "PartyLegalEntity/RegistrationAddress",
+        // Misplaced by the case: it belongs in `cac:TaxCategory`.
+        "AllowanceCharge/TaxScheme",
     ];
     let unexpected: Vec<_> = unmapped
         .into_iter()

@@ -12,7 +12,7 @@
 //! | [`codes`] | `en16931` | the code lists of CEN's and Peppol's Schematron |
 //! | [`order`] | `en16931-formats` | element order: each observed parent's sequence in the D16B and UBL 2.1 schemas |
 //! | [`prohibitions`] | `en16931-formats` | CEN's context-relative "shall not be used" syntax rules |
-//! | [`once`] | `en16931-formats` | the single-occurrence elements: the schemas and CEN's `count(…) <= 1` rules |
+//! | [`once`] | `en16931-formats` | the single-occurrence elements: the schemas and CEN's `count(…) <= 1` rules; for UBL also Peppol's `count(…) = 1` rules |
 //!
 //! Each table declares how its list is selected from the artefact, and the
 //! generator fails when the artefact does not match. `cargo xtask check` runs

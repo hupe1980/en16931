@@ -1,9 +1,9 @@
 [package]
 name        = "en16931"
 description = """\
-The EN 16931 European e-invoice semantic model and its business rules as Rust \
-types: build, reconcile and validate an invoice against EN 16931, XRechnung \
-and Peppol BIS Billing 3.0, and get a typed proof of validity. No XML, no I/O.\
+Build and validate EN 16931 e-invoices: the semantic data model as Rust types, \
+the business rules of EN 16931, XRechnung and Peppol BIS Billing 3.0, and a \
+typed proof of validity. No XML, no I/O.\
 """
 keywords   = ["einvoice", "en16931", "invoice", "xrechnung", "peppol"]
 categories = ["finance", "data-structures"]
@@ -14,6 +14,7 @@ edition.workspace      = true
 rust-version.workspace = true
 authors.workspace      = true
 license.workspace      = true
+homepage.workspace     = true
 repository.workspace   = true
 
 [package.metadata.docs.rs]
@@ -22,9 +23,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
-# IBAN checks against the ISO 13616 registry (length and structure per
-# country, not only mod-97-10), via the `sepa` crate. `EN-SEPA-01` does not
-# need it: the creditor-identifier check is this crate's own.
+# IBAN checks against the ISO 13616 registry: length and structure per country,
+# not only the check digits.
 sepa = ["dep:sepa"]
 # Render a report as SVRL. Adds no dependencies.
 svrl = []
@@ -36,7 +36,6 @@ time = ["dep:time"]
 billing = ["dep:billing"]
 
 [dependencies]
-# Two required dependencies; everything else is optional.
 rust_decimal.workspace = true
 thiserror.workspace    = true
 

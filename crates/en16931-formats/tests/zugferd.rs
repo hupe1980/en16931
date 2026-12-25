@@ -69,7 +69,6 @@ fn utf16be(name: &str) -> Object {
     )
 }
 
-/// A conforming hybrid PDF carrying `attachments`.
 /// A conforming hybrid PDF carrying `attachments`; the metadata names the
 /// first attachment, if any.
 fn pdf_with(attachments: &[(&str, &[u8])]) -> Vec<u8> {
@@ -663,6 +662,30 @@ fn every_divergence_reads_as_prose() {
     }
 }
 
+/// A PDF/A-3 packet without the invoice properties tells a receiver that reads
+/// metadata first no more than none does.
+#[test]
+fn a_packet_without_invoice_properties_is_no_xmp() {
+    let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+ <rdf:Description rdf:about="" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/">
+  <pdfaid:part>PART</pdfaid:part><pdfaid:conformance>B</pdfaid:conformance>
+ </rdf:Description>
+</rdf:RDF></x:xmpmeta>"#;
+    let divergence = |part: &str| {
+        let packet = packet.replace("PART", part);
+        let pdf = build(&[("factur-x.xml", INVOICE.as_bytes())], Some(&packet));
+        let got = en16931_formats::zugferd::extract(&pdf, &Limits::default()).expect("extract");
+        got.divergence
+    };
+    use en16931_formats::zugferd::Divergence;
+    assert_eq!(divergence("3"), [Divergence::NoXmp]);
+    let part = Some("2".to_owned());
+    assert_eq!(
+        divergence("2"),
+        [Divergence::NoXmp, Divergence::NotPdfA3 { part }]
+    );
+}
+
 /// A mangled metadata packet must not stop a readable invoice being extracted.
 #[test]
 fn broken_xmp_does_not_prevent_extraction() {
@@ -677,6 +700,27 @@ fn broken_xmp_does_not_prevent_extraction() {
         got.divergence,
         vec![en16931_formats::zugferd::Divergence::NoXmp]
     );
+}
+
+/// Nor one the limits on an invoice's nesting and attributes refuse: it is as
+/// hostile, and read as if it were not there.
+#[test]
+fn a_hostile_xmp_packet_does_not_prevent_extraction() {
+    common::watchdog::isolated("a_hostile_xmp_packet_does_not_prevent_extraction", || {
+        let lawful = xmp("EN 16931", "factur-x.xml");
+        for hostile in common::hostile_elements() {
+            let packet = lawful.replacen("</x:xmpmeta>", &format!("{hostile}</x:xmpmeta>"), 1);
+            assert_ne!(packet, lawful);
+            let pdf = build(&[("factur-x.xml", INVOICE.as_bytes())], Some(&packet));
+            let got = en16931_formats::zugferd::extract(&pdf, &Limits::default())
+                .expect("the invoice is still readable");
+            assert_eq!(got.xml, INVOICE.as_bytes());
+            assert_eq!(
+                got.divergence,
+                vec![en16931_formats::zugferd::Divergence::NoXmp]
+            );
+        }
+    });
 }
 
 // ── The payload as a model ─────────────────────────────────────────────────────

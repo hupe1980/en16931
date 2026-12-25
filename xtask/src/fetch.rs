@@ -4,10 +4,8 @@
 //! licence) and the vendor specifications carry their own terms, so keeping them
 //! out of the repository keeps the workspace `MIT OR Apache-2.0`.
 //!
-//! Only what the generators and test suites of both crates read is fetched: the
-//! code-list and preprocessed Schematron (the only form with every rule context
-//! resolved), every published UBL and CII instance (the element-order tables are
-//! derived from them), and the OASIS UBL 2.1 `xsd/` tree for the schema gate.
+//! Only what the generators and test suites of both crates read is fetched; each
+//! source's `purpose` says for what.
 //!
 //! `git`, `curl` and `unzip` are invoked as external tools; a missing one is
 //! reported by name and purpose. The archive digest is checked in Rust.
@@ -23,9 +21,7 @@
 //!
 //! The KoSIT pins name the XRechnung version their changelog states (`v2.6.0`:
 //! XRechnung 3.0); a KoSIT release for XRechnung 4.0 is a new profile, not a
-//! newer pin. [`CEN_REF`] must equal `en16931::ARTEFACT_VERSION` and the
-//! revision stamped into every generated table; `crates/en16931/tests/artefact_pin.rs`
-//! checks all three.
+//! newer pin.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -104,12 +100,12 @@ pub enum Ref {
         /// The 40-hex commit the tag resolves to.
         commit: &'static str,
     },
-    /// A full commit SHA, for a release published without a tag.
+    /// A full commit SHA, where no release tag holds what is needed.
     Commit {
         /// The 40-hex commit; the checkout's `HEAD` must equal it.
         sha: &'static str,
-        /// The release this commit is, if the source numbers its releases.
-        release: Option<&'static str>,
+        /// The newest release tag this commit follows, if the source tags releases.
+        after: Option<&'static str>,
         /// Why this is not a tag pin.
         reason: &'static str,
         /// What ends the commit pin.
@@ -232,7 +228,7 @@ pub static REPOS: &[Repo] = &[
         url: "https://github.com/ZUGFeRD/corpus.git",
         reference: Ref::Commit {
             sha: ZUGFERD_CORPUS_REF,
-            release: None,
+            after: None,
             reason: "the corpus repository publishes no tags",
             until: "until it tags a release",
         },
@@ -240,15 +236,14 @@ pub static REPOS: &[Repo] = &[
         channel: Channel::Head("master"),
         only: &[],
         purpose: "The ZUGFeRD community corpus (Apache-2.0) — real ZUGFeRD / Factur-X \
-                  PDFs from real producers, pinned for the extraction sweep the \
-                  assurance work will assert.",
+                  PDFs from real producers, for the extraction sweep.",
     },
     Repo {
         name: "mustang",
         url: "https://github.com/ZUGFeRD/mustangproject.git",
         reference: Ref::Commit {
             sha: MUSTANG_REF,
-            release: Some("core-2.27.0"),
+            after: Some("core-2.27.0"),
             reason: "core-2.27.0 has the ZUGFeRD 2.6 rules but not the 2.6 samples",
             until: "until a release tag holds ZF260_Beispiele",
         },
@@ -604,7 +599,7 @@ nobody reads is how a fetch step gets skipped.
     eInvoicing-EN16931/*/schematron/preprocessed/                     contexts fully resolved — the
                                                                      only form in which a prohibition
                                                                      can be read with its context
-    eInvoicing-EN16931/test/Invoice-unit-UBL/                         207 per-rule test files
+    eInvoicing-EN16931/test/Invoice-unit-UBL/                         per-rule test files
     peppol-bis-invoice-3/rules/sch/PEPPOL-EN16931-UBL.sch             Peppol + country rules
     xrechnung-schematron/src/validation/schematron/                   BR-DE-*
 

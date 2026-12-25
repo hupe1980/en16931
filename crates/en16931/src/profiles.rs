@@ -44,7 +44,7 @@ pub const KOSIT_CONFIG: ArtefactRef = ArtefactRef {
 /// OpenPeppol's release — the source of every `PEPPOL-EN16931-*` and
 /// `PEPPOL-COMMON-*`.
 ///
-/// BIS Billing 3.1.0 (published 2026-11-23, mandatory from 2027-02-22).
+/// BIS Billing 3.1.0, mandatory from 2027-02-22.
 pub const PEPPOL: ArtefactRef = ArtefactRef {
     authority: "OpenPeppol",
     repo: "OpenPEPPOL/peppol-bis-invoice-3",
@@ -1020,8 +1020,8 @@ mod tests {
 
     #[test]
     fn profiles_are_siblings_not_a_scale() {
-        // XRechnung permits BT-3 = 389 between any parties; Peppol (3.1.0)
-        // only between two German ones.
+        // XRechnung permits BT-3 = 389 between any parties; Peppol only between
+        // two German ones.
         let peppol_refuses = |c: &str, rule: &str| {
             let mut inv = crate::Invoice {
                 business_process: Some(PEPPOL_BILLING_PROCESS.to_owned()),

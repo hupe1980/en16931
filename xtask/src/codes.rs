@@ -5,6 +5,11 @@
 //! `self::` guard), so every table declares how its list is selected
 //! ([`Select`]), and the generator fails when the artefact does not match.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 

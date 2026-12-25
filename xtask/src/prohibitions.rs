@@ -9,6 +9,11 @@
 //! `ends-with(name(), 'Amount')`, a wildcard) needs an XPath engine; such rules
 //! are not extracted but counted in `UNEXTRACTED`.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 use std::path::{Path, PathBuf};
 
 use crate::order::Syntax;

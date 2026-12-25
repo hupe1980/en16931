@@ -6,6 +6,10 @@
 //! each parent's whole `xsd:sequence`.
 
 #![cfg(feature = "ubl")]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
 
 mod common;
 
@@ -101,8 +105,7 @@ syntaxes! {
 }
 
 /// `DocumentReferenceType` orders `cbc:DocumentTypeCode` before
-/// `cbc:DocumentType`, both before `cac:Attachment`; a majority vote over the
-/// published instances would put the code after the attachment.
+/// `cbc:DocumentType`, both before `cac:Attachment`.
 #[cfg(feature = "ubl")]
 #[test]
 fn a_document_reference_follows_its_schema_type() {

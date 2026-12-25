@@ -14,19 +14,121 @@ Before 1.0, a minor release may break; every break is listed here.
 
 ## [Unreleased]
 
+## [0.16.0] — 2026-12-25
+
+Nothing is lost in silence, and nothing hostile is expensive: the readers and writers
+report every element, attribute and term they do not carry, and a document costs time and
+memory in proportion to its size.
+
+### Breaking
+
+- `en16931-report/5`: a report and each of its layers carry `omitted`. A rule keeps its
+  first 100 findings; a layer the first 100 entries of each kind and rule, and at most
+  1,000 of a kind that cite none. Accept `/5`, and add `omitted` where you count findings.
+- `Read::entries`, `Written::entries`, `Unwritable::entries`, `Converted::written` and
+  `lost`, `ConvertError::Lossy::lost` and `Layer::entries` are `report::Entries`, not
+  `Vec<Entry>`. It derefs to a slice; `total()` counts what was left out too.
+- The readers report every unmapped element and identifier attribute, so `convert` with
+  `Loss::Refuse` refuses documents it converted before. Pass `Loss::Allow` to accept the
+  loss listed.
+- More than 256 attributes on one element, or namespaces in scope, are refused
+  (`Error::TooManyAttributes`). The XMP packet of a PDF is held to this and to the nesting
+  limit.
+- UBL credit notes: BT-9 is `cac:PaymentMeans/cbc:PaymentDueDate`, and BT-11 a
+  `cac:AdditionalDocumentReference` of type code `50`. In an invoice, `PaymentDueDate` is
+  reported as unmapped; use `cbc:DueDate`.
+- The writers report as `Dropped` a scheme version on any identifier but BT-158, and a term
+  whose companion is absent: BT-111 without a BT-6 other than BT-5, BT-82 without BT-81 (UBL),
+  BT-85 without BT-84 (CII), BT-150 without BT-149, BT-7 and BT-8 without BG-23 (CII).
+- Attributes CEN forbids in UBL are `Prohibited` entries on reading, and all `Prohibited`
+  entries belong to the schema layer.
+- Terms in entries carry the index of every repeated group: `BG-20[0]`, `BG-17[0]/BT-84`.
+  Adjust code that matches on them.
+- `EN-EXT-01` reports each extension group the profile cannot hold at that group
+  (`BG-X-45`, `BG-DEX-01`, `BG-DEX-09`, `BT-X-8`), not once at BT-113. `BR-DEX-10` to `-12`
+  report at `BG-DEX-09[n]`, not BG-22.
+- `Received::reasons`, and `reasons` in the JSON, name each fatal rule once; the count
+  before them is still that of the findings.
+- `Profile::severity_of` is `None` for a check the profile does not run.
+- Text output escapes control characters, line separators and bidirectional controls of a
+  document or file name. JSON and SVRL carry them verbatim; read values from there.
+- Command: SVRL for several files, or with `--require`, is one `<reports>` document with a
+  `svrl:schematron-output` per report. A single report is unchanged.
+- Command: `--without` and `--relevel` refuse an id no profile runs. `diff` and `inspect`
+  take `--format text|json` only.
+- Command: `rules` lists the profile restrictions too, and in the JSON a restriction of a
+  whole group has no `terms`; `restricts` names it.
+
+### Added
+
+- `en16931_formats::explain` and `en16931 explain` look up every rule id a report can
+  cite, syntax rules included. An unknown id is answered with the
+  closest one, where there is one.
+- `Profile::rules`; `en16931 rules --profile` lists exactly what each of the nine profiles
+  runs.
+- `svrl::reports_to_svrl` writes several reports as one document.
+- `fmt::Escaped`, `ValidationReport::omitted` and `count`, and `Group::extension` with the
+  groups `AdvancePayment`, `SubInvoiceLine` and `ThirdPartyPayment`.
+- The limits as constants: `MAX_ATTRIBUTES`, `MAX_PER_GROUP` and `MAX_WITHOUT_RULE`.
+- The man page documents every command, its options and the exit codes.
+
 ### Fixed
 
-- `en16931 rules --profile xrechnung` states `BR-DE-17` and `BR-DE-21` as the
-  warnings they are; it said `fatal` for every restriction.
-- A writer's entry for an incomplete item attribute names its line:
-  `BG-25[1]/BG-32[0]/BT-161`, where it said `BG-32[0]/BT-161`.
-- The item classification's list version (BT-158 `@listVersionID`) is read in
-  both syntaxes and written in CII. It was lost in silence.
+- `validate` and `inspect` report the readable documents when a path cannot be read, and
+  exit 2. A closed standard error no longer makes the command panic.
+- `en16931 rules --profile xrechnung` states `BR-DE-17` and `BR-DE-21` as the warnings they
+  are (#43).
+- An entry for an incomplete item attribute names its line: `BG-25[1]/BG-32[0]/BT-161`
+  (#41).
+- The list version of an item classification (BT-158 `@listVersionID`) is read in both
+  syntaxes and written in CII (#40).
+- The readers keep the first value of a term that occurs again and report each further one
+  with its value. In CII a second accounting account (BT-19, BT-133), tax registration
+  (BT-31, BT-32, BT-48), price or line total replaced the first or was lost; in UBL a
+  repeated reference, payment terms or trading name emptied the term.
+- What a UBL sub-line repeats is reported.
+- A credit transfer without an account is reported at its payment means
+  (`PaymentMeans[2]`, BG-16), not under the index of another BG-17.
+- A line's document reference other than BT-128 is reported by its identifier.
+- CII: a second `CountrySubDivisionName`, item `Name`, ship-to identifier or payee
+  `GlobalID` is reported; it replaced the first or was lost.
+- UBL: a note that holds only a subject code reads as BT-21 without an empty BT-22.
+- Where BT-6 equals BT-5, the writers emit one tax total, not two; a BT-111 that differs
+  from BT-110 is reported as dropped.
+- SVRL leaves out U+FFFE and U+FFFF, which XML forbids.
+- `codes::guard::vatex` and `vat_point_date` name the rules that check them, `BR-CL-22` and
+  `BR-CL-06`.
+- `zugferd::extract` reports `NoXmp` for a PDF whose metadata declares PDF/A but no invoice.
+
+### Performance
+
+- Reading takes about 40 % less time than in 0.15.0, converting about 45 % less, and writing
+  less than half the time; the output is the same.
+- `zugferd::extract` skips large streams, such as scanned pages, several times faster.
+
+### Security
+
+- Reading is linear in the size of the input for repeated elements, VAT categories, tax
+  totals, attributes and namespaces; a few megabytes of them could take minutes.
+- A small document cannot make a huge report or conversion: entries are bounded, element
+  names in a path are cut at 64 bytes, and an overlong BT-5 is written once, not on every
+  amount.
+- No text of a document or file name can add a line to a report or send the terminal a
+  control sequence.
+- `roxmltree` 0.21.3, which resolves namespaces in linear time and refuses malformed
+  character references, and `lopdf` 0.48.
+
+### Documentation
+
+- Every Rust example in the READMEs and on the site is compiled. Corrected: XRechnung
+  merges 21 of Peppol's rules, not 31; 9 of KoSIT's 55 rules are not fatal, not 5.
 
 ### Tests
 
-- Split schema validation into smaller `xmllint` commands to respect the Windows
-  command-line limit.
+- Two sweeps hold the bindings: every child the schemas declare under every published
+  parent, and every field of a complete invoice emptied.
+- `xmllint` runs in batches that fit a Windows command line (#39), and dependency counts
+  are measured for one fixed target (#38).
 
 ## [0.15.0] — 2026-12-23
 
@@ -1536,7 +1638,8 @@ directions, ZUGFeRD / Factur-X extraction, and the command.
 - `en16931-cli`: `validate`, `convert`, `diff`, `extract`, `inspect`, `explain`,
   `rules`, `profiles`, and CI-shaped exit codes.
 
-[Unreleased]: https://github.com/hupe1980/en16931/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/hupe1980/en16931/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/hupe1980/en16931/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/hupe1980/en16931/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/hupe1980/en16931/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/hupe1980/en16931/compare/v0.12.0...v0.13.0

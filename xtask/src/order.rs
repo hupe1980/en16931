@@ -9,6 +9,11 @@
 //! sequence. (Instances alone get the order wrong: KoSIT's mutation instances
 //! outvote valid ones, and mutually exclusive elements never co-occur.)
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -83,10 +88,6 @@ impl Observations {
 
 /// Derive the order table for `syntax`: each parent element the corpus shows,
 /// with the whole `xsd:sequence` of its type.
-///
-/// The schema gives the order and every child the type allows, so an element
-/// no instance happens to carry still has its place. The instances choose the
-/// parents and are checked against the schema.
 ///
 /// # Errors
 ///

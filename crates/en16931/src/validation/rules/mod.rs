@@ -5,8 +5,11 @@
 //! | Regime | Rules | Tolerance | Whose |
 //! |---|---|---|---|
 //! | Totals chain | `BR-CO-10` … `BR-CO-16` | exact | CEN |
-//! | VAT derivation | `BR-CO-17`, `BR-S-08/09`, `BR-IG/IP-08/09` | ±1.00 | CEN artefacts |
+//! | VAT derivation | `BR-CO-17`, `BR-S/IG/IP-09` | ±1.00 | CEN artefacts |
 //! | Line & allowance derivation | `PEPPOL-EN16931-R120`, `-R040` | ±0.02 | Peppol |
+//!
+//! The `-08` rows (BT-116) are exact in one syntax's artefact and ±1.00 in the
+//! other's; see [`Binding`](crate::validation::Binding).
 //!
 //! Rounding follows XPath (ties towards +∞); see `arith`.
 
@@ -478,8 +481,7 @@ rule!(BR_CL_23, "BR-CL-23", Fatal, ArtefactOnly, terms: [bt::LINE_UNIT_CODE],
 |inv, f| {
     for (i, line) in inv.lines.iter().enumerate() {
         if !line.unit_code.is_blank() && !line.unit_code.is_in(lists::UNIT_CODES) {
-            // `"kwh"` for `KWH` is the single most common unit-code bug, and a
-            // list of 2 162 values is not something a reader greps by eye.
+            // Hinted (`"kwh"` for `KWH`): the list of 2 162 values is too long to scan.
             f.at_maybe_hinted(
                 Path::at_term(Group::Line, i, bt::LINE_UNIT_CODE),
                 crate::codes::guard::UNIT.advice(line.unit_code.as_str()),
@@ -488,14 +490,13 @@ rule!(BR_CL_23, "BR-CL-23", Fatal, ArtefactOnly, terms: [bt::LINE_UNIT_CODE],
     }
 });
 
-// ── Normative in the standard, absent from the artefacts ──────────────────────
+// ── Normative in the standard, absent from the UBL and CII artefacts ──────────
 
 rule!(BR_CO_25, "BR-CO-25", Fatal, StandardOnly, terms: [bt::DUE, bt::DUE_DATE, bt::PAYMENT_TERMS],
 "In case the Amount due for payment (BT-115) is positive, either the Payment due date (BT-9) \
  or the Payment terms (BT-20) shall be present.",
 |inv, f| {
-    // Invoices only: the artefact binds this to `ubl-invoice:Invoice`, and
-    // CEN's conformance suite has credit-note cases where it must not fire.
+    // Invoices only: CEN's unit tests have credit notes where it must not fire.
     if is_credit_note(inv) {
         return;
     }
@@ -530,17 +531,25 @@ rule!(EN_CURRENCY_01, "EN-CURRENCY-01", Fatal, Crate, terms: [bt::CURRENCY],
     }
 });
 
-rule!(EN_EXT_01, "EN-EXT-01", Warning, Crate, terms: [bt::PAID],
-"This invoice carries extension data that the target profile cannot represent. Core \
- EN 16931 has nowhere to put the tax contained in an advance payment (BT-113 is a single \
- flat figure), so emitting it against a profile without ZUGFeRD EXTENDED's BG-X-46 silently \
- drops it. In Germany that is a §14c Abs. 1 UStG liability: the advance-related tax becomes \
- payable a second time. Either target a profile that carries it, or bill the residual \
- instead and list no advances.",
+rule!(EN_EXT_01, "EN-EXT-01", Warning, Crate, terms: [],
+"This invoice carries an extension group that the target profile cannot represent; a document \
+ written for that profile leaves it out.",
 |inv, f| {
-    // Any populated group warns; `Profile::validate` narrows this.
-    if !inv.extensions.is_empty() {
-        f.at(Path::term(bt::PAID));
+    // One finding per populated group; `Profile::validate` withdraws those the
+    // profile can hold.
+    let populated = inv.extensions.populated();
+    for &group in Group::ALL {
+        if group.extension().is_some_and(|e| populated.contains(&e)) {
+            f.at_maybe_hinted(
+                Path::group(group),
+                (group == Group::AdvancePayment).then(|| {
+                    "BT-113 is one flat figure, so the tax each advance contains is lost; in \
+                     Germany that tax is then owed a second time (§14c Abs. 1 UStG) — bill the \
+                     residual amount and list no advances"
+                        .to_owned()
+                }),
+            );
+        }
     }
 });
 
@@ -736,8 +745,8 @@ mod registry_tests {
         let ids: Vec<&str> = CORE.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids.len(), CORE.len());
 
-        // Nine categories × the five rows whose ids end in these, plus BR-B-01,
-        // BR-O-11 and BR-O-14, and the `-01`/`-05` of nothing else.
+        // The five rows of the nine category families, plus every other core id
+        // with one of these endings.
         let family_rows = ids
             .iter()
             .filter(|id| {
@@ -781,7 +790,7 @@ mod registry_tests {
                 assert!(explain(&id).is_some(), "{id} missing");
             }
         }
-        // CEN's spellings before 1.3.17 reach nothing.
+        // CEN's older `BR-AF-*` / `BR-AG-*` spellings are not aliases.
         assert!(explain("BR-AF-8").is_none());
         assert!(explain("BR-AG-9").is_none());
     }
@@ -807,7 +816,7 @@ mod provenance_tests {
         }
     }
 
-    /// Exactly one core rule is in the standard and absent from the artefacts.
+    /// Exactly one core rule is in the standard and in neither syntax's artefact.
     #[test]
     fn br_co_25_is_the_only_standard_only_rule() {
         let ids: Vec<_> = CORE

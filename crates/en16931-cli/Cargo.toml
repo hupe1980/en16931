@@ -1,10 +1,10 @@
 [package]
 name        = "en16931-cli"
 description = """\
-The EN 16931 e-invoice validator as a command: validate UBL, CII and \
-ZUGFeRD / Factur-X PDFs against EN 16931, XRechnung and Peppol BIS Billing 3.0, \
-convert between UBL and CII, extract and embed ZUGFeRD payloads, and compare \
-two documents as invoices. Reports as text, JSON or SVRL.\
+E-invoice validator for the command line: check UBL, CII and ZUGFeRD / \
+Factur-X PDFs against EN 16931, XRechnung and Peppol BIS Billing 3.0, convert \
+between UBL and CII, extract and embed ZUGFeRD XML, and compare two invoices. \
+Reports as text, JSON or SVRL. No Java.\
 """
 keywords   = ["einvoice", "en16931", "xrechnung", "zugferd", "cli"]
 categories = ["command-line-utilities", "finance"]
@@ -15,7 +15,9 @@ edition.workspace      = true
 rust-version.workspace = true
 authors.workspace      = true
 license.workspace      = true
+homepage.workspace     = true
 repository.workspace   = true
+documentation          = "https://hupe1980.github.io/en16931/docs/cli/"
 
 # The package is `en16931-cli`, the command `en16931`. `doc = false`: its docs
 # would collide with the library's `en16931/index.html`.
@@ -40,5 +42,5 @@ clap_mangen = "0.2"
 [dev-dependencies]
 assert_cmd = "2"
 predicates = "3"
-roxmltree = "0.21"
+roxmltree.workspace = true
 rust_decimal.workspace = true

@@ -3,6 +3,11 @@
 //! A second occurrence of a single-occurrence element is reported, and the
 //! first is read.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 mod common;
 
 use en16931_formats::report::Kind;
@@ -260,8 +265,8 @@ fn first_single_occurrences(
     first
 }
 
-/// SC-005: every schema row of the generated set, duplicated in a published
-/// document, is reported once and changes nothing in the model.
+/// Every schema row of the generated set, duplicated in a published document, is
+/// reported once and changes nothing in the model.
 ///
 /// A row whose child the document carries once is doubled in place. A row no
 /// published document carries (the table holds every child the schema allows)
@@ -433,4 +438,256 @@ fn ubl_reports_a_second_tax_total_in_the_same_currency() {
     assert_eq!(further[0].term.as_deref(), Some("BT-110"));
     assert_eq!(further[0].rule.as_deref(), Some("BR-CO-15"));
     assert_eq!(further[0].value.as_deref(), Some("99.99"));
+}
+
+/// `xml` with `more` right after the first `</close>` that follows `anchor`.
+fn after(xml: &str, anchor: &str, close: &str, more: &str) -> String {
+    let from = xml.find(anchor).expect("anchor present");
+    let close = format!("</{close}>");
+    let at = xml[from..].find(&close).expect("closed") + from + close.len();
+    format!("{}{more}{}", &xml[..at], &xml[at..])
+}
+
+/// What the schema lets repeat and the model holds once keeps its first value;
+/// each further one is an entry with its term, and a rule against it an entry
+/// with its rule.
+#[test]
+fn the_first_value_of_a_repeated_term_is_kept() {
+    // `(anchor, element to follow, what follows, value lost, its term or rule)`
+    type Case = (
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+    );
+    const UBL: &[Case] = &[
+        (
+            "",
+            "cac:ContractDocumentReference",
+            "<cac:ContractDocumentReference><cbc:ID>ZZZ</cbc:ID></cac:ContractDocumentReference>",
+            "ZZZ",
+            "UBL-SR-01",
+        ),
+        (
+            "",
+            "cac:ReceiptDocumentReference",
+            "<cac:ReceiptDocumentReference><cbc:ID>ZZZ</cbc:ID></cac:ReceiptDocumentReference>",
+            "ZZZ",
+            "UBL-SR-02",
+        ),
+        (
+            "",
+            "cac:DespatchDocumentReference",
+            "<cac:DespatchDocumentReference><cbc:ID>ZZZ</cbc:ID></cac:DespatchDocumentReference>",
+            "ZZZ",
+            "UBL-SR-03",
+        ),
+        (
+            "",
+            "cac:PaymentTerms",
+            "<cac:PaymentTerms><cbc:Note>ZZZ</cbc:Note></cac:PaymentTerms>",
+            "ZZZ",
+            "UBL-SR-05",
+        ),
+        (
+            "<cac:AccountingSupplierParty>",
+            "cac:PartyName",
+            "<cac:PartyName><cbc:Name>ZZZ</cbc:Name></cac:PartyName>",
+            "ZZZ",
+            "UBL-SR-10",
+        ),
+        (
+            "<cac:AccountingCustomerParty>",
+            "cac:PartyName",
+            "<cac:PartyName><cbc:Name>ZZZ</cbc:Name></cac:PartyName>",
+            "ZZZ",
+            "UBL-SR-40",
+        ),
+        (
+            "<cac:TaxRepresentativeParty>",
+            "cac:PartyName",
+            "<cac:PartyName><cbc:Name>ZZZ</cbc:Name></cac:PartyName>",
+            "ZZZ",
+            "UBL-SR-22",
+        ),
+        (
+            "",
+            "cac:OrderLineReference",
+            "<cac:OrderLineReference><cbc:LineID>ZZZ</cbc:LineID></cac:OrderLineReference>",
+            "ZZZ",
+            "UBL-SR-35",
+        ),
+        (
+            "",
+            "cac:ProjectReference",
+            "<cac:ProjectReference><cbc:ID>ZZZ</cbc:ID></cac:ProjectReference>",
+            "ZZZ",
+            "UBL-SR-39",
+        ),
+        (
+            "",
+            "cac:OriginatorDocumentReference",
+            "<cac:OriginatorDocumentReference><cbc:ID>ZZZ</cbc:ID></cac:OriginatorDocumentReference>",
+            "ZZZ",
+            "UBL-SR-56",
+        ),
+        (
+            "<cac:AllowanceCharge>",
+            "cac:TaxCategory",
+            "<cac:TaxCategory><cbc:ID>ZZZ</cbc:ID><cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme></cac:TaxCategory>",
+            "ZZZ",
+            "BG-20[0]/BT-95",
+        ),
+        (
+            "<cac:Price>",
+            "cac:AllowanceCharge",
+            "<cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator>\
+          <cbc:BaseAmount>7</cbc:BaseAmount></cac:AllowanceCharge>",
+            "7",
+            "BG-25[0]/BT-148",
+        ),
+    ];
+    const CII: &[Case] = &[
+        (
+            "<ram:ApplicableHeaderTradeSettlement>",
+            "ram:ReceivableSpecifiedTradeAccountingAccount",
+            "<ram:ReceivableSpecifiedTradeAccountingAccount><ram:ID>ZZZ</ram:ID>\
+          </ram:ReceivableSpecifiedTradeAccountingAccount>",
+            "ZZZ",
+            "BT-19",
+        ),
+        (
+            "",
+            "ram:ReceivableSpecifiedTradeAccountingAccount",
+            "<ram:ReceivableSpecifiedTradeAccountingAccount><ram:ID>ZZZ</ram:ID>\
+          </ram:ReceivableSpecifiedTradeAccountingAccount>",
+            "ZZZ",
+            "BG-25[0]/BT-133",
+        ),
+        (
+            "<ram:SellerTradeParty>",
+            "ram:SpecifiedTaxRegistration",
+            "<ram:SpecifiedTaxRegistration><ram:ID schemeID=\"VA\">DE1</ram:ID>\
+          </ram:SpecifiedTaxRegistration>",
+            "DE1",
+            "BT-31",
+        ),
+        (
+            "schemeID=\"FC\"",
+            "ram:SpecifiedTaxRegistration",
+            "<ram:SpecifiedTaxRegistration><ram:ID schemeID=\"FC\">1/2</ram:ID>\
+          </ram:SpecifiedTaxRegistration>",
+            "1/2",
+            "BT-32",
+        ),
+        (
+            "",
+            "ram:AppliedTradeAllowanceCharge",
+            "<ram:AppliedTradeAllowanceCharge><ram:ActualAmount>7</ram:ActualAmount>\
+          </ram:AppliedTradeAllowanceCharge>",
+            "7",
+            "BG-25[0]/BT-147",
+        ),
+        (
+            "<ram:GrossPriceProductTradePrice>",
+            "ram:ChargeAmount",
+            "<ram:ChargeAmount>7</ram:ChargeAmount>",
+            "7",
+            "BG-25[0]/BT-148",
+        ),
+        (
+            "",
+            "ram:LineTotalAmount",
+            "<ram:LineTotalAmount>7</ram:LineTotalAmount>",
+            "7",
+            "BG-25[0]/BT-131",
+        ),
+        (
+            "",
+            "ram:CalculatedAmount",
+            "<ram:CalculatedAmount>7</ram:CalculatedAmount>",
+            "7",
+            "BG-23[0]/BT-117",
+        ),
+        (
+            "<ram:CalculatedAmount>",
+            "ram:BasisAmount",
+            "<ram:BasisAmount>7</ram:BasisAmount>",
+            "7",
+            "BG-23[0]/BT-116",
+        ),
+        (
+            "<ram:AssociatedDocumentLineDocument>",
+            "ram:IncludedNote",
+            "<ram:IncludedNote><ram:Content>ZZZ</ram:Content></ram:IncludedNote>",
+            "ZZZ",
+            "CII-SR-039",
+        ),
+    ];
+    for (syntax, cases) in [(Syntax::Ubl, UBL), (Syntax::Cii, CII)] {
+        let xml = en16931_formats::write_unchecked(&common::maximal(), syntax)
+            .expect("writable")
+            .xml;
+        let base = read(xml.as_bytes()).expect("readable");
+        for (anchor, close, more, value, says) in cases {
+            let got = read(after(&xml, anchor, close, more).as_bytes()).expect("readable");
+            assert_eq!(
+                got.invoice, base.invoice,
+                "{syntax} {close}: the first is read"
+            );
+            // The groups are cut short, which the schema minds.
+            let said: Vec<_> = (got.entries.iter())
+                .filter(|e| e.kind != Kind::Schema)
+                .collect();
+            let [e] = said[..] else {
+                panic!("{syntax} {close}: one entry expected: {:#?}", got.entries);
+            };
+            // A group's entry stands for all of it.
+            assert!(e.value.as_deref().is_none_or(|v| v == *value), "{e}");
+            let named = if e.rule.is_some() { &e.rule } else { &e.term };
+            assert_eq!(named.as_deref(), Some(*says), "{e}");
+            if e.rule.is_none() {
+                assert_eq!(e.value.as_deref(), Some(*value), "{e}");
+            }
+        }
+    }
+}
+
+/// EXTENDED allows a line several prices; those without a type are BT-148 and
+/// BT-146 once each.
+#[test]
+fn a_further_price_in_extended_is_said() {
+    let mut inv = common::maximal();
+    inv.specification_id =
+        Some("urn:cen.eu:en16931:2017#conformant#urn:factur-x.eu:1p0:extended".to_owned());
+    let xml = en16931_formats::write_unchecked(&inv, Syntax::Cii)
+        .expect("writable")
+        .xml;
+    let base = read(xml.as_bytes()).expect("readable");
+    let gross = "ram:GrossPriceProductTradePrice";
+    let net = "ram:NetPriceProductTradePrice";
+    let amount = "<ram:ChargeAmount>7</ram:ChargeAmount>";
+    let quantity = "<ram:BasisQuantity unitCode=\"C62\">7</ram:BasisQuantity>";
+    let discount = "<ram:AppliedTradeAllowanceCharge><ram:ChargeIndicator>\
+                    <udt:Indicator>false</udt:Indicator></ram:ChargeIndicator>\
+                    <ram:ActualAmount>7</ram:ActualAmount></ram:AppliedTradeAllowanceCharge>";
+    for (price, child, term) in [
+        (gross, amount, "BG-25[0]/BT-148"),
+        (gross, quantity, "BG-25[0]/BT-149"),
+        (gross, discount, "BG-25[0]/BT-147"),
+        (net, amount, "BG-25[0]/BT-146"),
+        (net, quantity, "BG-25[0]/BT-149"),
+    ] {
+        let more = format!("<{price}>{child}</{price}>");
+        let got = read(after(&xml, "", price, &more).as_bytes()).expect("readable");
+        assert_eq!(got.invoice, base.invoice, "{price}");
+        assert!(
+            got.entries
+                .iter()
+                .any(|e| e.term.as_deref() == Some(term) && e.value.as_deref() == Some("7")),
+            "{price}: {:#?}",
+            got.entries
+        );
+    }
 }

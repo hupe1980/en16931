@@ -14,7 +14,7 @@ use crate::validation::{Finding, Severity, Source, ValidationReport};
 ///
 /// Any change to [`Report`]'s fields, including an addition, bumps it.
 /// Consumers should reject a version they do not know.
-pub const SCHEMA: &str = "en16931-report/4";
+pub const SCHEMA: &str = "en16931-report/5";
 
 /// A validation report in a shape safe to store, diff and send elsewhere.
 ///
@@ -45,8 +45,8 @@ pub struct Report {
     pub suppressed: Vec<String>,
     /// Rules reported at another severity than the authority publishes.
     pub relevelled: Vec<Relevelled>,
-    /// Core rules the profile does not run — non-empty only for a totals-only
-    /// profile (ZUGFeRD MINIMUM, BASIC WL).
+    /// Core rules the profile does not run — non-empty only for ZUGFeRD
+    /// MINIMUM, BASIC WL and EXTENDED ([`Profile::left_out`](crate::Profile::left_out)).
     pub left_out: Vec<String>,
     /// Where the document came from — a file name — when the caller knows.
     pub source: Option<String>,
@@ -69,6 +69,29 @@ pub struct Report {
     pub required: Option<Box<Report>>,
     /// One entry per finding, most severe first.
     pub findings: Vec<Entry>,
+    /// Findings left out, by rule. No verdict depends on one.
+    pub omitted: Vec<Omitted>,
+}
+
+/// How many findings, or entries of a layer, a report leaves out.
+///
+/// The first [`MAX_PER_GROUP`](crate::validation::MAX_PER_GROUP) of the group are
+/// in the report.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Omitted {
+    /// The entries' kind; `None` for findings.
+    pub kind: Option<String>,
+    /// `fatal`, `warning` or `information`.
+    pub level: Cow<'static, str>,
+    /// The rule all of them cite.
+    pub rule: Option<String>,
+    /// The path all of them are at, when they cite no rule. `None` beside no
+    /// `rule`: the rest of the kind, at further paths.
+    pub path: Option<String>,
+    /// How many.
+    pub count: usize,
 }
 
 /// A rule reported at another severity than its authority publishes.
@@ -111,6 +134,8 @@ pub struct Layer {
     /// What the layer has to say about the document, in document order. The
     /// semantic layer's verdicts are [`Report::findings`], not entries.
     pub entries: Vec<DocumentEntry>,
+    /// Entries left out, by kind and rule or path.
+    pub omitted: Vec<Omitted>,
 }
 
 /// One thing a reader, the container or a writer had to say about a document.
@@ -121,8 +146,8 @@ pub struct Layer {
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentEntry {
-    /// What happened — `unmapped`, `malformed`, `duplicate`, `repeated`,
-    /// `schema`, `unreadable`, `container`, `ambiguous`, `dropped`,
+    /// What happened — `unmapped`, `malformed`, `missing`, `duplicate`,
+    /// `repeated`, `schema`, `unreadable`, `container`, `ambiguous`, `dropped`,
     /// `prohibited`, `derived`.
     pub kind: String,
     /// `fatal`, `warning` or `information`. A fatal entry makes its layer
@@ -134,7 +159,7 @@ pub struct DocumentEntry {
     pub term: Option<String>,
     /// The value as the document carries it.
     pub value: Option<String>,
-    /// The artefact rule the entry cites — never a registry rule id.
+    /// The artefact rule the entry cites, such as `UBL-CR-646`.
     pub rule: Option<String>,
     /// The binding's statement of what happened.
     pub message: String,
@@ -153,7 +178,7 @@ pub struct Artefact {
     pub authority: String,
     /// The repository, without the host, so the ref can be fetched.
     pub repo: String,
-    /// The release tag, verbatim.
+    /// The release tag, or the commit where there is none, verbatim.
     pub git_ref: String,
 }
 
@@ -238,6 +263,17 @@ impl Report {
             layers: Vec::new(),
             required: None,
             findings: report.findings().iter().map(Entry::of).collect(),
+            omitted: report
+                .omitted()
+                .iter()
+                .map(|o| Omitted {
+                    kind: None,
+                    level: Cow::Borrowed(severity_name(o.severity)),
+                    rule: Some(o.rule.clone()),
+                    path: None,
+                    count: o.count,
+                })
+                .collect(),
         }
     }
 }
@@ -268,6 +304,7 @@ impl Report {
             layers: Vec::new(),
             required: None,
             findings: Vec::new(),
+            omitted: Vec::new(),
         }
     }
 }

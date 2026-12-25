@@ -1,9 +1,8 @@
 # en16931-cli
 
-**The EN 16931 e-invoice validator as a command.** UBL, CII and ZUGFeRD /
-Factur-X in; a decision out — *accept*, *reject* or *undefined*, the three
-answers KoSIT's validator gives — as text, JSON or SVRL. One static binary, no
-JVM, no network.
+**Validate XRechnung, Peppol and ZUGFeRD / Factur-X invoices from the command line.** UBL,
+CII or a hybrid PDF in; *accept*, *reject* or *undefined* out, the three answers of KoSIT's
+validator, as text, JSON or SVRL. One binary, no Java, no network.
 
 ```sh
 cargo install en16931-cli      # the binary is `en16931`
@@ -15,10 +14,12 @@ rechnung.xml
 recommendation: REJECT
   because under the declared XRechnung 3.0: 1 fatal finding(s): BR-DE-15
 declared: XRechnung 3.0
+document: Stadtwerke Musterstadt GmbH — invoice RE-2026-0001 of 2026-07-31
 …
 semantic   INVALID
   XRechnung 3.0 validation (EN 16931-1:2017+A1:2019) — 283 rule(s) checked, 1 finding(s), INVALID
     fatal        [BR-DE-15] BT-10 — Das Element "Buyer reference" (BT-10) muss übermittelt werden.
+    …
 $ echo $?
 1
 ```
@@ -27,25 +28,25 @@ $ echo $?
 
 | Command | Does |
 |---|---|
-| `validate` | receive documents: validate each as its BT-24 declares, optionally `--require` a profile, and decide |
-| `convert` | convert between UBL and CII through the model; refuses a lossy conversion unless `--allow-loss` |
+| `validate` | validate each document as its BT-24 declares, optionally `--require` a profile, and decide |
+| `convert` | convert between UBL and CII; refuses a lossy conversion unless `--allow-loss` |
 | `extract` | the XML payload of a ZUGFeRD / Factur-X PDF, verbatim |
-| `embed` | embed an invoice into a PDF/A-3 file: a ZUGFeRD / Factur-X hybrid |
+| `embed` | put an invoice into a PDF/A-3 file you rendered: a ZUGFeRD / Factur-X hybrid |
 | `diff` | compare two documents as invoices, not as XML |
 | `inspect` | what a document is, without validating it |
-| `explain` | look a rule up by id, with the profiles that run it |
-| `profiles` | the profiles this build validates against, and their artefact releases |
+| `explain` | look up any rule id a report prints, with the profiles that run it |
+| `profiles` | the profiles, their check counts and the releases they are verified against |
 | `categories` | whether VAT categories may share one invoice |
-| `rules` | the whole rule catalogue, as text or JSON |
+| `rules` | every rule and restriction, or those a profile runs, as text or JSON |
 | `generate` | shell completions and a man page |
 
 ## Exit codes
 
-| | `validate` |
+| Code | `validate` |
 |---|---|
 | `0` | every document is accepted |
 | `1` | a document is rejected (including bytes that are not an invoice), or undefined (ZUGFeRD MINIMUM / BASIC WL) |
-| `2` | a file could not be opened, or the command was misused |
+| `2` | a file could not be read (the others are still reported), or the command was misused |
 
 ## Documentation
 
@@ -54,5 +55,5 @@ Every command, flag and output format:
 
 ## Licence
 
-MIT OR Apache-2.0, at your option. The rules and code lists are derived from
-CEN's validation artefacts; every report carries the CEN attribution notice.
+MIT OR Apache-2.0, at your option. The rules and code lists are derived from CEN's
+validation artefacts; every report carries the CEN attribution notice.

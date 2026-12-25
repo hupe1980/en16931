@@ -1,12 +1,11 @@
 # en16931
 
-**The EN 16931 European e-invoice as Rust types:** the semantic data model, its
-business rules, and the national profiles built on it — XRechnung 3.0 and
-Peppol BIS Billing 3.0.
+**Build and validate EN 16931 e-invoices in Rust:** the semantic data model, its business
+rules, and XRechnung 3.0 and Peppol BIS Billing 3.0 on top.
 
-Build an invoice, reconcile its totals, validate it, and get a typed proof of
-validity. Findings name business terms (`BG-25[2]/BT-151`), not XPaths. No XML,
-no I/O, no `unsafe`; two dependencies; builds for `wasm32`.
+Build an invoice, compute its totals, validate it, and get a typed proof of validity. Findings
+name business terms (`BG-25[2]/BT-151`), not XPaths. No XML, no I/O, no `unsafe`; two
+dependencies; builds for `wasm32`.
 
 [Documentation](https://hupe1980.github.io/en16931) ·
 [API reference](https://docs.rs/en16931) ·
@@ -16,13 +15,13 @@ no I/O, no `unsafe`; two dependencies; builds for `wasm32`.
 
 ```toml
 [dependencies]
-en16931 = "0.15"
-rust_decimal = "1"
+en16931 = "0.16"
+rust_decimal = { version = "1", features = ["macros"] }
 ```
 
-UBL, CII and ZUGFeRD / Factur-X documents:
-[`en16931-formats`](https://crates.io/crates/en16931-formats). A validator
-command: [`en16931-cli`](https://crates.io/crates/en16931-cli).
+To read or write UBL, CII and ZUGFeRD / Factur-X, add
+[`en16931-formats`](https://crates.io/crates/en16931-formats). For a shell or a CI job, install
+[`en16931-cli`](https://crates.io/crates/en16931-cli).
 
 ## Example
 
@@ -33,7 +32,7 @@ use en16931::invoice::{Party, PaymentInstructions, PostalAddress};
 use en16931::{Date, Identifier, InvoiceAmount, Percentage, Quantity, prelude::*, profiles};
 use rust_decimal::dec;
 
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
 // The country is checked here (BR-CL-14), and the EAS scheme and GLN check
 // digit at `Identifier::eas`, not in the final report.
 let seller = Party::new(
@@ -80,7 +79,8 @@ assert!(validate(&invoice).is_valid());
 // The typed proof. A rejection hands back the invoice and its report.
 let proof: Validated<En16931> = Validated::new(invoice)?;
 assert_eq!(proof.invoice().number.as_deref(), Some("R-2026-0001"));
-# Ok(()) }
+Ok(())
+}
 ```
 
 Or start from a valid invoice and change what differs; the report names
@@ -97,20 +97,18 @@ assert_eq!(report.fatal().map(|f| f.rule.as_str()).collect::<Vec<_>>(), ["BR-DE-
 
 ## What it covers
 
-- **The model.** `Invoice` holds the business terms and groups of
-  EN 16931-1, with a type per semantic data type: `InvoiceAmount` (exactly two
-  decimals, checked arithmetic), `UnitPriceAmount`, `Quantity`, `Percentage`
-  (per cent, not a fraction), `Date` (a calendar day), `Identifier`, `Code`.
-  Mandatory terms are `Option`, so an invalid document can be reported on; the
-  builder takes them as arguments.
-- **Reconciliation.** `build_reconciled` and `Reconciler` derive the VAT
-  breakdown (BG-23) and the document totals (BG-22) from the lines.
-- **Validation.** `validate` runs the core rules; `Profile::validate` and
-  `Check` run a profile, with suppression (`without`) and re-levelling
-  (`relevel`) recorded on the report. Every finding carries the rule id, its
-  severity, the business-term path, the authority's message verbatim (KoSIT's
-  in German) and, where the crate knows a remedy, a hint.
-- **Profiles.** Five ship, each verified against pinned authority releases:
+- **The model.** `Invoice` holds the business terms and groups of EN 16931-1, with a type per
+  data type: `InvoiceAmount` (exactly two decimals), `UnitPriceAmount`, `Quantity`,
+  `Percentage` (per cent, not a fraction), `Date` (a calendar day), `Identifier`, `Code`.
+  Mandatory terms are `Option`, so an invalid document can be reported on; the builder takes
+  them as arguments.
+- **Reconciliation.** `build_reconciled` and `Reconciler` derive the VAT breakdown (BG-23) and
+  the document totals (BG-22) from the lines.
+- **Validation.** `validate` runs the core rules; `Profile::validate` and `Check` run a
+  profile, with suppression (`without`) and re-levelling (`relevel`) recorded on the report.
+  A finding carries the rule id, the authority's severity and message, the business-term path
+  and, where the crate knows a remedy, a hint.
+- **Profiles.** Five to write and prove, verified against pinned authority releases:
 
   | Profile | Checks |
   |---|---:|
@@ -120,34 +118,25 @@ assert_eq!(report.fatal().map(|f| f.rule.as_str()).collect::<Vec<_>>(), ["BR-DE-
   | XRechnung 3.0 Extension | 297 |
   | Peppol BIS Billing 3.0 | 294 |
 
-  `profiles::classify` reads a document's BT-24, including the ZUGFeRD /
-  Factur-X profiles a received document can declare.
-- **The typed proof.** `Validated<P>` exists only for an invoice that passed
-  profile `P` in full; `en16931_formats::write` takes one and stamps BT-24 from
-  it.
-- **Severity from the authority.** KoSIT's and Peppol's published severities,
-  including KoSIT's re-levelling of CEN rules, per profile.
-- **Explaining.** `validation::rules::explain` resolves any registered rule id;
-  the registry is data — id, severity, provenance, business terms, wording.
-- **Pre-flight.** `Party::missing_for` and `Profile::missing_terms` list what a
-  profile will ask for; `VatCategory::can_share_document` answers whether VAT
-  categories may share one invoice.
-- **Reports.** `Report` is a versioned JSON shape (`en16931-report/4`); the
-  `svrl` feature renders it as SVRL.
-- **Code lists.** Generated from the pinned CEN artefacts; `codes::guard`
-  checks a code at the point of mapping and names the fix (`9958` → `0204`).
+  `profiles::classify` reads a document's BT-24, including the four ZUGFeRD / Factur-X profiles
+  a received document can declare.
+- **The typed proof.** `Validated<P>` exists only for an invoice that passed profile `P`;
+  `en16931_formats::write` takes one and stamps BT-24 from it.
+- **Looking up rules.** `validation::rules::explain` resolves a rule id to its severity,
+  provenance, business terms and wording.
+- **Pre-flight.** `Party::missing_for` and `Profile::missing_terms` list what a profile will ask
+  for; `VatCategory::can_share_document` says whether VAT categories may share one invoice.
+- **Reports.** `Report` is a versioned JSON shape (`en16931-report/5`); the `svrl` feature
+  renders it as SVRL.
+- **Code lists**, generated from the pinned CEN artefacts; `codes::guard` checks a code where you
+  map it and names the fix (`9958` → `0204`).
 
 ## Conformance
 
-368 rules registered: 51 retired by the type system (no state can make them
-fire), 4 undecidable at the semantic layer, and every one of the other 313
-exercised by its own failing fixture. Against the authorities' own suites, at
-pinned releases: 1 027 CEN unit-test assertions run with no disagreement (11
-declared divergences), 381 KoSIT mutations agreed, 59 published example invoices
-valid. The [conformance page](https://hupe1980.github.io/en16931/docs/conformance/)
-has the details.
-
-The 1 339 syntax rules (`UBL-*`, `CII-*`) belong to `en16931-formats`.
+368 rules registered: 51 retired by the type system, 4 undecidable on the model, and each of the
+other 313 exercised by its own failing fixture. 1 027 CEN unit-test assertions run with no
+disagreement (11 declared divergences), 381 KoSIT mutations agree, and 59 published example
+invoices are valid. See [conformance](https://hupe1980.github.io/en16931/docs/conformance/).
 
 ## Features
 

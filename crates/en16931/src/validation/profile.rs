@@ -16,7 +16,7 @@ use core::marker::PhantomData;
 
 use crate::bt::{BtId, Path};
 use crate::invoice::Invoice;
-use crate::validation::{Finding, Rule, Severity, ValidationReport, validate_with_all};
+use crate::validation::{Collected, Finding, Rule, Severity, ValidationReport, validate_with_all};
 
 /// What a [`TermAccessor`] returns: one `(where, value)` per occurrence.
 ///
@@ -308,7 +308,8 @@ impl Restriction {
     }
 
     /// Evaluate it, producing findings with paths taken from the accessor.
-    fn check(&self, inv: &Invoice, out: &mut Vec<Finding>) {
+    fn check(&self, inv: &Invoice, out: &mut Collected) {
+        out.next_check();
         let acc = self.term();
         for (path, value) in (acc.read)(inv) {
             let (ok, hint) = match self {
@@ -453,8 +454,9 @@ pub struct Profile {
     pub extra_rules: &'static [&'static Rule],
     /// Which core rules run.
     pub core: Core,
-    /// Extension groups this profile can represent. `EN-EXT-01` warns about
-    /// extension data outside this list.
+    /// Extension groups this profile can represent, by
+    /// [`Group::extension`](crate::bt::Group::extension). `EN-EXT-01` warns
+    /// about each populated group outside this list.
     pub extensions: &'static [&'static str],
     /// Rules this profile reports at a severity other than the rule's own,
     /// transcribed from the authority's configuration (KoSIT's `customLevel`)
@@ -481,37 +483,25 @@ impl Profile {
         invoice: &Invoice,
         binding: super::Binding,
     ) -> ValidationReport {
-        let core = self.core;
-        let all = matches!(core, Core::All);
-        let mut report = validate_with_all(
-            invoice,
-            super::rules::CORE
-                .iter()
-                .copied()
-                .filter(move |r| all || core.runs(r.id.as_str())),
-            self.extra_rules,
-            binding,
-        );
+        let mut report = validate_with_all(invoice, self.rules(), binding);
 
         // `EN-EXT-01` depends on the target: withdraw its finding (not the
-        // rule, so the count stays fixed) when this profile can hold every
-        // extension group the invoice carries.
-        if invoice
-            .extensions
-            .populated()
-            .iter()
-            .all(|g| self.extensions.contains(g))
-        {
-            report.findings.retain(|f| f.rule != "EN-EXT-01");
-        }
+        // rule, so the count stays fixed) for each group this profile can hold.
+        report.findings.retain(|f| {
+            f.rule != "EN-EXT-01"
+                || f.path
+                    .group
+                    .extension()
+                    .is_none_or(|g| !self.extensions.contains(&g))
+        });
         if self
             .extensions
             .contains(&crate::extensions::SUB_INVOICE_LINES)
         {
-            report.findings.retain(|f| f.rule != "UBL-CR-646");
+            report.withdraw(|rule| rule == "UBL-CR-646");
         }
 
-        let mut findings = Vec::new();
+        let mut findings = Collected::default();
         for restriction in self.restrictions {
             restriction.check(invoice, &mut findings);
         }
@@ -521,12 +511,19 @@ impl Profile {
         report
     }
 
+    /// The rules this profile runs, in evaluation order: the core rules it
+    /// keeps, then its [`extra_rules`](Self::extra_rules).
+    pub fn rules(&self) -> impl Iterator<Item = &'static Rule> {
+        let core = self.core;
+        super::rules::CORE
+            .iter()
+            .copied()
+            .filter(move |r| core.runs(r.id.as_str()))
+            .chain(self.extra_rules.iter().copied())
+    }
+
     /// The severity this profile reports `rule` (or restriction) at, after
-    /// [`levels`](Self::levels); `None` if the profile runs no such check.
-    ///
-    /// Looks in this profile's own [`extra_rules`](Self::extra_rules) before
-    /// the core set, because one id can name two instances with different
-    /// severities (`PEPPOL-EN16931-R120`).
+    /// [`levels`](Self::levels); `None` if the profile does not run it.
     ///
     /// ```
     /// use en16931::{Severity, profiles};
@@ -534,46 +531,37 @@ impl Profile {
     /// let id = "PEPPOL-EN16931-R120";
     /// assert_eq!(profiles::PEPPOL_BIS_3.severity_of(id), Some(Severity::Fatal));
     /// assert_eq!(profiles::XRECHNUNG.severity_of(id), Some(Severity::Warning));
-    /// assert_eq!(profiles::EN16931.severity_of(id), None);   // core runs neither
+    /// assert_eq!(profiles::EN16931.severity_of(id), None);
+    /// assert_eq!(profiles::ZUGFERD_MINIMUM.severity_of("BR-12"), None);
     /// ```
     #[must_use]
     pub fn severity_of(&self, rule: &str) -> Option<Severity> {
         let id = crate::validation::RuleId::new;
-        let declared = || {
-            self.extra_rules
-                .iter()
-                .find(|r| r.id.matches(rule))
-                .or_else(|| super::rules::CORE.iter().find(|r| r.id.matches(rule)))
-                .map(|r| r.severity)
-                // A restriction is fatal unless `levels` says otherwise.
-                .or_else(|| {
-                    self.restrictions
-                        .iter()
-                        .any(|r| id(r.id()).matches(rule))
-                        .then_some(Severity::Fatal)
-                })
-        };
-        // Overrides apply only to checks this profile runs.
-        let declared = declared()?;
+        let own = self
+            .rules()
+            .find(|r| r.id.matches(rule))
+            .map(|r| r.severity)
+            // A restriction is fatal unless `levels` says otherwise.
+            .or_else(|| {
+                self.restrictions
+                    .iter()
+                    .any(|r| id(r.id()).matches(rule))
+                    .then_some(Severity::Fatal)
+            })?;
         Some(
             self.levels
                 .iter()
                 .find(|(over, _)| id(over).matches(rule))
-                .map_or(declared, |(_, level)| *level),
+                .map_or(own, |(_, level)| *level),
         )
     }
 
-    /// The id of every check this profile evaluates — core rules,
-    /// [`extra_rules`](Self::extra_rules) and
-    /// [`restrictions`](Self::restrictions) — in evaluation order, as the
+    /// The id of every check this profile evaluates — [`rules`](Self::rules),
+    /// then [`restrictions`](Self::restrictions) — in evaluation order, as the
     /// authority spells them. Re-levelled rules are included.
     pub fn check_ids(&self) -> impl Iterator<Item = &'static str> {
-        let core = self.core;
-        super::rules::CORE
-            .iter()
+        self.rules()
             .map(|r| r.id.as_str())
-            .filter(move |id| core.runs(id))
-            .chain(self.extra_rules.iter().map(|r| r.id.as_str()))
             .chain(self.restrictions.iter().map(Restriction::id))
     }
 
@@ -616,9 +604,9 @@ impl Profile {
     /// Whether this profile is a conformant CIUS under §4.4.2: true unless
     /// [`levels`](Self::levels) relaxes a core rule to a lower severity.
     ///
-    /// False for the three XRechnung profiles: all relax `BR-CL-21` and
-    /// `BR-CL-23`, CVD also `BR-CL-13`, and the Extension also `BR-CO-16` and
-    /// further `BR-CL-*` rules. Matches the [`Underlies`] impls.
+    /// False for the three XRechnung profiles, which relax `BR-CL-*` rules (the
+    /// Extension also `BR-CO-16`), and for ZUGFeRD BASIC WL, BASIC and EXTENDED,
+    /// which relax `BR-CO-25`. [`Underlies`] is implemented only where this holds.
     #[must_use]
     pub fn is_conformant_cius(&self) -> bool {
         self.levels.iter().all(|(id, level)| {

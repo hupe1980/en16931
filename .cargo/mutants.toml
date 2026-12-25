@@ -37,27 +37,27 @@ profile = "mutants"
 # Only the fast suites run against a mutant, so one costs seconds, not minutes:
 # the recipes point `EN16931_REFERENCE` at a directory that does not exist, so
 # the suites that need the reference corpus (conformance, the authority corpus,
-# the schema gate) skip, and the veraPDF gate — a Docker container, a minute a
-# run, at which cost it scored survivors as timeouts — is skipped by name.
-# Doctests are left out too. CI runs every one of them on every change; they
-# are not lost, only not re-run per mutant.
+# the schema gate) skip. The veraPDF gate (a Docker container, a minute a run)
+# and the documentation's Rust blocks (a build of their own) are skipped by name;
+# doctests are left out. CI runs all of them on every change.
 additional_cargo_test_args = [
     "--lib",
     "--tests",
     "--",
     "--skip",
     "every_embedded_file_is_pdf_a_3b_by_verapdf",
+    "--skip",
+    "every_rust_block_in_the_documentation_compiles",
 ]
 
 # Excluded by file, never by pattern (no `exclude_re`: an exclusion regex outlives
-# the code it was written for). Generated tables are byte-for-byte checked against
-# the artefacts by `cargo xtask check`; a mutant of one tests nothing the
-# generator does not. `xtask` is the generator itself and `cargo xtask check` is
-# its test.
+# the code it was written for). `cargo xtask check` compares the generated tables
+# byte for byte with what `xtask` derives from the artefacts, which tests both.
 exclude_globs = [
     "crates/en16931/src/codes/generated.rs",
     "crates/en16931-formats/src/ubl/order.rs",
     "crates/en16931-formats/src/ubl/once.rs",
+    "crates/en16931-formats/src/ubl/exactly_one.rs",
     "crates/en16931-formats/src/ubl/prohibitions_generated.rs",
     "crates/en16931-formats/src/cii/order.rs",
     "crates/en16931-formats/src/cii/once.rs",

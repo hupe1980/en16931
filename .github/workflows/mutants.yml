@@ -3,8 +3,8 @@ name: Mutation sweep
 # The full mutation sweep of the rules, by hand only: optional and slow (about
 # an hour, one mutant at a time). It fails on a survivor the baseline does not
 # record with a reason and on a recorded one that is now caught; the survivors
-# it found are uploaded either way. Pull requests are mutated on their changed
-# lines by the `mutants` job in ci.yml.
+# it found are uploaded either way. `just mutants-diff` mutates the
+# changed lines only.
 on:
   workflow_dispatch:
 

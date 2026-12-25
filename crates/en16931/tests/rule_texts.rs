@@ -8,6 +8,11 @@
 //! Everything outside the holes must match exactly — the authority's own
 //! spelling, quotation marks and language (KoSIT's texts are German).
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 mod common;
 
 use en16931::profiles;
@@ -26,9 +31,9 @@ const SOURCES: &[&str] = &[
     "peppol-bis-invoice-3/rules/sch/PEPPOL-EN16931-CII.sch",
     "xrechnung-schematron/src/validation/schematron/ubl/XRechnung-UBL-validation.sch",
     "xrechnung-schematron/src/validation/schematron/cii/XRechnung-CII-validation.sch",
-    // `BR-CO-25` is asserted only in CEN's EDIFACT model.
     // `BR-FXEXT-*`.
     "mustang/validator/src/main/resources/schematron/ZF_260/FACTUR-X_EXTENDED.sch",
+    // Of CEN's Schematrons, only the EDIFACT model asserts `BR-CO-25`.
     "eInvoicing-EN16931/edifact/schematron/abstract/EN16931-EDIFACT-model.sch",
 ];
 
@@ -46,7 +51,7 @@ fn pattern(node: roxmltree::Node<'_, '_>) -> Pattern {
     let mut segments = vec![String::new()];
     for child in node.descendants().skip(1) {
         if child.is_text() {
-            // Text inside a `<value-of>`/`<name>` cannot occur; both are empty.
+            // Always the assert's own text: `<value-of>` and `<name>` are empty.
             segments
                 .last_mut()
                 .unwrap()
@@ -88,7 +93,7 @@ fn load(root: &Path) -> BTreeMap<String, Pattern> {
     out
 }
 
-/// `text` matches `p` with each hole as a non-empty-or-empty wildcard.
+/// Whether `text` matches `p`, each hole standing for any text, even none.
 fn matches(text: &str, p: &Pattern) -> bool {
     let text = flat(text);
     if p.len() == 1 {
@@ -167,8 +172,8 @@ fn every_text_is_its_authoritys_assert() {
     );
 }
 
-/// SR-001: a filled hole is static text, so a document value never reaches a
-/// message — a control sequence in BT-125's MIME code stays out of `BR-DEX-01`.
+/// A document value never reaches a message: a control sequence in BT-125's
+/// MIME code stays out of `BR-DEX-01`'s.
 #[test]
 fn a_document_value_never_reaches_a_message() {
     use en16931::Attachment;

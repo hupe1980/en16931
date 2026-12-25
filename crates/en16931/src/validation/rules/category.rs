@@ -11,7 +11,7 @@
 //! | `-05/06/07` rate | `S` > 0; `L`/`M` ≥ 0 | `= 0`, except `O`: absent |
 //! | `-08` base | grouped by (category, rate) | grouped by category alone |
 //! | `-09` tax | `= base × rate`, ±1.00 | `= 0`, exact |
-//! | `-10` reason | forbidden | required |
+//! | `-10` reason | forbidden | required, except `Z`: forbidden |
 
 use rust_decimal::Decimal;
 
@@ -89,7 +89,7 @@ pub const fn profile(category: VatCategory) -> CategoryProfile {
             (Groups::ExactlyOne, RZero, TZero)
         }
         OutOfScope => (Groups::ExactlyOne, Absent, TZero),
-        // Never consulted: `B` has only `BR-B-01`/`-02`, no rate or tax rule.
+        // For the reconciler only: `B` has no rule per row, just `BR-B-01`/`-02`.
         SplitPayment => (Groups::AtLeastOne, ZeroOrPositive, Derived),
     };
     CategoryProfile {
@@ -228,7 +228,7 @@ pub fn check_rate(inv: &Invoice, p: CategoryProfile, ctx: RateContext, f: &mut F
 /// identifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdentifierRule {
-    /// `S`, `Z`, `E`, `AF`, `AG`: BT-31, BT-32 **or** BT-63.
+    /// `S`, `Z`, `E`, `L`, `M`: BT-31, BT-32 **or** BT-63.
     SellerAny,
     /// `G`: BT-31 **or** BT-63 — the tax registration identifier is not enough
     /// for an export.
@@ -236,7 +236,7 @@ pub enum IdentifierRule {
     /// `AE`: the seller set **and** (BT-48 or BT-47) — the buyer accounts for
     /// the tax, so the buyer must be identified too.
     SellerAnyAndBuyer,
-    /// `IC`: (BT-31 or BT-63) **and** BT-48.
+    /// `K`: (BT-31 or BT-63) **and** BT-48.
     SellerVatAndBuyerVat,
     /// `O`: BT-31, BT-63 and BT-48 shall **not** be present at all.
     NoneAllowed,
@@ -1026,8 +1026,7 @@ mod tests {
             l.vat.category = crate::invoice::Code::new(cat);
         }
         edit(&mut inv);
-        let mut out = Vec::new();
-        (rule.eval)(&inv, &mut Findings::for_test(&mut out, rule));
+        let out = crate::validation::raised(rule, &inv);
         out.iter().map(|f| f.path.to_string()).collect()
     }
 
@@ -1141,8 +1140,7 @@ mod tests {
 
     #[test]
     fn the_ig_ip_spellings_are_the_rules_and_af_ag_are_gone() {
-        // CEN 1.3.17 names them as EN 16931-1 does; the old `BR-AF-*` /
-        // `BR-AG-*` spellings are not aliases.
+        // CEN's older `BR-AF-*` / `BR-AG-*` spellings are not aliases.
         let by = |q: &str| ALL.iter().find(|r| r.id.matches(q)).map(|r| r.id.as_str());
         assert_eq!(by("BR-IG-1"), Some("BR-IG-01"));
         assert_eq!(by("BR-IP-10"), Some("BR-IP-10"));

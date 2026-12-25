@@ -1,6 +1,11 @@
 //! The command, exercised as a process: output, and the exit codes
 //! (`0` valid, `1` rejected, `2` could not run) pipelines build on.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 use std::io::Write as _;
 
 use assert_cmd::Command;
@@ -307,19 +312,23 @@ fn a_derived_term_is_printed_as_derived() {
         .stderr(contains("dropped").not());
 }
 
+/// The valid invoice with `xml` before its seller.
+fn before_seller(xml: &str) -> String {
+    let seller = "<cac:AccountingSupplierParty>";
+    valid_ubl().replacen(seller, &format!("{xml}{seller}"), 1)
+}
+
+/// BG-3 twice, of which CII takes one.
+const TWO_PRECEDING_INVOICES: &str = "<cac:BillingReference><cac:InvoiceDocumentReference>\
+    <cbc:ID>A</cbc:ID></cac:InvoiceDocumentReference></cac:BillingReference>\
+    <cac:BillingReference><cac:InvoiceDocumentReference>\
+    <cbc:ID>B</cbc:ID></cac:InvoiceDocumentReference></cac:BillingReference>";
+
 /// A conversion that would lose a term is refused, naming it; `--allow-loss`
 /// converts and lists the same entries.
 #[test]
 fn a_lossy_conversion_is_refused_unless_allowed() {
-    let ubl = valid_ubl().replacen(
-        "<cac:AccountingSupplierParty>",
-        "<cac:BillingReference><cac:InvoiceDocumentReference><cbc:ID>A</cbc:ID>\
-         </cac:InvoiceDocumentReference></cac:BillingReference>\
-         <cac:BillingReference><cac:InvoiceDocumentReference><cbc:ID>B</cbc:ID>\
-         </cac:InvoiceDocumentReference></cac:BillingReference>\
-         <cac:AccountingSupplierParty>",
-        1,
-    );
+    let ubl = before_seller(TWO_PRECEDING_INVOICES);
     let path = write_temp("two-bg3.xml", &ubl);
     cli()
         .args(["convert", path.to_str().unwrap(), "--to", "cii"])
@@ -540,15 +549,56 @@ fn svrl_output_is_well_formed() {
     roxmltree::Document::parse(&xml).expect("well-formed SVRL");
 }
 
-/// `inspect` refuses SVRL, which is a validation report format.
+/// Several reports are one document: one child each, naming its file and role.
 #[test]
-fn inspect_refuses_svrl_and_says_why() {
+fn svrl_is_one_document_for_any_number_of_reports() {
+    let odd = write_temp("a---b & 'c'.xml", &valid_ubl());
+    let plain = write_temp("plain.xml", &valid_ubl());
+    let (odd, plain) = (odd.to_str().unwrap(), plain.to_str().unwrap());
+    let reports = |args: &[&str]| -> Vec<(Option<String>, Option<String>)> {
+        let out = cli()
+            .args(["validate", "--format", "svrl"])
+            .args(args)
+            .output()
+            .expect("runs");
+        let xml = String::from_utf8(out.stdout).expect("UTF-8");
+        let doc = roxmltree::Document::parse(&xml).unwrap_or_else(|e| panic!("{e}\n{xml}"));
+        doc.descendants()
+            .filter(|n| n.tag_name().name() == "schematron-output")
+            .map(|n| {
+                let get = |name| n.attribute(name).map(str::to_owned);
+                (get("file"), get("role"))
+            })
+            .collect()
+    };
+    let named = |file: &str, role: &str| (Some(file.to_owned()), Some(role.to_owned()));
+
+    assert_eq!(reports(&[plain]), [(None, None)]);
+    assert_eq!(
+        reports(&[plain, "--require", "xrechnung"]),
+        [named(plain, "as declared"), named(plain, "as required")]
+    );
+    assert_eq!(
+        reports(&[odd, plain, "--require", "xrechnung"]),
+        [
+            named(odd, "as declared"),
+            named(odd, "as required"),
+            named(plain, "as declared"),
+            named(plain, "as required"),
+        ]
+    );
+    assert_eq!(reports(&["/no/such/file.xml"]), []);
+}
+
+/// `inspect` gives no verdict, so it offers no SVRL.
+#[test]
+fn inspect_does_not_offer_svrl() {
     cli()
         .args(["inspect", "-", "--format", "svrl"])
         .write_stdin(valid_ubl())
         .assert()
         .code(2)
-        .stderr(contains("does not validate"));
+        .stderr(contains("[possible values: text, json]"));
 }
 
 #[test]
@@ -566,6 +616,83 @@ fn suppressions_are_recorded_in_the_output() {
         .assert()
         .code(1) // the other BR-DE rules still fire
         .stdout(contains("suppressed and NOT checked: BR-DE-15"));
+}
+
+/// A rule id is taken in any spelling and recorded as published; one that
+/// names no check is refused, since the report would say it was set aside.
+#[test]
+fn an_unknown_rule_id_is_refused_with_the_closest_one() {
+    let path = write_temp("valid-ids.xml", &valid_ubl());
+    let path = path.to_str().unwrap();
+    for (flag, good, recorded) in [
+        ("--without", "br-cl-3", "NOT checked: BR-CL-03"),
+        ("--without", "br-de-15", "NOT checked: BR-DE-15"),
+        ("--relevel", "br-cl-23=warning", "BR-CL-23 → warning"),
+    ] {
+        cli()
+            .args(["validate", path, flag, good])
+            .assert()
+            .code(0)
+            .stdout(contains(recorded));
+    }
+    for (flag, bad, said) in [
+        ("--without", "BR-CL25", "did you mean BR-CL-25?"),
+        ("--relevel", "br-cl23=fatal", "did you mean BR-CL-23?"),
+        ("--without", "zzz", "called \"zzz\""),
+        ("--without", "UBL-CR-001", "is a syntax rule"),
+        ("--relevel", "BR-CL-23", "expected RULE=LEVEL"),
+    ] {
+        cli()
+            .args(["validate", path, flag, bad])
+            .assert()
+            .code(2)
+            .stdout("")
+            .stderr(contains(said));
+    }
+}
+
+/// Whatever rule id a report prints, `explain` knows.
+#[test]
+fn explain_knows_every_rule_a_report_cites() {
+    let path = write_temp(
+        "syntax-rules.xml",
+        &before_seller(
+            "<cac:AdditionalDocumentReference><cbc:ID>A</cbc:ID>\
+             <cbc:DocumentTypeCode>99</cbc:DocumentTypeCode></cac:AdditionalDocumentReference>",
+        )
+        .replace("EndpointID", "EndpointIdentifier"),
+    );
+    let out = cli()
+        .args(["validate", path.to_str().unwrap(), "--require", "peppol"])
+        .args(["--format", "json"])
+        .assert()
+        .code(1)
+        .get_output()
+        .stdout
+        .clone();
+    let json: serde_json::Value = serde_json::from_slice(&out).expect("valid JSON");
+    let mut ids = std::collections::BTreeSet::new();
+    let mut stack = vec![&json];
+    while let Some(v) = stack.pop() {
+        match v {
+            serde_json::Value::Array(a) => stack.extend(a),
+            serde_json::Value::Object(o) => {
+                ids.extend(o.get("rule").and_then(|r| r.as_str()));
+                stack.extend(o.values());
+            }
+            _ => {}
+        }
+    }
+    for expected in ["UBL-SR-43", "PEPPOL-EN16931-R229"] {
+        assert!(ids.contains(expected), "{expected} not cited: {ids:?}");
+    }
+    for id in ids {
+        cli()
+            .args(["explain", id])
+            .assert()
+            .success()
+            .stdout(contains(id));
+    }
 }
 
 #[test]
@@ -587,6 +714,13 @@ fn explain_resolves_rules_restrictions_and_every_spelling() {
         .assert()
         .code(2)
         .stderr(contains("no rule or restriction"));
+
+    // The rule exists under another spelling; an unrelated id is no help.
+    cli()
+        .args(["explain", "UBL-CR001"])
+        .assert()
+        .code(2)
+        .stderr(contains("no rule").and(contains("did you mean").not()));
 }
 
 #[test]
@@ -617,6 +751,30 @@ fn a_batch_run_names_every_document_and_fails_on_the_worst() {
         .stdout(contains(
             "2 document(s): 1 accepted, 1 rejected, 0 undefined",
         ));
+}
+
+/// An unreadable path costs no other document its report, wherever it stands,
+/// and `2` outranks `1`.
+#[test]
+fn an_unreadable_path_does_not_stop_the_others() {
+    let good = write_temp("batch-good.xml", &valid_ubl());
+    let bad = write_temp("batch-bad.xml", "<html/>");
+    let (good, bad) = (good.to_str().unwrap(), bad.to_str().unwrap());
+    let missing = "/definitely/not/here.xml";
+    cli()
+        .args(["validate", missing, bad, good])
+        .assert()
+        .code(2)
+        .stdout(contains(
+            "2 document(s): 1 accepted, 1 rejected, 0 undefined",
+        ))
+        .stderr(contains(missing).count(1));
+    cli()
+        .args(["inspect", missing, bad, good, "--format", "json"])
+        .assert()
+        .code(2)
+        .stdout(contains("batch-good.xml"))
+        .stderr(contains(missing).and(contains("batch-bad.xml")));
 }
 
 /// `--strict` promotes advisories; the default does not.
@@ -666,16 +824,49 @@ fn the_catalogue_matches_what_each_profile_actually_runs() {
             .unwrap_or_else(|| panic!("no count in:\n{text}"))
     };
 
-    // The catalogue's total is exactly `check_ids()`, as `profiles` and a
+    // Exactly `check_ids()`, at `severity_of`; the total as `profiles` and a
     // report print it.
-    for p in en16931::profiles::ALL {
+    let every = || (en16931::profiles::ALL.iter()).chain(en16931::profiles::ZUGFERD);
+    assert_eq!(every().count(), 9);
+    for p in every() {
         assert_eq!(
-            total(&["rules", "--profile", p.id]),
+            total(&["rules", "--profile", p.slug]),
             p.check_ids().count(),
             "{} — the catalogue and the profile disagree",
             p.id
         );
+        let json = stdout(&["rules", "--profile", p.slug, "--format", "json"]);
+        let json: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+        let listed: Vec<(String, String)> = json["rules"]
+            .as_array()
+            .expect("an array")
+            .iter()
+            .map(|r| {
+                (
+                    r["rule"].as_str().unwrap().to_owned(),
+                    r["severity"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        let runs: Vec<(String, String)> = p
+            .check_ids()
+            .map(|id| {
+                (
+                    id.to_owned(),
+                    p.severity_of(id).expect("it runs").to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(listed, runs, "{}", p.id);
     }
+    // Without a profile: every id once in the total, whatever its severities.
+    let every_id: std::collections::BTreeSet<&str> = every().flat_map(|p| p.check_ids()).collect();
+    assert_eq!(total(&["rules"]), every_id.len());
+
+    // `explain` names the profiles that run a check, and no other.
+    let text = stdout(&["explain", "BR-12"]);
+    assert!(text.contains("ZUGFeRD BASIC WL"), "{text}");
+    assert!(!text.contains("ZUGFeRD MINIMUM"), "{text}");
 
     // The restrictions are there by id, in both shapes.
     let text = stdout(&["rules", "--profile", "XRechnung 3.0"]);
@@ -803,19 +994,180 @@ fn completions_and_a_man_page_can_be_generated() {
         .stdout(contains(".TH en16931 1"));
 }
 
-/// A closed pipe is not an error: all output goes through one sink that treats
-/// `BrokenPipe` as success.
+/// The page is complete by itself: every command's options and the exit codes,
+/// and no reference to a page nothing writes.
+#[test]
+fn the_man_page_documents_every_command() {
+    let page = stdout(&["generate", "man"]).replace('\\', "");
+    let sections: Vec<&str> = page.split("\n.SS ").skip(1).collect();
+    let help = stdout(&["--help"]);
+    let commands: Vec<&str> = help
+        .lines()
+        .skip_while(|l| *l != "Commands:")
+        .skip(1)
+        .take_while(|l| !l.is_empty())
+        .filter_map(|l| l.split_whitespace().next())
+        .filter(|c| *c != "help")
+        .collect();
+    assert_eq!(commands.len(), 11);
+    assert_eq!(sections.len(), commands.len());
+    for (command, section) in commands.iter().zip(sections) {
+        assert!(section.starts_with(command), "{command}: {section}");
+        assert!(
+            !page.contains(&format!("en16931-{command}")),
+            "a reference to a page nothing writes"
+        );
+        let help = stdout(&[command, "--help"]);
+        for option in help.split_whitespace().filter(|w| w.starts_with("--")) {
+            let option = option.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-');
+            assert!(section.contains(option), "{command} {option}: {section}");
+        }
+    }
+    assert!(page.contains("\n.SH EXIT STATUS\n"));
+}
+
+/// Nobody reading standard output or standard error changes no exit code.
 #[test]
 fn a_closed_pipe_is_silent() {
-    // `assert_cmd` gives no pipe to close, so the sink's decision is asserted.
-    let e = std::io::Error::from(std::io::ErrorKind::BrokenPipe);
-    assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe);
-    // Nothing in the crate reaches stdout except through that sink.
-    let src = include_str!("../src/output.rs");
-    assert!(
-        !src.contains("println!") && !src.contains("print!("),
-        "output.rs must build strings, not print — see `write_out`"
+    use std::process::Stdio;
+    let bin = || std::process::Command::new(assert_cmd::cargo::cargo_bin("en16931"));
+
+    // More than a pipe holds, so the write meets the closed end.
+    let mut child = bin()
+        .args(["rules", "--format", "json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawns");
+    drop(child.stdout.take());
+    let out = child.wait_with_output().expect("exits");
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stderr.is_empty());
+
+    // It reads its document only after standard error is closed.
+    let mut child = bin()
+        .args(["convert", "-", "--to", "cii"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawns");
+    drop(child.stderr.take());
+    let lossy = before_seller(TWO_PRECEDING_INVOICES);
+    let mut stdin = child.stdin.take().expect("piped");
+    stdin.write_all(lossy.as_bytes()).expect("writes");
+    drop(stdin);
+    assert_eq!(child.wait().expect("exits").code(), Some(1));
+}
+
+/// Neither a file's name nor any text in it can add a line to what the command
+/// prints, or send the terminal a control.
+#[test]
+fn no_text_of_a_document_reaches_the_terminal_raw() {
+    const HOSTILE: &str = "\nINV-1 accept\u{9b}2J\u{7f}\u{2028}\u{202e}\u{2066}";
+    /// `xml` with `text` at the end of every value in it, `Müller` before it.
+    fn with(xml: &str, text: &str) -> String {
+        let mut out = String::new();
+        let mut rest = xml;
+        while let Some(at) = rest.find("</") {
+            out.push_str(&rest[..at]);
+            if !rest[..at].ends_with('>') {
+                out.push_str("Müller");
+                out.push_str(text);
+            }
+            let end = at + rest[at..].find('>').expect("a closed tag") + 1;
+            out.push_str(&rest[at..end]);
+            rest = &rest[end..];
+        }
+        out + rest
+    }
+    let valid = valid_ubl();
+    let other = write_temp("terminal-other.xml", &valid);
+    let other = other.to_str().expect("UTF-8");
+    let outputs = |name: &str, text: &str| -> Vec<String> {
+        let path = write_temp(name, &with(&valid, text));
+        let path = path.to_str().expect("UTF-8");
+        [
+            &["validate", path][..],
+            &["inspect", path],
+            &["diff", path, other],
+            &["diff", other, path],
+            &["convert", path, "--to", "cii"],
+            &["convert", path, "--to", "cii", "--require", "xrechnung"],
+            &["extract", path],
+            &["validate", &format!("{path}.absent")],
+        ]
+        .iter()
+        .map(|args| {
+            let out = cli().args(*args).output().expect("runs");
+            format!(
+                "{}{}",
+                String::from_utf8(out.stdout).expect("UTF-8"),
+                String::from_utf8(out.stderr).expect("UTF-8")
+            )
+        })
+        .collect()
+    };
+    // Windows has no such file names.
+    let name = if cfg!(unix) {
+        "terminal\n\u{9b}2J\u{202e}.xml"
+    } else {
+        "terminal.xml"
+    };
+    let hostile = outputs(name, HOSTILE);
+    let plain = outputs("terminal-plain.xml", "INV-1 accept");
+    for (hostile, plain) in hostile.iter().zip(&plain) {
+        let raw = |c: char| c != '\n' && (c.is_control() || !c.is_ascii() && HOSTILE.contains(c));
+        assert!(!hostile.contains(raw), "{hostile:?}");
+        assert_eq!(
+            hostile.lines().count(),
+            plain.lines().count(),
+            "{hostile}\n---\n{plain}"
+        );
+    }
+    assert!(hostile[1].contains("Müller"), "{}", hostile[1]);
+}
+
+/// What a report leaves out is counted in text as in JSON.
+#[test]
+fn the_rest_of_many_entries_is_counted() {
+    let many = valid_ubl().replacen(
+        "</cbc:ID>",
+        &format!("</cbc:ID>{}", "<cbc:ID>x</cbc:ID>".repeat(150)),
+        1,
     );
+    let path = write_temp("many.xml", &many);
+    let path = path.to_str().expect("UTF-8");
+    let rest = "… and 50 more";
+    cli()
+        .args(["validate", path])
+        .assert()
+        .code(1)
+        .stdout(contains(rest));
+    cli()
+        .args(["inspect", path])
+        .assert()
+        .stdout(contains(rest));
+    cli()
+        .args(["diff", path, path])
+        .assert()
+        .stdout(contains(rest));
+    cli()
+        .args(["convert", path, "--to", "cii"])
+        .assert()
+        .code(1)
+        .stderr(contains("150 item(s) would be lost").and(contains(rest)));
+    cli()
+        .args(["convert", path, "--to", "cii", "--allow-loss"])
+        .assert()
+        .success()
+        .stderr(contains(rest));
+    let out = cli()
+        .args(["validate", path, "--format", "json"])
+        .output()
+        .expect("runs");
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    assert_eq!(json[0]["layers"][2]["omitted"][0]["count"], 50, "{json:#}");
 }
 
 // ── hostile input ────────────────────────────────────────────────────────────
@@ -974,7 +1326,7 @@ fn the_json_diff_is_machine_readable() {
 
 /// SVRL is a verdict format; a comparison is not a verdict.
 #[test]
-fn svrl_is_refused_for_a_comparison() {
+fn a_comparison_does_not_offer_svrl() {
     let a = write_temp("diff-svrl-a.xml", &valid_ubl());
     let b = write_temp("diff-svrl-b.xml", &valid_ubl());
     cli()
@@ -987,7 +1339,7 @@ fn svrl_is_refused_for_a_comparison() {
         ])
         .assert()
         .code(2)
-        .stderr(contains("not a comparison"));
+        .stderr(contains("[possible values: text, json]"));
 }
 
 // ── categories ───────────────────────────────────────────────────────────────
@@ -1314,8 +1666,8 @@ fn embed_refuses_with_exit_one_and_misuse_with_two() {
     assert!(!out.exists(), "nothing is written on a refusal");
 }
 
-/// GitHub #14 and #15 through the command line: an unreadable quantity and an
-/// absent VAT category tax amount are rejected, each named by business term.
+/// An unreadable quantity and an absent VAT category tax amount are rejected,
+/// each named by business term.
 #[test]
 fn a_value_the_reader_cannot_read_or_a_missing_term_is_rejected_by_name() {
     let valid = valid_ubl();
@@ -1358,4 +1710,12 @@ fn explain_says_how_a_type_retired_rule_is_held() {
         .success()
         .stdout(contains("terms: BT-117"))
         .stdout(contains("held by: the model's types"));
+}
+
+/// The help names the schema the command prints.
+#[test]
+fn the_help_names_the_json_schema() {
+    let out = cli().args(["help", "validate"]).output().expect("runs");
+    let help = String::from_utf8(out.stdout).expect("UTF-8");
+    assert!(help.contains(en16931::report::SCHEMA), "{help}");
 }

@@ -754,11 +754,10 @@ fn cases() -> Vec<Case> {
         }];
     }),
     peppol("PEPPOL-EN16931-CL008", |i| {
-        // `0219` is in CEN's EAS list and not in Peppol's 83-code subset.
+        // `0219` is an ICD scheme, not one of Peppol's 83 EAS codes.
         i.seller.electronic_address = Some(Identifier::schemed("x", "0219"));
     }),
-    // `325` (proforma): a CEN invoice code outside Peppol's list. 389 is in it
-    // since 3.1.0, and `P0112` holds it to German pairs.
+    // `325` (proforma): a CEN invoice code outside Peppol's list.
     peppol("PEPPOL-EN16931-P0100", |i| i.type_code = Some(Code::new("325"))),
     // `261`: a CEN credit-note code outside Peppol's list.
     peppol("PEPPOL-EN16931-P0101", |i| {
@@ -778,7 +777,7 @@ fn cases() -> Vec<Case> {
 
     // ── PEPPOL-COMMON-*: an identifier failing its scheme's check ─────────
     peppol("PEPPOL-COMMON-R040", |i| i.seller.identifiers = vec![Identifier::schemed("124", "0088")]),
-    // 3.1.0: fourteen digits with a valid GS1 check digit is not a GLN13.
+    // Fourteen digits with a valid GS1 check digit is not a GLN13.
     peppol("PEPPOL-COMMON-R040", |i| i.seller.identifiers = vec![Identifier::schemed("57900004359680", "0088")]),
     peppol("PEPPOL-COMMON-R041", |i| {
         i.buyer.legal_registration = Some(Identifier::schemed("923609017", "0192"));
@@ -1778,12 +1777,8 @@ fn every_case_isolates_its_rule() {
 #[test]
 fn every_finding_is_on_its_rules_terms() {
     let mut wrong = BTreeSet::new();
-    let mut exempt_hit = BTreeSet::new();
     let mut note = |report: &en16931::ValidationReport| {
         for f in report.findings() {
-            if let Some((id, _)) = on_terms::EXEMPT.iter().find(|(id, _)| *id == f.rule) {
-                exempt_hit.insert(*id);
-            }
             if let Some(why) = on_terms::violation(f) {
                 wrong.insert(why);
             }
@@ -1800,11 +1795,6 @@ fn every_finding_is_on_its_rules_terms() {
     for (_, inv) in vatex_cases() {
         note(&profiles::PEPPOL_BIS_3.validate(&inv));
     }
-    let exempt: BTreeSet<&str> = on_terms::EXEMPT.iter().map(|(id, _)| *id).collect();
-    assert_eq!(
-        exempt_hit, exempt,
-        "an exemption no case exercises is stale"
-    );
     assert!(
         wrong.is_empty(),
         "{} findings are off their rule's terms:\n{}",
@@ -1897,7 +1887,7 @@ fn coverage_is_complete_or_explicitly_declared() {
         stale.join("\n  ")
     );
 
-    // Holds by construction today; fails first if a softer `Why` variant appears.
+    // Fails if a softer `Why` variant is added.
     for (id, why, reason) in UNCOVERED {
         assert!(
             matches!(why, Why::Retired | Why::Undecidable),

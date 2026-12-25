@@ -1,8 +1,13 @@
 #![cfg(feature = "ubl")]
 
-//! The interchange shape and SVRL of every layer (`en16931-report/4`): a
+//! The interchange shape and SVRL of every layer (`en16931-report/5`): a
 //! received document's report as [`en16931::report::Report`], with the four
 //! layers, identity, declaration and recommendation; SVRL carries the same layers.
+
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
 
 use en16931::report::SCHEMA;
 use en16931_formats::{Policy, Recommendation, receive};
@@ -25,7 +30,7 @@ fn a_received_document_carries_its_layers() {
     let out = got.to_interchange();
 
     assert_eq!(out.schema, SCHEMA);
-    assert_eq!(SCHEMA, "en16931-report/4");
+    assert_eq!(SCHEMA, "en16931-report/5");
     assert!(!out.valid);
     assert_eq!(out.recommendation.as_deref(), Some("reject"));
     assert_eq!(out.reasons, got.reasons);

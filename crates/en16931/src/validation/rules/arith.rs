@@ -149,11 +149,10 @@ pub(crate) fn exact_sum(amounts: impl IntoIterator<Item = InvoiceAmount>) -> Dec
 
 /// `a × b` against `c × d`, exactly.
 ///
-/// For the rules that compare within a slack: a quotient bounded by a slack is
-/// a product compared with a product (`q × p ÷ b ≤ u` is `q × p ≤ u × b` for a
-/// positive `b`), so no product is rounded and nothing overflows. Each product
-/// is taken in 512 bits: two 96-bit mantissas and a scale difference of at most
-/// 56 places (`10⁵⁶ < 2¹⁸⁷`) need 379.
+/// For the rules that compare within a slack: `q × p ÷ b ≤ u` is
+/// `q × p ≤ u × b` for a positive `b`. Each product is taken in 512 bits: two
+/// 96-bit mantissas and a scale difference of at most 56 places
+/// (`10⁵⁶ < 2¹⁸⁷`) need 379, so nothing is rounded and nothing overflows.
 ///
 /// Held to an independent 256-bit oracle by `arith_oracle`.
 pub(crate) fn cmp_products(a: Decimal, b: Decimal, c: Decimal, d: Decimal) -> Ordering {

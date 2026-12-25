@@ -9,4 +9,8 @@ doc-valid-idents = ["ZUGFeRD", "KoSIT", "OpenPeppol", "PDF/A", "XRechnung", "UN/
 disallowed-methods = [
     { path = "std::time::SystemTime::now", reason = "libraries do not read the clock; take the time as input" },
     { path = "std::time::Instant::now", reason = "libraries do not read the clock; take the time as input" },
+    # The guard refuses nesting the readers' stack cannot hold and attributes the
+    # parser takes minutes over. Tools and tests on their own input allow it.
+    { path = "roxmltree::Document::parse", reason = "hostile XML goes through en16931-formats' guarded `xml::parse`" },
+    { path = "roxmltree::Document::parse_with_options", reason = "hostile XML goes through en16931-formats' guarded `xml::parse`" },
 ]

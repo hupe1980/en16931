@@ -1,10 +1,46 @@
 {% extends "base.html" %}
+{% block structured_data %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "name": "{{ config.title }}",
+      "url": "{{ config.base_url | safe }}/",
+      "description": {{ config.description | json_encode | safe }},
+      "inLanguage": "{{ config.default_language }}"
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "name": "en16931",
+      "description": {{ config.description | json_encode | safe }},
+      "codeRepository": "{{ config.extra.repo }}",
+      "programmingLanguage": "Rust",
+      "license": ["https://spdx.org/licenses/MIT.html", "https://spdx.org/licenses/Apache-2.0.html"],
+      "url": "{{ config.base_url | safe }}/",
+      "author": { "@type": "Person", "name": "{{ config.author }}", "url": "https://github.com/{{ config.author }}" },
+      "keywords": "EN 16931, e-invoicing, XRechnung, Peppol, ZUGFeRD, Factur-X, UBL, UN/CEFACT CII, Rust"
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {%- for f in section.extra.faq %}
+        { "@type": "Question", "name": {{ f.q | json_encode | safe }},
+          "acceptedAnswer": { "@type": "Answer", "text": {{ f.a | replace(from="`", to="") | json_encode | safe }} } }{% if not loop.last %},{% endif %}
+        {%- endfor %}
+      ]
+    }
+  ]
+}
+</script>
+{% endblock structured_data %}
 {% block content %}
 
 <section class="hero">
   <div class="wrap">
     <p class="eyebrow">EN 16931 · XRechnung · Peppol BIS 3.0 · ZUGFeRD / Factur-X</p>
-    <h1>The European e-invoice,<br>as Rust types.</h1>
+    <h1>EN 16931 e-invoicing in&nbsp;Rust</h1>
     <p class="lede">{{ section.extra.lede }}</p>
     <div class="cta">
       <a class="button primary" href="{{ get_url(path='@/docs/getting-started.md') | safe }}">Get started</a>
@@ -34,7 +70,7 @@
 </section>
 
 <section class="wrap band faq">
-  <h2>Questions</h2>
+  <h2>Frequently asked questions</h2>
   {% for f in section.extra.faq %}
   <h3>{{ f.q }}</h3>
   <p>{{ f.a | markdown(inline=true) | safe }}</p>

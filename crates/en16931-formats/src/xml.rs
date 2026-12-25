@@ -16,7 +16,7 @@
 use core::fmt::Write as _;
 use std::borrow::Cow;
 
-use crate::report::{Entry, Kind};
+use crate::report::{Collector, Entries, Entry, Kind};
 
 // ── Decoding ──────────────────────────────────────────────────────────────────
 
@@ -95,13 +95,21 @@ fn declared_encoding(text: &str) -> Option<&str> {
 
 // ── Parsing ───────────────────────────────────────────────────────────────────
 
-/// Parse, refusing nesting past [`MAX_DEPTH`] before the parser recurses.
+/// Parse, refusing nesting past [`MAX_DEPTH`] and tags past [`MAX_ATTRIBUTES`]
+/// first. The only call of the parser: an XMP packet is as hostile as an invoice.
+#[expect(clippy::disallowed_methods, reason = "the guarded parse")]
 pub(crate) fn parse(text: &str) -> Result<roxmltree::Document<'_>, crate::Error> {
-    let depth = max_depth(text);
-    if depth > MAX_DEPTH {
+    let shape = shape(text);
+    if shape.depth > MAX_DEPTH {
         return Err(crate::Error::TooDeep {
-            depth,
+            depth: shape.depth,
             limit: MAX_DEPTH,
+        });
+    }
+    if shape.attributes > MAX_ATTRIBUTES {
+        return Err(crate::Error::TooManyAttributes {
+            count: shape.attributes,
+            limit: MAX_ATTRIBUTES,
         });
     }
     roxmltree::Document::parse(text).map_err(|e| {
@@ -125,9 +133,19 @@ pub(crate) fn parse(text: &str) -> Result<roxmltree::Document<'_>, crate::Error>
 /// A parsed element.
 pub(crate) type Node<'a, 'i> = roxmltree::Node<'a, 'i>;
 
-/// Local name, namespace-independent.
+/// The longest local name kept whole, in bytes. No element of either syntax has
+/// one as long, so a longer one matches nothing and is only reported: cut, or
+/// one name repeated in the path of every entry below it would multiply.
+const MAX_NAME: usize = 64;
+
+/// Local name, namespace-independent, cut at [`MAX_NAME`].
 pub(crate) fn name<'i>(n: Node<'_, 'i>) -> &'i str {
-    n.tag_name().name()
+    let name = n.tag_name().name();
+    let mut end = name.len().min(MAX_NAME);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    &name[..end]
 }
 
 /// Direct element children.
@@ -156,14 +174,71 @@ pub(crate) fn raw_text(n: Node<'_, '_>) -> Option<String> {
 ///
 /// An empty or whitespace-only element is an absent term, in both syntaxes.
 pub(crate) fn text(n: Node<'_, '_>) -> Option<String> {
-    raw_text(n)
-        .map(|t| t.trim().to_owned())
-        .filter(|t| !t.is_empty())
+    let mut parts = n.children().filter(Node::is_text);
+    let first = parts.next()?.text().unwrap_or_default();
+    let whole = if parts.next().is_none() {
+        Cow::Borrowed(first)
+    } else {
+        Cow::Owned(raw_text(n)?)
+    };
+    let trimmed = whole.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 /// [`text`] of the first child named `want`.
 pub(crate) fn child_text(n: Node<'_, '_>, want: &str) -> Option<String> {
     kid(n, want).and_then(text)
+}
+
+/// The text of `n`, or of the one element it wraps (`udt:Indicator`).
+pub(crate) fn wrapped_text(n: Node<'_, '_>) -> Option<String> {
+    let mut at = n;
+    loop {
+        let mut inside = kids(at);
+        match (inside.next(), inside.next()) {
+            (None, _) => return text(at),
+            (Some(only), None) => at = only,
+            _ => return None,
+        }
+    }
+}
+
+/// Reads `leaf` into `slot`, which holds one value: the first is kept, and a
+/// further one is an entry.
+pub(crate) fn keep<'a, 'i, T>(
+    entries: &mut Collector,
+    slot: &mut Option<T>,
+    leaf: Option<Node<'a, 'i>>,
+    term: Term<'_>,
+    read: impl FnOnce(Node<'a, 'i>) -> Option<T>,
+) {
+    let Some(leaf) = leaf else { return };
+    if slot.is_none() {
+        *slot = read(leaf);
+    } else if text(leaf).is_some() {
+        entries.push(further(leaf, term));
+    }
+}
+
+/// The entry for a value after the first of a term the model holds once.
+pub(crate) fn further(leaf: Node<'_, '_>, term: Term<'_>) -> Entry {
+    let mut e = Entry::new(
+        Kind::Unmapped,
+        path_of(leaf),
+        "a further occurrence of a term the model holds once; the first is read, this one is not",
+    )
+    .term(term.to_string());
+    e.value = text(leaf);
+    e
+}
+
+/// [`further`] of each of `terms` the group `n` gives a value.
+pub(crate) fn further_group(entries: &mut Collector, n: Node<'_, '_>, terms: &[(&str, Term<'_>)]) {
+    for (want, term) in terms {
+        if let Some(leaf) = kid(n, want).filter(|l| text(*l).is_some()) {
+            entries.push(further(leaf, *term));
+        }
+    }
 }
 
 /// `text` as a [`rust_decimal::Decimal`] when it is an `xs:decimal` a decimal
@@ -180,7 +255,7 @@ pub(crate) fn xs_decimal(text: &str) -> Result<rust_decimal::Decimal, String> {
 }
 
 /// A business-term path, `BG-23[0]` + `BT-117`, formatted only when an entry
-/// is recorded (eager formatting at every field read cost ~10 % read time).
+/// is recorded: eager formatting at every field read is measurable.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Term<'a> {
     group: &'a str,
@@ -433,17 +508,40 @@ pub(crate) fn duplicates<'a, 'i>(
     // A node two rows report keeps the stricter reading: fatal before warning.
     found.sort_by_key(|d| (d.node.range().start, d.warning));
     found.dedup_by_key(|d| d.node.id());
-    // Outermost only: a duplicated group's own duplicates go with it.
-    let mut out: Vec<Duplicate<'a, 'i>> = Vec::new();
-    for d in found {
-        if !out
-            .iter()
-            .any(|o| d.node.ancestors().any(|a| a.id() == o.node.id()))
-        {
-            out.push(d);
+    // Outermost only: a duplicated group's own duplicates go with it. Elements
+    // nest, so in document order one lies in an earlier duplicate exactly when it
+    // starts before the end of the last one kept.
+    let mut end = 0;
+    found.retain(|d| {
+        let range = d.node.range();
+        let outermost = range.start >= end;
+        if outermost {
+            end = range.end;
         }
+        outermost
+    });
+    (found, absent)
+}
+
+/// The nodes `steps` reach from `n`.
+fn select<'a, 'i>(n: Node<'a, 'i>, steps: &[Step], out: &mut Vec<Node<'a, 'i>>) {
+    let Some((step, rest)) = steps.split_first() else {
+        out.push(n);
+        return;
+    };
+    let mut take = |c: Node<'a, 'i>| {
+        if name(c) == step.name && step.predicate.as_ref().is_none_or(|p| p.holds(c)) {
+            select(c, rest, out);
+        }
+    };
+    if step.descend {
+        n.descendants()
+            .skip(1)
+            .filter(Node::is_element)
+            .for_each(take);
+    } else {
+        kids(n).for_each(&mut take);
     }
-    (out, absent)
 }
 
 fn walk<'a, 'i>(
@@ -455,6 +553,9 @@ fn walk<'a, 'i>(
 ) {
     stack.push(name(n));
     if let Some(rows) = once.by_context.get(name(n)) {
+        // A run of one name is one to compare: a thousand lines are one name.
+        let mut names: Vec<&str> = kids(n).map(name).collect();
+        names.dedup();
         for &i in rows {
             let row = &once.rows[i];
             let matches = if row.anchored {
@@ -465,21 +566,13 @@ fn walk<'a, 'i>(
             if !matches || row.when.as_ref().is_some_and(|p| !p.holds(n)) {
                 continue;
             }
-            let mut nodes = vec![n];
-            for step in &row.steps {
-                let mut next = Vec::new();
-                for x in nodes {
-                    let candidates: Box<dyn Iterator<Item = Node<'a, 'i>>> = if step.descend {
-                        Box::new(x.descendants().skip(1).filter(Node::is_element))
-                    } else {
-                        Box::new(kids(x))
-                    };
-                    next.extend(candidates.filter(|c| {
-                        name(*c) == step.name && step.predicate.as_ref().is_none_or(|p| p.holds(*c))
-                    }));
-                }
-                nodes = next;
+            // Most rows name a child that is not here.
+            let elsewhere = |s: &Step| !s.descend && !names.contains(&s.name);
+            if !row.required && row.steps.first().is_some_and(elsewhere) {
+                continue;
             }
+            let mut nodes = Vec::new();
+            select(n, &row.steps, &mut nodes);
             if row.required
                 && nodes.is_empty()
                 && let Some(last) = row.steps.last()
@@ -560,7 +653,45 @@ pub(crate) fn duplicate_entry(d: &Duplicate<'_, '_>, schema: &str) -> Entry {
 
 /// Peppol's `R008`: no child element, and nothing but white space.
 pub(crate) fn is_empty(n: Node<'_, '_>) -> bool {
-    kids(n).next().is_none() && text(n).is_none()
+    n.children()
+        .all(|c| !c.is_element() && (!c.is_text() || c.text().is_none_or(|t| t.trim().is_empty())))
+}
+
+/// `of type code 916`, or that there is none.
+pub(crate) fn of_type(code: Option<&str>) -> String {
+    code.map_or_else(
+        || "without a type code".to_owned(),
+        |c| format!("of type code {}", cut(c)),
+    )
+}
+
+/// The entry for a line's document reference that is not the invoiced object
+/// (BT-128); `id` and `code` name the elements of its identifier and type.
+pub(crate) fn other_line_document(n: Node<'_, '_>, id: &str, code: &str, group: &str) -> Entry {
+    let parent = n.parent_element().map_or("", |p| name(p));
+    let mut e = Entry::new(
+        Kind::Unmapped,
+        format!("{parent}/{}", name(n)),
+        format!(
+            "a line-level document reference {}, where BT-128 is type code 130; not read",
+            of_type(child_text(n, code).as_deref())
+        ),
+    )
+    .term(format!("{group}/BT-128"));
+    e.value = child_text(n, id);
+    e
+}
+
+/// The entry for the payment means `n`, the document's `index`th, whose credit
+/// transfer has no account. The model has no BG-17 for it, so the path carries
+/// its position.
+pub(crate) fn no_account(n: Node<'_, '_>, index: usize) -> Entry {
+    Entry::new(
+        Kind::Schema,
+        format!("{}[{}]", path_of(n), index + 1),
+        "a credit transfer without an account identifier (BT-84)",
+    )
+    .term("BG-16")
 }
 
 /// The categories (BT-118) whose unused breakdown CEN's UBL assertion of
@@ -588,8 +719,7 @@ pub(crate) fn leaves_out(
         && b.tax_amount == en16931::InvoiceAmount::ZERO
 }
 
-/// The entry for a breakdown a writer left out ([`leaves_out`]).
-/// A term the standard gives the seller alone (BT-32, BT-33), found on another
+/// The entry for a term the standard gives the seller alone (BT-32, BT-33), found on another
 /// party and not read.
 pub(crate) fn sellers_only(n: Node<'_, '_>, term: &str, value: Option<String>) -> Entry {
     let e = Entry::new(
@@ -617,6 +747,66 @@ pub(crate) fn not_the_buyers(path: &str, term: &str, value: Option<&String>) -> 
     )
 }
 
+/// BT-111 and its currency, or the entry for one the syntax cannot carry. Both
+/// tell BT-111 from BT-110 by currency, so where BT-6 is BT-5 the element of
+/// BT-110, `written`, is both.
+pub(crate) fn accounting_vat_total<'a>(
+    inv: &'a en16931::Invoice,
+    written: Option<en16931::InvoiceAmount>,
+    path: &str,
+) -> Option<Result<(&'a str, en16931::InvoiceAmount), Entry>> {
+    let total = inv.totals.vat_total_accounting?;
+    let currency = inv
+        .vat_accounting_currency
+        .as_ref()
+        .map(en16931::invoice::Code::as_str);
+    let same = inv.currency.as_ref().map(en16931::invoice::Code::as_str) == currency;
+    match (currency, written) {
+        (Some(_), Some(t)) if same && t == total => None,
+        (Some(c), t) if !same || t.is_none() => Some(Ok((c, total))),
+        _ => Some(Err(dropped_without(
+            path,
+            "BG-22/BT-111",
+            total.to_string(),
+            "a BT-6 other than BT-5",
+        ))),
+    }
+}
+
+/// The entry for what a writer leaves out because the term it hangs on is absent.
+pub(crate) fn dropped_without(
+    path: &str,
+    term: impl Into<String>,
+    value: impl Into<String>,
+    needs: &str,
+) -> Entry {
+    Entry::new(
+        Kind::Dropped,
+        path,
+        format!("this syntax carries it only beside {needs}, which is absent"),
+    )
+    .term(term)
+    .value(value)
+}
+
+/// The entry for a scheme version on any identifier but BT-158, the one term EN
+/// 16931 gives one.
+pub(crate) fn scheme_version_entry(
+    path: &str,
+    term: &str,
+    id: &en16931::Identifier,
+) -> Option<Entry> {
+    Some(
+        Entry::new(
+            Kind::Dropped,
+            format!("{path}/@schemeVersionID"),
+            "EN 16931 has a scheme version for BT-158 alone",
+        )
+        .term(term)
+        .value(id.scheme_version()?),
+    )
+}
+
 /// The line hierarchy of ZUGFeRD EXTENDED, which this crate reads and checks but
 /// does not write.
 pub(crate) fn hierarchy_entry(inv: &en16931::Invoice, path: &'static str) -> Option<Entry> {
@@ -632,6 +822,7 @@ pub(crate) fn hierarchy_entry(inv: &en16931::Invoice, path: &'static str) -> Opt
     })
 }
 
+/// The entry for a breakdown a writer left out ([`leaves_out`]).
 pub(crate) fn left_out_entry(path: &str, i: usize) -> Entry {
     Entry::new(
         Kind::Dropped,
@@ -640,25 +831,6 @@ pub(crate) fn left_out_entry(path: &str, i: usize) -> Entry {
          rejects it in this syntax",
     )
     .term(format!("BG-23[{i}]"))
-}
-
-/// Add the breaches of `rules` that no fatal entry already names: one fault, one
-/// entry. Paths are compared by their last two segments, the reader's own form.
-pub(crate) fn extend_unsaid(entries: &mut Vec<Entry>, rules: Vec<Entry>) {
-    if rules.is_empty() {
-        return;
-    }
-    let tail = |path: &str| {
-        let path = path.split_once("/@").map_or(path, |(element, _)| element);
-        let cut = path.rmatch_indices('/').nth(1).map_or(0, |(i, _)| i + 1);
-        path[cut..].to_owned()
-    };
-    let said: std::collections::HashSet<String> = entries
-        .iter()
-        .filter(|e| e.level() == en16931::Severity::Fatal)
-        .map(|e| tail(&e.path))
-        .collect();
-    entries.extend(rules.into_iter().filter(|e| !said.contains(&tail(&e.path))));
 }
 
 /// Who publishes a single-occurrence rule.
@@ -684,16 +856,24 @@ pub(crate) fn absent_entry(a: &Absent<'_, '_>) -> Entry {
     .rule(a.rule)
 }
 
-// ── Depth guard ───────────────────────────────────────────────────────────────
+// ── Guard ─────────────────────────────────────────────────────────────────────
 
 /// The deepest element nesting either reader will accept.
 ///
-/// A security limit: the parser recurses per level and a stack overflow aborts
+/// A security limit: the readers recurse per level and a stack overflow aborts
 /// the process, so deeper documents are refused by a linear byte scan before
 /// parsing. Real UBL and CII instances nest about a dozen deep
-/// (`tests/corpus.rs` checks the reference corpus); a debug build uses about
-/// 16 KB of stack per level, so 64 fits a 2 MB worker-thread stack.
+/// (`tests/corpus.rs` checks the reference corpus); a debug build uses up to
+/// 4 KB of stack per level, so 64 fits a 2 MB worker-thread stack many times.
 pub const MAX_DEPTH: usize = 64;
+
+/// The most attributes, namespace declarations included, either reader will
+/// accept on one element; and the most namespaces it will accept in scope.
+///
+/// A security limit: the parser compares the attributes of an element pairwise,
+/// and copies the namespaces in scope for every element that declares one. Real
+/// documents have a few dozen at most (`tests/corpus.rs` checks the reference corpus).
+pub const MAX_ATTRIBUTES: usize = 256;
 
 /// The bounds on [`MAX_DEPTH`], checked at compile time.
 const _: () = {
@@ -703,18 +883,31 @@ const _: () = {
     );
     assert!(
         MAX_DEPTH <= 100,
-        "the parser overflows a 2 MB worker-thread stack around 125 levels"
+        "a limit this high is not one: nothing real is deeper, and stack is spent per level"
     );
 };
 
-/// The deepest element nesting in `xml`, without parsing it.
+/// What [`parse`] guards against, measured without parsing.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Shape {
+    /// The deepest element nesting.
+    depth: usize,
+    /// The most attributes on one element, or namespaces declared on one and its
+    /// ancestors.
+    attributes: usize,
+}
+
+/// The [`Shape`] of `xml`.
 ///
 /// A scanner, so it answers before anything recurses. It must never
 /// over-report: comments, CDATA, processing instructions and quoted attribute
 /// values are skipped.
-pub(crate) fn max_depth(xml: &str) -> usize {
+fn shape(xml: &str) -> Shape {
     let b = xml.as_bytes();
-    let (mut i, mut depth, mut max) = (0usize, 0usize, 0usize);
+    let mut max = Shape::default();
+    // Per open element, the namespaces it and its ancestors declare.
+    let mut open: Vec<usize> = Vec::new();
+    let mut i = 0usize;
     let after = |from: usize, needle: &[u8]| -> usize {
         b[from..]
             .windows(needle.len())
@@ -738,41 +931,80 @@ pub(crate) fn max_depth(xml: &str) -> usize {
             // billion laughs); skipped here so the count stays right.
             i = after(i + 2, b">");
         } else if rest.starts_with(b"/") {
-            depth = depth.saturating_sub(1);
+            open.pop();
             i = after(i + 2, b">");
         } else {
             // A start tag. `>` inside a quoted attribute value is legal, so the
             // end of the tag is found with the quoting respected.
-            let (end, self_closing) = end_of_tag(b, i + 1);
-            if !self_closing {
-                depth += 1;
-                max = max.max(depth);
+            let tag = start_tag(b, i + 1);
+            let namespaces = open.last().copied().unwrap_or(0) + tag.namespaces;
+            max.attributes = max.attributes.max(tag.attributes).max(namespaces);
+            if !tag.self_closing {
+                open.push(namespaces);
+                max.depth = max.depth.max(open.len());
             }
-            i = end;
+            i = tag.end;
         }
     }
     max
 }
 
-/// `(index just past `>`, whether the tag closed itself)`.
-fn end_of_tag(b: &[u8], mut i: usize) -> (usize, bool) {
+struct StartTag {
+    /// Just past the `>`.
+    end: usize,
+    self_closing: bool,
+    attributes: usize,
+    /// Those of the attributes that declare a namespace.
+    namespaces: usize,
+}
+
+/// Scan the start tag whose name begins at `i`.
+fn start_tag(b: &[u8], mut i: usize) -> StartTag {
+    let mut tag = StartTag {
+        end: b.len(),
+        self_closing: false,
+        attributes: 0,
+        namespaces: 0,
+    };
     let mut quote = None::<u8>;
     let mut last = b'<';
+    // Where the latest name begins; one `=` outside quotes follows each
+    // attribute's.
+    let mut name = i;
     while i < b.len() {
         let c = b[i];
         if let Some(q) = quote {
             if c == q {
                 quote = None;
             }
-        } else if c == b'"' || c == b'\'' {
-            quote = Some(c);
-        } else if c == b'>' {
-            return (i + 1, last == b'/');
+        } else {
+            match c {
+                b'"' | b'\'' => quote = Some(c),
+                b'>' => {
+                    tag.end = i + 1;
+                    tag.self_closing = last == b'/';
+                    break;
+                }
+                b'=' => {
+                    tag.attributes += 1;
+                    let declares = b[name..i].strip_prefix(b"xmlns").is_some_and(|rest| {
+                        rest.first()
+                            .is_none_or(|c| *c == b':' || c.is_ascii_whitespace())
+                    });
+                    tag.namespaces += usize::from(declares);
+                }
+                _ if !c.is_ascii_whitespace()
+                    && (last.is_ascii_whitespace() || matches!(last, b'"' | b'\'')) =>
+                {
+                    name = i;
+                }
+                _ => {}
+            }
         }
         last = c;
         i += 1;
     }
-    (b.len(), false)
+    tag
 }
 
 /// How a syntax answers the serialiser's two questions.
@@ -788,8 +1020,8 @@ pub(crate) struct Rules {
 /// An element under construction.
 #[derive(Clone)]
 pub(crate) struct XNode {
-    name: String,
-    attrs: Vec<(String, String)>,
+    name: &'static str,
+    attrs: Vec<(&'static str, String)>,
     text: Option<String>,
     children: Vec<XNode>,
     /// The business term the writer emitted this element for, when it said —
@@ -801,12 +1033,9 @@ pub(crate) struct XNode {
 pub(crate) struct Xml {
     stack: Vec<XNode>,
     rules: &'static Rules,
-    /// Losses the *writer* knows about, as opposed to the ones the sequence
+    /// What the *writer* reports ([`Xml::note`]), before what the sequence
     /// tables and the prohibitions discover during rendering.
-    ///
-    /// E.g. CII nests BT-147 inside the gross-price aggregate, so a discount
-    /// without a gross price cannot be written.
-    notes: Vec<Entry>,
+    notes: Collector,
     /// Prohibition ids this document is permitted to violate.
     ///
     /// A profile declaring an extension group (§4.3) waives the matching core
@@ -817,17 +1046,21 @@ pub(crate) struct Xml {
 }
 
 impl Xml {
-    pub fn new(root: &str, attrs: Vec<(String, String)>, rules: &'static Rules) -> Self {
+    pub fn new(
+        root: &'static str,
+        attrs: Vec<(&'static str, String)>,
+        rules: &'static Rules,
+    ) -> Self {
         Self {
             stack: vec![XNode {
-                name: root.to_owned(),
+                name: root,
                 attrs,
                 text: None,
                 children: Vec::new(),
                 term: None,
             }],
             rules,
-            notes: Vec::new(),
+            notes: Collector::default(),
             waived: &[],
         }
     }
@@ -872,13 +1105,10 @@ impl Xml {
     }
 
     /// `<name attrs>text</name>`.
-    pub fn leaf(&mut self, name: &str, attrs: &[(&str, &str)], text: &str) {
+    pub fn leaf(&mut self, name: &'static str, attrs: &[(&'static str, &str)], text: &str) {
         self.push(XNode {
-            name: name.to_owned(),
-            attrs: attrs
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-                .collect(),
+            name,
+            attrs: attrs.iter().map(|(k, v)| (*k, (*v).to_owned())).collect(),
             text: Some(text.to_owned()),
             children: Vec::new(),
             term: None,
@@ -888,9 +1118,9 @@ impl Xml {
     /// Run `f` inside `name`, emitting nothing at all if `f` writes nothing.
     ///
     /// An empty aggregate is present-but-blank and rules count occurrences.
-    pub fn group(&mut self, name: &str, f: impl FnOnce(&mut Self)) {
+    pub fn group(&mut self, name: &'static str, f: impl FnOnce(&mut Self)) {
         self.stack.push(XNode {
-            name: name.to_owned(),
+            name,
             attrs: Vec::new(),
             text: None,
             children: Vec::new(),
@@ -905,7 +1135,7 @@ impl Xml {
 
     /// [`Xml::group`], saying whether the group was emitted (had children).
     #[cfg(feature = "ubl")]
-    pub fn group_emitted(&mut self, name: &str, f: impl FnOnce(&mut Self)) -> bool {
+    pub fn group_emitted(&mut self, name: &'static str, f: impl FnOnce(&mut Self)) -> bool {
         let before = self.stack.last().map_or(0, |n| n.children.len());
         self.group(name, f);
         self.stack.last().map_or(0, |n| n.children.len()) > before
@@ -917,9 +1147,9 @@ impl Xml {
     /// `ram:ApplicableHeaderTradeDelivery`, mandatory in D16B and possibly
     /// empty. CII only.
     #[cfg(feature = "cii")]
-    pub fn group_required(&mut self, name: &str, f: impl FnOnce(&mut Self)) {
+    pub fn group_required(&mut self, name: &'static str, f: impl FnOnce(&mut Self)) {
         self.stack.push(XNode {
-            name: name.to_owned(),
+            name,
             attrs: Vec::new(),
             text: None,
             children: Vec::new(),
@@ -933,23 +1163,23 @@ impl Xml {
     /// Serialise, ordering every level and enforcing the prohibitions.
     ///
     /// Returns the document and everything the syntax could not carry.
-    pub fn finish(mut self) -> (String, Vec<Entry>) {
+    pub fn finish(mut self) -> (String, Entries) {
         let mut root = self.stack.pop().expect("the root");
         debug_assert!(self.stack.is_empty(), "unbalanced group()");
         let mut out = String::with_capacity(4096);
         out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         let mut dropped = std::mem::take(&mut self.notes);
-        let name = root.name.clone();
+        let mut path = root.name.to_owned();
         render(
             &mut root,
-            &name,
+            &mut path,
             0,
             &mut out,
             &mut dropped,
             self.rules,
             self.waived,
         );
-        (out, dropped)
+        (out, dropped.finish())
     }
 }
 
@@ -973,7 +1203,7 @@ pub(crate) fn path_matches(path: &str, context: &str, relative: &str) -> bool {
     let Some((head, rest)) = path.split_once('/') else {
         return false;
     };
-    local(head) == local(ctx) && rest == relative
+    rest == relative && local(head) == local(ctx)
 }
 
 /// A prohibition table indexed by the last segment of its relative path, since
@@ -1012,7 +1242,8 @@ impl ProhibitionIndex {
 
 /// The last `/`-separated segment.
 fn tail_of(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
+    let start = path.bytes().rposition(|b| b == b'/').map_or(0, |i| i + 1);
+    &path[start..]
 }
 
 /// Whether `path` ends with `a/b`, on a segment boundary — without building it.
@@ -1037,18 +1268,18 @@ fn ends_with_segment_pair(path: &str, a: &str, b: &str) -> bool {
 
 /// The local name, as the order tables key them — `cac:Party` → `Party`.
 fn local(name: &str) -> &str {
-    name.rsplit(':').next().unwrap_or(name)
+    name.split_once(':').map_or(name, |(_, l)| l)
 }
 
 /// Sort `children` into sequence order, reporting any the sequence cannot place.
 ///
 /// Stable: repeated elements keep the order they were written in.
-fn order_children(parent: &str, children: &mut Vec<XNode>, dropped: &mut Vec<Entry>, r: &Rules) {
+fn order_children(parent: &str, children: &mut Vec<XNode>, dropped: &mut Collector, r: &Rules) {
     let Some(seq) = (r.order)(local(parent)) else {
         return; // no evidence for this parent; leave the writer's order alone
     };
     children.retain(|c| {
-        let known = seq.contains(&local(&c.name));
+        let known = seq.contains(&local(c.name));
         if !known {
             // Not in the parent's sequence (e.g. `cac:ProjectReference` under
             // `<CreditNote>`): emitting it would fail the schema.
@@ -1066,7 +1297,7 @@ fn order_children(parent: &str, children: &mut Vec<XNode>, dropped: &mut Vec<Ent
     });
     children.sort_by_key(|c| {
         seq.iter()
-            .position(|e| *e == local(&c.name))
+            .position(|e| *e == local(c.name))
             .unwrap_or(usize::MAX)
     });
 }
@@ -1076,10 +1307,10 @@ fn order_children(parent: &str, children: &mut Vec<XNode>, dropped: &mut Vec<Ent
 /// `&mut` so [`order_children`] sorts in place rather than cloning subtrees.
 fn render(
     node: &mut XNode,
-    path: &str,
+    path: &mut String,
     depth: usize,
     out: &mut String,
-    dropped: &mut Vec<Entry>,
+    dropped: &mut Collector,
     r: &Rules,
     waived: &[&str],
 ) {
@@ -1113,7 +1344,7 @@ fn render(
         }
         out.push('>');
         if escape(node.text.as_deref().unwrap_or_default(), out) {
-            dropped.push(unwritable_characters(path.to_owned(), node.term));
+            dropped.push(unwritable_characters(path.clone(), node.term));
         }
         let _ = writeln!(out, "</{}>", node.name);
         return;
@@ -1124,19 +1355,17 @@ fn render(
     let XNode { name, children, .. } = node;
     order_children(name, children, dropped, r);
     for c in children.iter_mut() {
-        let child_path = if path.is_empty() {
-            c.name.clone()
-        } else {
-            format!("{path}/{}", c.name)
-        };
+        let parent = path.len();
+        path.push('/');
+        path.push_str(c.name);
         // Enforced here for every element (e.g. `UBL-CR-244` forbids
         // `cbc:CompanyLegalForm` on the customer).
-        if let Some(rule) = (r.forbidden_path)(&child_path)
+        if let Some(rule) = (r.forbidden_path)(path)
             && !waived.contains(&rule)
         {
             let mut e = Entry::new(
                 Kind::Prohibited,
-                child_path,
+                path.clone(),
                 "CEN's syntax rules fence it out of the EN 16931 subset",
             )
             .rule(rule);
@@ -1144,9 +1373,10 @@ fn render(
                 e = e.term(t);
             }
             dropped.push(e);
-            continue;
+        } else {
+            render(c, path, depth + 1, out, dropped, r, waived);
         }
-        render(c, &child_path, depth + 1, out, dropped, r, waived);
+        path.truncate(parent);
     }
     for _ in 0..depth {
         out.push_str("  ");
@@ -1283,6 +1513,14 @@ pub(crate) fn decode_base64(s: &str) -> Result<Vec<u8>, &'static str> {
     Ok(out)
 }
 
+/// `value`, cut where every element of a document may repeat it.
+pub(crate) fn cut(value: &str) -> Cow<'_, str> {
+    match value.char_indices().nth(20) {
+        Some((at, _)) => Cow::Owned(format!("{}…", &value[..at])),
+        None => Cow::Borrowed(value),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1297,7 +1535,7 @@ mod tests {
     /// or whitespace-only element is absent.
     #[test]
     fn text_is_the_whole_value_and_blank_is_absent() {
-        let doc = roxmltree::Document::parse(
+        let doc = parse(
             "<r><a> 12<!-- note -->34 </a><b>   </b><c/><d><![CDATA[x<y]]></d><e>\n7\n</e></r>",
         )
         .expect("well-formed");
@@ -1353,24 +1591,122 @@ mod tests {
     /// not a tag.
     #[test]
     fn depth_counts_elements_and_nothing_that_merely_looks_like_one() {
-        assert_eq!(max_depth(""), 0);
-        assert_eq!(max_depth("<a/>"), 0, "a self-closing element opens nothing");
-        assert_eq!(max_depth("<a></a>"), 1);
-        assert_eq!(max_depth("<a><b><c/></b></a>"), 2);
+        assert_eq!(shape("").depth, 0);
+        assert_eq!(
+            shape("<a/>").depth,
+            0,
+            "a self-closing element opens nothing"
+        );
+        assert_eq!(shape("<a></a>").depth, 1);
+        assert_eq!(shape("<a><b><c/></b></a>").depth, 2);
         // Siblings are not depth.
-        assert_eq!(max_depth("<a><b/><b/><b/></a>"), 1);
+        assert_eq!(shape("<a><b/><b/><b/></a>").depth, 1);
         // Markup inside a comment or CDATA is text.
-        assert_eq!(max_depth("<a><!-- <b><c><d> --></a>"), 1);
-        assert_eq!(max_depth("<a><![CDATA[<b><c><d>]]></a>"), 1);
-        assert_eq!(max_depth("<?xml version=\"1.0\"?><a></a>"), 1);
-        assert_eq!(max_depth("<!DOCTYPE a><a></a>"), 1);
+        assert_eq!(shape("<a><!-- <b><c><d> --></a>").depth, 1);
+        assert_eq!(shape("<a><![CDATA[<b><c><d>]]></a>").depth, 1);
+        assert_eq!(shape("<?xml version=\"1.0\"?><a></a>").depth, 1);
+        assert_eq!(shape("<!DOCTYPE a><a></a>").depth, 1);
         // `>` inside a quoted attribute value is legal.
-        assert_eq!(max_depth("<a x=\"1>2\"><b/></a>"), 1);
-        assert_eq!(max_depth("<a x='a>b' y=\"c>d\"/>"), 0);
+        assert_eq!(shape("<a x=\"1>2\"><b/></a>").depth, 1);
+        assert_eq!(shape("<a x='a>b' y=\"c>d\"/>").depth, 0);
         // An unterminated construct ends the scan. A truncated start tag may
         // over-report by one; the document is not well-formed anyway.
-        assert_eq!(max_depth("<a><!-- never closed"), 1);
-        assert_eq!(max_depth("<a"), 1);
+        assert_eq!(shape("<a><!-- never closed").depth, 1);
+        assert_eq!(shape("<a").depth, 1);
+    }
+
+    /// Nor the attribute count: `=` in a value, in text, in a comment.
+    #[test]
+    fn attributes_and_namespaces_in_scope_are_counted() {
+        let count = |xml| shape(xml).attributes;
+        assert_eq!(count("<a/>"), 0);
+        assert_eq!(count("<a b='1' c = \"2\"\n\td='='/>"), 3);
+        assert_eq!(count("<a>b=c=d<!-- <x a='' b=''/> --></a>"), 0);
+        assert_eq!(count("<a b=''><c d=''/><e f='' g=''/></a>"), 2);
+        // Declarations add up from the root down, not over siblings.
+        assert_eq!(count("<a xmlns=''><b xmlns:x ='' c=''/></a>"), 2);
+        assert_eq!(count("<a><b xmlns:x=''/><b xmlns:x=''/></a>"), 1);
+        assert_eq!(count("<a><b xmlns:x=''></b><b xmlns:x=''/></a>"), 1);
+        assert_eq!(count("<a xmlnsx=''><b xmlnsx=''/></a>"), 1);
+    }
+
+    /// The limit itself is allowed, one more is refused, whichever kind.
+    #[test]
+    fn a_tag_past_the_attribute_limit_is_refused() {
+        type Tag = fn(usize) -> String;
+        fn push(name: &'static str) -> impl Fn(String, usize) -> String {
+            move |s, i| s + &format!("{name}{i}='u{i}'")
+        }
+        let attributes: Tag = |n| format!("<a{}/>", (0..n).fold(String::new(), push(" a")));
+        let namespaces: Tag = |n| format!("<a{}/>", (0..n).fold(String::new(), push(" xmlns:a")));
+        let nested: Tag = |n| {
+            let half = (0..n / 2).fold(String::new(), push(" xmlns:a"));
+            let rest = (n / 2..n).fold(String::new(), push(" xmlns:a"));
+            format!("<a{half}><b{rest}/></a>")
+        };
+        for tag in [attributes, namespaces, nested] {
+            parse(&tag(MAX_ATTRIBUTES)).expect("the limit is allowed");
+            let refused = parse(&tag(MAX_ATTRIBUTES + 1)).map(|_| ());
+            assert!(
+                matches!(
+                    refused,
+                    Err(crate::Error::TooManyAttributes { count, limit })
+                        if (count, limit) == (MAX_ATTRIBUTES + 1, MAX_ATTRIBUTES)
+                ),
+                "{refused:?}"
+            );
+        }
+    }
+
+    /// A character reference to no character, and one prefix declared twice.
+    #[test]
+    fn what_xml_forbids_is_refused() {
+        for bad in [
+            "<a>&#xD800;</a>",
+            "<a b='&#57343;'/>",
+            "<a xmlns:x='u' xmlns:x='v'/>",
+            "<a xmlns='u' xmlns='u'/>",
+        ] {
+            let refused = parse(bad).map(|_| ());
+            assert!(
+                matches!(refused, Err(crate::Error::Xml { .. })),
+                "{bad}: {refused:?}"
+            );
+        }
+    }
+
+    /// A duplicate inside a duplicate goes with it; one after it does not.
+    #[test]
+    fn only_the_outermost_duplicates_are_reported() {
+        static ROWS: [OnceRow; 2] = [("R1", "fatal", "/R", "A"), ("R2", "fatal", "//A", "B")];
+        let doc = parse("<R><A><B/><B/></A><A><B/><B/></A><A/><C/></R>").expect("well-formed");
+        let (found, _) = duplicates(&doc, &Once::new(&ROWS));
+        let at: Vec<_> = found.iter().map(|d| (d.rule, d.node.range())).collect();
+        let text = doc.input_text();
+        let named: Vec<_> = at.iter().map(|(r, n)| (*r, &text[n.clone()])).collect();
+        assert_eq!(
+            named,
+            [("R2", "<B/>"), ("R1", "<A><B/><B/></A>"), ("R1", "<A/>")]
+        );
+    }
+
+    /// Cutting a long name must not make it one the reader knows.
+    #[test]
+    fn a_name_is_cut_past_every_known_one() {
+        let long = "é".repeat(MAX_NAME);
+        let xml = format!("<{long}/>");
+        let doc = parse(&xml).expect("well-formed");
+        assert_eq!(name(doc.root_element()), "é".repeat(MAX_NAME / 2));
+        let tables: &[&[(&str, &[&str])]] = &[
+            #[cfg(feature = "ubl")]
+            crate::ubl::order::ORDER,
+            #[cfg(feature = "cii")]
+            crate::cii::order::ORDER,
+        ];
+        for table in tables {
+            let mut names = table.iter().flat_map(|(p, kids)| kids.iter().chain([p]));
+            assert!(names.all(|n| n.len() < MAX_NAME));
+        }
     }
 
     #[test]

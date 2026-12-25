@@ -619,12 +619,10 @@ fn a_duplicated_payment_terms_carrier_is_fatal_under_xrechnung_only() {
     assert_eq!(xr.report_declared.schema.validity, Validity::Valid);
 }
 
-/// An XRechnung Extension `BG-DEX-01` group — a sub-line with its own
-/// child — built from `inv.lines[0]` twice: once as the group, which states
-/// neither BT-129 nor BG-29, once as its only child, which states both.
-/// Cloning the same line keeps `BR-DEX-02` (the group's BT-131 is the sum of
-/// its children's) and `BR-DEX-03` (exactly one VAT category each) satisfied
-/// by construction.
+/// An XRechnung Extension `BG-DEX-01` group, which states neither BT-129 nor
+/// BG-29, with one child, which states both. Both are copies of `inv.lines[0]`,
+/// so `BR-DEX-02` (the group's BT-131 is the sum of its children's) and
+/// `BR-DEX-03` (one VAT category each) hold.
 fn xrechnung_extension_with_a_group() -> Invoice {
     let mut inv = xrechnung();
     inv.specification_id = Some(profiles::XRECHNUNG_EXTENSION.specification_id.to_owned());
@@ -646,11 +644,8 @@ fn xrechnung_extension_with_a_group() -> Invoice {
 
 /// A grouping `BG-DEX-01` sub-line (one with its own child) may leave BT-129
 /// and BG-29 unstated: `BR-22`'s and `BR-26`'s context is `cac:InvoiceLine |
-/// cac:CreditNoteLine`, never a `cac:SubInvoiceLine`, and the XRechnung
-/// Extension Schematron checks only `BR-DEX-02` and `BR-DEX-03` there. The
-/// real-world case this guards is the KoSIT XRechnung Extension testsuite's
-/// `04.03a`/`04.04a-INVOICE_ubl.xml`, each a lawful invoice with such a
-/// group.
+/// cac:CreditNoteLine`, never a `cac:SubInvoiceLine`. KoSIT's XRechnung
+/// Extension test suite has such invoices (`04.03a`, `04.04a-INVOICE_ubl.xml`).
 #[test]
 fn a_grouping_sub_line_without_quantity_or_price_is_accepted() {
     let inv = xrechnung_extension_with_a_group();
@@ -677,13 +672,8 @@ fn a_grouping_sub_line_without_quantity_or_price_is_accepted() {
     );
 }
 
-/// A childless `BG-DEX-01` sub-line may also leave BT-129 and BG-29
-/// unstated: `BR-22`'s and `BR-26`'s context is `cac:InvoiceLine |
-/// cac:CreditNoteLine`
-/// (`eInvoicing-EN16931/ubl/schematron/preprocessed/
-/// EN16931-UBL-validation-preprocessed.sch:138-144`), never a sub-line,
-/// grouping or not — confirmed against the KoSIT validator, which accepts a
-/// childless sub-line missing both.
+/// So may a childless one: those rules' context holds no sub-line, grouping or
+/// not, and KoSIT's validator accepts it.
 #[test]
 fn a_childless_sub_line_without_quantity_or_price_is_accepted() {
     let mut inv = xrechnung();
@@ -724,13 +714,9 @@ fn a_childless_sub_line_without_quantity_or_price_is_accepted() {
     );
 }
 
-/// An empty `cbc:InvoicedQuantity` or `cac:Price` without `cbc:PriceAmount`
-/// is, unlike an absent one, a schema violation UBL never allows: the UBL 2.1
-/// schema requires non-empty `xs:decimal` content wherever the element is
-/// present at all. KoSIT's validator refuses both with a 406
-/// (`cvc-datatype-valid.1.2.1` for the empty quantity, `cvc-complex-type.2.4.b`
-/// for `<cac:Price/>`) on a grouping sub-line exactly as on a childless one;
-/// this covers the grouping case, the next test the childless one.
+/// Unlike an absent one, an empty `cbc:InvoicedQuantity` or a `cac:Price` without
+/// `cbc:PriceAmount` violates the UBL 2.1 schema: KoSIT's validator refuses them
+/// with `cvc-datatype-valid.1.2.1` and `cvc-complex-type.2.4.b`.
 #[test]
 fn an_empty_quantity_or_price_on_a_group_is_rejected() {
     let xml = r#"<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
@@ -824,9 +810,7 @@ fn an_empty_quantity_or_price_on_a_group_is_rejected() {
     }
 }
 
-/// As the previous test, on a childless sub-line (no `cac:SubInvoiceLine`
-/// children) rather than a group — `BR-22`/`BR-26` do not distinguish the
-/// two, and neither does UBL's schema.
+/// As the previous test, on a childless sub-line rather than a group.
 #[test]
 fn an_empty_quantity_or_price_on_a_childless_sub_line_is_rejected() {
     let xml = r#"<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
@@ -1092,12 +1076,13 @@ fn a_second_vat_total_in_one_currency_rejects() {
             ),
         ] {
             let once = String::from_utf8(xml(&inv, syntax)).expect("UTF-8");
-            let repeats = |xml: &str| -> Vec<_> {
+            let repeats = |xml: &str| -> Vec<en16931_formats::report::Entry> {
                 en16931_formats::read(xml.as_bytes())
                     .expect("readable")
                     .entries
-                    .into_iter()
+                    .iter()
                     .filter(|e| e.value.as_deref() == Some("99.99") || e.kind == Kind::Duplicate)
+                    .cloned()
                     .collect()
             };
             assert_eq!(repeats(&once), [], "{bt24} {syntax}");

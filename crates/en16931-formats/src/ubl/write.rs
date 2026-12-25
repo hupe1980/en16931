@@ -1,8 +1,7 @@
 //! Writing the semantic model as UBL 2.1.
 //!
 //! Element order comes from [`super::order`], applied by the serialiser;
-//! prohibited elements are dropped and reported there too (`tests/order.rs`,
-//! `tests/subset.rs`).
+//! prohibited elements are dropped and reported there too.
 //!
 //! Every amount carries `@currencyID` from BT-5, except the VAT total in
 //! accounting currency (BT-111), which uses BT-6.
@@ -10,12 +9,12 @@
 use super::{order, prohibitions};
 use crate::Written;
 use crate::report::{Entry, Kind};
-use crate::xml::{Xml, base64};
+use crate::xml::{Xml, base64, dropped_without, scheme_version_entry};
 use en16931::invoice::{
     Code, DocumentAllowanceCharge, Invoice, InvoiceLine, Item, LineAllowanceCharge, LineVat, Party,
     PaymentInstructions, Period, PostalAddress, PriceDetails, SupportingDocument,
 };
-use en16931::{DocumentKind, DocumentReference, Identifier, InvoiceAmount, Quantity};
+use en16931::{Date, DocumentKind, DocumentReference, Identifier, InvoiceAmount, Quantity};
 
 /// UBL 2.1 namespace URIs. Fixed by OASIS; not configurable.
 const NS_INVOICE: &str = "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2";
@@ -50,14 +49,18 @@ pub(crate) fn write(inv: &Invoice, waived: &'static [&'static str]) -> Written {
     } else {
         ("Invoice", NS_INVOICE)
     };
-    let ccy = inv.currency.as_ref().map_or("", Code::as_str);
+    // `ccy` stands on every amount. A BT-5 far too long for a currency code is
+    // written once, as BT-5: a blank `@currencyID` means BT-5, and the long one
+    // would multiply.
+    let currency = inv.currency.as_ref().map_or("", Code::as_str);
+    let ccy = if currency.len() > 20 { "" } else { currency };
 
     let mut x = Xml::new(
         root,
         vec![
-            ("xmlns".to_owned(), ns.to_owned()),
-            ("xmlns:cac".to_owned(), NS_CAC.to_owned()),
-            ("xmlns:cbc".to_owned(), NS_CBC.to_owned()),
+            ("xmlns", ns.to_owned()),
+            ("xmlns:cac", NS_CAC.to_owned()),
+            ("xmlns:cbc", NS_CBC.to_owned()),
         ],
         &RULES,
     )
@@ -105,9 +108,13 @@ pub(crate) fn write(inv: &Invoice, waived: &'static [&'static str]) -> Written {
     if let Some(d) = inv.issue_date {
         x.leaf("cbc:IssueDate", &[], &d.to_string());
     }
-    // BT-9 is written even for `<CreditNote>`, which has no `cbc:DueDate`, so
-    // the sequence table drops and reports it.
-    if let Some(d) = inv.due_date {
+    // `<CreditNote>` has no `cbc:DueDate`: BT-9 goes on the payment means, which
+    // UBL does not have without BT-81. Then it is written here, and the sequence
+    // table drops and reports it.
+    let due_on_means = inv
+        .due_date
+        .filter(|_| credit && (inv.payment.as_ref()).is_some_and(|p| p.means_code.is_some()));
+    if let Some(d) = inv.due_date.filter(|_| due_on_means.is_none()) {
         x.term("BT-9", |x| x.leaf("cbc:DueDate", &[], &d.to_string()));
     }
     if let Some(c) = &inv.type_code {
@@ -130,8 +137,8 @@ pub(crate) fn write(inv: &Invoice, waived: &'static [&'static str]) -> Written {
     if let Some(d) = inv.vat_point_date {
         x.leaf("cbc:TaxPointDate", &[], &d.to_string());
     }
-    if !ccy.is_empty() {
-        x.leaf("cbc:DocumentCurrencyCode", &[], ccy);
+    if !currency.is_empty() {
+        x.leaf("cbc:DocumentCurrencyCode", &[], currency);
     }
     if let Some(c) = &inv.vat_accounting_currency {
         x.leaf("cbc:TaxCurrencyCode", &[], c.as_str());
@@ -218,13 +225,18 @@ pub(crate) fn write(inv: &Invoice, waived: &'static [&'static str]) -> Written {
     if let Some(o) = &inv.object_identifier {
         // BT-18 rides on an AdditionalDocumentReference with type code 130.
         x.group("cac:AdditionalDocumentReference", |x| {
-            ident(x, "cbc:ID", o);
+            ident(x, "cbc:ID", o, "BT-18");
             x.leaf("cbc:DocumentTypeCode", &[], "130");
         });
     }
-    x.term("BT-11", |x| {
-        doc_ref(x, "cac:ProjectReference", inv.project_reference.as_ref());
-    });
+    match &inv.project_reference {
+        // `<CreditNote>` has no `cac:ProjectReference`: BT-11 is type code 50.
+        Some(p) if credit => x.group("cac:AdditionalDocumentReference", |x| {
+            x.leaf("cbc:ID", &[], p.as_str());
+            x.leaf("cbc:DocumentTypeCode", &[], "50");
+        }),
+        p => doc_ref(&mut x, "cac:ProjectReference", p.as_ref()),
+    }
 
     // BT-90 rides on the seller in UBL; see `party`.
     let direct_debit = inv.payment.as_ref().and_then(|p| p.direct_debit.as_ref());
@@ -254,13 +266,17 @@ pub(crate) fn write(inv: &Invoice, waived: &'static [&'static str]) -> Written {
     if let Some(p) = &inv.payee {
         x.group("cac:PayeeParty", |x| {
             if let Some(i) = &p.identifier {
-                x.group("cac:PartyIdentification", |x| ident(x, "cbc:ID", i));
+                x.group("cac:PartyIdentification", |x| {
+                    ident(x, "cbc:ID", i, "BT-60");
+                });
             }
             if let Some(n) = &p.name {
                 x.group("cac:PartyName", |x| x.leaf("cbc:Name", &[], n));
             }
             if let Some(l) = &p.legal_registration {
-                x.group("cac:PartyLegalEntity", |x| ident(x, "cbc:CompanyID", l));
+                x.group("cac:PartyLegalEntity", |x| {
+                    ident(x, "cbc:CompanyID", l, "BT-61");
+                });
             }
         });
     }
@@ -286,7 +302,7 @@ pub(crate) fn write(inv: &Invoice, waived: &'static [&'static str]) -> Written {
             if d.location.is_some() || d.address.is_some() {
                 x.group("cac:DeliveryLocation", |x| {
                     if let Some(l) = &d.location {
-                        ident(x, "cbc:ID", l);
+                        ident(x, "cbc:ID", l, "BT-71");
                     }
                     if let Some(a) = &d.address {
                         x.group("cac:Address", |x| address_body(x, a));
@@ -318,7 +334,7 @@ pub(crate) fn write(inv: &Invoice, waived: &'static [&'static str]) -> Written {
         );
     }
     if let Some(p) = &inv.payment {
-        payment_means(&mut x, p);
+        payment_means(&mut x, p, due_on_means);
         if let Some(t) = &inv.payment_terms {
             x.group("cac:PaymentTerms", |x| x.leaf("cbc:Note", &[], t));
         }
@@ -344,15 +360,17 @@ pub(crate) fn write(inv: &Invoice, waived: &'static [&'static str]) -> Written {
         }
         let Ok(sum) = InvoiceAmount::checked_sum(inv.vat_breakdown.iter().map(|b| b.tax_amount))
         else {
-            x.note(
-                Entry::new(
-                    Kind::Dropped,
-                    "cac:TaxTotal",
-                    "absent BT-110 beside BG-23, and the sum of BT-117 that would stand in \
-                     for it overflows: UBL 2.1 has no cac:TaxTotal without cbc:TaxAmount",
-                )
-                .term("BG-23"),
-            );
+            for i in 0..inv.vat_breakdown.len() {
+                x.note(
+                    Entry::new(
+                        Kind::Dropped,
+                        "cac:TaxTotal/cac:TaxSubtotal",
+                        "absent BT-110 beside BG-23, and the sum of BT-117 that would stand in \
+                         for it overflows: UBL 2.1 has no cac:TaxTotal without cbc:TaxAmount",
+                    )
+                    .term(format!("BG-23[{i}]")),
+                );
+            }
             return None;
         };
         x.note(
@@ -400,13 +418,12 @@ pub(crate) fn write(inv: &Invoice, waived: &'static [&'static str]) -> Written {
         });
     }
     // BT-111: a second cac:TaxTotal carrying only an amount, in BT-6's currency.
-    if let (Some(t), Some(c)) = (
-        inv.totals.vat_total_accounting,
-        inv.vat_accounting_currency.as_ref(),
-    ) {
-        x.group("cac:TaxTotal", |x| {
-            x.leaf("cbc:TaxAmount", &[("currencyID", c.as_str())], &amt(t));
-        });
+    match crate::xml::accounting_vat_total(inv, vat_total, "cac:TaxTotal/cbc:TaxAmount") {
+        Some(Ok((c, t))) => x.group("cac:TaxTotal", |x| {
+            x.leaf("cbc:TaxAmount", &[("currencyID", c)], &amt(t));
+        }),
+        Some(Err(entry)) => x.note(entry),
+        None => {}
     }
 
     // BG-DEX-09 (XRechnung Extension). `UBL-CR-470` forbids
@@ -496,31 +513,28 @@ pub(crate) fn write(inv: &Invoice, waived: &'static [&'static str]) -> Written {
 // helpers
 // ---------------------------------------------------------------------------
 
-fn opt(x: &mut Xml, name: &str, v: Option<&str>) {
+fn opt(x: &mut Xml, name: &'static str, v: Option<&str>) {
     if let Some(v) = v {
         x.leaf(name, &[], v);
     }
 }
 
-/// An `Identifier`, with `@schemeID` and `@schemeVersionID` when present.
-fn ident(x: &mut Xml, name: &str, i: &Identifier) {
-    let mut attrs: Vec<(&str, &str)> = Vec::new();
-    if let Some(s) = i.scheme() {
-        attrs.push(("schemeID", s));
+/// The identifier `term`, with `@schemeID` when present.
+fn ident(x: &mut Xml, name: &'static str, i: &Identifier, term: &str) {
+    if let Some(e) = scheme_version_entry(name, term, i) {
+        x.note(e);
     }
-    if let Some(v) = i.scheme_version() {
-        attrs.push(("schemeVersionID", v));
-    }
+    let attrs: Vec<_> = i.scheme().map(|s| ("schemeID", s)).into_iter().collect();
     x.leaf(name, &attrs, i.content());
 }
 
-fn doc_ref(x: &mut Xml, name: &str, r: Option<&DocumentReference>) {
+fn doc_ref(x: &mut Xml, name: &'static str, r: Option<&DocumentReference>) {
     if let Some(r) = r {
         x.group(name, |x| x.leaf("cbc:ID", &[], r.as_str()));
     }
 }
 
-fn period(x: &mut Xml, name: &str, p: &Period, code: Option<&Code>, what: &str) {
+fn period(x: &mut Xml, name: &'static str, p: &Period, code: Option<&Code>, what: &str) {
     // An empty BG-14 is pruned; reported, since the model distinguishes it
     // from an absent one (`BR-CO-19` / `BR-CO-20`).
     if p.start.is_none() && p.end.is_none() && code.is_none() {
@@ -609,15 +623,20 @@ fn address_body(x: &mut Xml, a: &PostalAddress) {
 /// For the seller, `sepa_creditor` is BT-90: UBL carries it as a seller
 /// `cac:PartyIdentification` with `schemeID="SEPA"` (admitted by `BR-CL-10`),
 /// which `super::read` moves back into BG-19.
-fn party(x: &mut Xml, wrapper: &str, p: &Party, sepa_creditor: Option<&str>) -> bool {
+fn party(x: &mut Xml, wrapper: &'static str, p: &Party, sepa_creditor: Option<&str>) -> bool {
+    let buyer = wrapper == "cac:AccountingCustomerParty";
+    let [endpoint, identifier, registration] = if buyer {
+        ["BT-49", "BT-46", "BT-47"]
+    } else {
+        ["BT-34", "BT-29", "BT-30"]
+    };
     x.group_emitted(wrapper, |x| {
         x.group("cac:Party", |x| {
             if let Some(e) = &p.electronic_address {
-                ident(x, "cbc:EndpointID", e);
+                ident(x, "cbc:EndpointID", e, endpoint);
             }
             // BT-46 is 0..1 (`UBL-SR-16`); a further buyer identifier is
             // reported, not written. BT-29 repeats.
-            let buyer = wrapper == "cac:AccountingCustomerParty";
             for (n, i) in p.identifiers.iter().enumerate() {
                 if buyer && n > 0 {
                     x.note(
@@ -632,7 +651,9 @@ fn party(x: &mut Xml, wrapper: &str, p: &Party, sepa_creditor: Option<&str>) -> 
                     );
                     continue;
                 }
-                x.group("cac:PartyIdentification", |x| ident(x, "cbc:ID", i));
+                x.group("cac:PartyIdentification", |x| {
+                    ident(x, "cbc:ID", i, identifier);
+                });
             }
             if let Some(c) = sepa_creditor.filter(|c| !c.trim().is_empty()) {
                 // Not duplicated if the caller already carries it as BT-29.
@@ -672,7 +693,7 @@ fn party(x: &mut Xml, wrapper: &str, p: &Party, sepa_creditor: Option<&str>) -> 
                         x.leaf("cbc:RegistrationName", &[], n);
                     }
                     if let Some(l) = &p.legal_registration {
-                        ident(x, "cbc:CompanyID", l);
+                        ident(x, "cbc:CompanyID", l, registration);
                     }
                     if let Some(a) = &p.additional_legal_information {
                         x.leaf("cbc:CompanyLegalForm", &[], a);
@@ -697,7 +718,8 @@ fn party(x: &mut Xml, wrapper: &str, p: &Party, sepa_creditor: Option<&str>) -> 
     })
 }
 
-fn payment_means(x: &mut Xml, p: &PaymentInstructions) {
+/// `due` is BT-9 of a credit note.
+fn payment_means(x: &mut Xml, p: &PaymentInstructions, due: Option<Date>) {
     if p.is_reference_only() {
         x.note(
             Entry::new(
@@ -710,15 +732,28 @@ fn payment_means(x: &mut Xml, p: &PaymentInstructions) {
         );
         return;
     }
+    if p.means_code.is_none()
+        && let Some(t) = &p.means_text
+    {
+        x.note(dropped_without(
+            "cac:PaymentMeans/cbc:PaymentMeansCode/@name",
+            "BT-82",
+            t,
+            "BT-81",
+        ));
+    }
     // BG-17 is 0..n but `cac:PayeeFinancialAccount` is 0..1 in
     // `cac:PaymentMeans`: each further account gets its own, repeating BT-81
-    // and BT-83. BT-82 is written once (`UBL-SR-46`).
+    // and BT-83. BT-82 and BT-9 are written once (`UBL-SR-46`, `UBL-SR-45`).
     for i in 0..p.credit_transfers.len().max(1) {
         x.group("cac:PaymentMeans", |x| {
             if let Some(c) = &p.means_code {
                 let name = p.means_text.as_deref().filter(|_| i == 0);
                 let attrs: Vec<_> = name.map(|t| ("name", t)).into_iter().collect();
                 x.leaf("cbc:PaymentMeansCode", &attrs, c.as_str());
+            }
+            if let Some(d) = due.filter(|_| i == 0) {
+                x.leaf("cbc:PaymentDueDate", &[], &d.to_string());
             }
             if let Some(r) = &p.remittance_information {
                 x.leaf("cbc:PaymentID", &[], r);
@@ -765,7 +800,7 @@ fn payment_means(x: &mut Xml, p: &PaymentInstructions) {
     }
 }
 
-fn tax_category(x: &mut Xml, v: &LineVat, wrapper: &str) {
+fn tax_category(x: &mut Xml, v: &LineVat, wrapper: &'static str) {
     x.group(wrapper, |x| {
         x.leaf("cbc:ID", &[], v.category.as_str());
         if let Some(r) = v.rate {
@@ -847,7 +882,7 @@ struct LineTerms<'a> {
 fn line_terms(
     x: &mut Xml,
     t: &LineTerms<'_>,
-    qty_name: &str,
+    qty_name: &'static str,
     group: &str,
     period_group: &str,
     ccy: &str,
@@ -883,7 +918,7 @@ fn line_terms(
     }
     if let Some(o) = t.object_identifier {
         x.group("cac:DocumentReference", |x| {
-            ident(x, "cbc:ID", o);
+            ident(x, "cbc:ID", o, &format!("{group}/BT-128"));
             x.leaf("cbc:DocumentTypeCode", &[], "130");
         });
     }
@@ -935,16 +970,19 @@ fn line(
         // BG-DEX-01, recursively. `UBL-CR-646` forbids `cac:SubInvoiceLine` in
         // core EN 16931, so it is dropped and reported unless waived. A credit
         // note's line nests `cac:SubCreditNoteLine`, which no authority binds.
-        if credit && !subs.is_empty() {
-            x.note(
-                Entry::new(
-                    Kind::Dropped,
-                    "cac:CreditNoteLine/cac:SubCreditNoteLine",
-                    "a UBL credit note has no binding for sub invoice lines: the schema \
-                     nests cac:SubCreditNoteLine, and neither CEN nor KoSIT binds it",
-                )
-                .term(format!("{group}/BG-DEX-01")),
-            );
+        if credit {
+            for (j, s) in subs.iter().enumerate() {
+                x.note(
+                    Entry::new(
+                        Kind::Dropped,
+                        "cac:CreditNoteLine/cac:SubCreditNoteLine",
+                        "a UBL credit note has no binding for sub invoice lines: the schema \
+                         nests cac:SubCreditNoteLine, and neither CEN nor KoSIT binds it",
+                    )
+                    .term(format!("{group}/BG-DEX-01[{j}]"))
+                    .value(s.id.as_str()),
+                );
+            }
             return;
         }
         for (j, s) in subs.iter().enumerate() {
@@ -955,7 +993,7 @@ fn line(
 
 /// A quantity leaf with its `unitCode`, or without one when the unit is absent
 /// or empty: an empty attribute reads back as a stated, empty unit.
-fn quantity_leaf(x: &mut Xml, name: &str, value: &str, unit: Option<&str>) {
+fn quantity_leaf(x: &mut Xml, name: &'static str, value: &str, unit: Option<&str>) {
     match unit.filter(|u| !u.is_empty()) {
         Some(u) => x.leaf(name, &[("unitCode", u)], value),
         None => x.leaf(name, &[], value),
@@ -1008,7 +1046,9 @@ fn item(x: &mut Xml, i: &Item, vat: Option<&LineVat>, group: &str) {
             });
         }
         if let Some(s) = &i.standard_identifier {
-            x.group("cac:StandardItemIdentification", |x| ident(x, "cbc:ID", s));
+            x.group("cac:StandardItemIdentification", |x| {
+                ident(x, "cbc:ID", s, &format!("{group}/BT-157"));
+            });
         }
         if let Some(c) = &i.origin_country {
             x.group("cac:OriginCountry", |x| {
@@ -1072,6 +1112,16 @@ fn price(x: &mut Xml, p: &PriceDetails, group: &str, ccy: &str) {
             .value("0.00"),
         );
     }
+    if p.base_quantity.is_none()
+        && let Some(u) = &p.base_quantity_code
+    {
+        x.note(dropped_without(
+            "cac:Price/cbc:BaseQuantity/@unitCode",
+            format!("{group}/BT-150"),
+            u.as_str(),
+            "BT-149",
+        ));
+    }
     x.group("cac:Price", |x| {
         x.leaf(
             "cbc:PriceAmount",
@@ -1093,8 +1143,6 @@ fn price(x: &mut Xml, p: &PriceDetails, group: &str, ccy: &str) {
         if p.price_discount.is_some() || p.gross_price.is_some() {
             x.group("cac:AllowanceCharge", |x| {
                 x.leaf("cbc:ChargeIndicator", &[], "false");
-                // No discount: `cbc:Amount` is mandatory, so zero is written
-                // (reads back as `Some(0)`).
                 let discount = p.price_discount.unwrap_or(en16931::UnitPriceAmount::ZERO);
                 x.leaf("cbc:Amount", &[("currencyID", ccy)], &discount.to_string());
                 if let Some(g) = p.gross_price {

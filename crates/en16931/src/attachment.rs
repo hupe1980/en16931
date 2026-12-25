@@ -1,5 +1,6 @@
 //! [`Attachment`] — EN 16931 §6.5.11 `Binary Object. Type`.
 
+use crate::fmt::Escaped;
 use core::fmt;
 
 /// A file transmitted with the invoice — EN 16931-1 §6.5.11.
@@ -138,8 +139,8 @@ impl fmt::Display for Attachment {
         write!(
             f,
             "{} ({}, {} bytes)",
-            self.filename,
-            self.mime_code,
+            Escaped(&self.filename),
+            Escaped(&self.mime_code),
             self.content.len()
         )
     }
@@ -157,6 +158,8 @@ mod tests {
         assert_eq!(a.mime_code(), "application/pdf");
         assert_eq!(a.filename(), "terms.pdf");
         assert_eq!(a.to_string(), "terms.pdf (application/pdf, 3 bytes)");
+        let a = Attachment::new(vec![1], "text/csv", "a\nb").expect("valid attachment");
+        assert_eq!(a.to_string(), r"a\nb (text/csv, 1 bytes)");
     }
 
     #[test]

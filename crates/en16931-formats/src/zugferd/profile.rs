@@ -2,7 +2,7 @@
 
 use core::fmt;
 
-/// A ZUGFeRD 2.x / Factur-X profile. ⚠ Names unverified; see the module docs.
+/// A ZUGFeRD 2.x / Factur-X profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Profile {
@@ -67,9 +67,9 @@ impl Profile {
     }
 
     /// Whether the payload follows the Factur-X / ZUGFeRD CII schema rather
-    /// than D16B, where they differ: from Factur-X 1.0.07 / ZUGFeRD 2.3 on,
-    /// several `ram:InvoiceReferencedDocument` (BG-3) in the header. XRechnung
-    /// is validated against D16B, and an unknown profile is held to it.
+    /// than D16B; from Factur-X 1.0.07 / ZUGFeRD 2.3 on, that one allows several
+    /// `ram:InvoiceReferencedDocument` (BG-3) in the header. XRechnung is
+    /// validated against D16B, and an unknown profile is held to it.
     pub(crate) const fn follows_factur_x_schema(self) -> bool {
         match self {
             Self::Minimum | Self::BasicWl | Self::Basic | Self::En16931 | Self::Extended => true,
@@ -77,7 +77,7 @@ impl Profile {
         }
     }
 
-    /// The name as it appears in the XMP and the specification. ⚠
+    /// The name as it appears in the XMP and the specification.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {

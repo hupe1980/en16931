@@ -4,6 +4,11 @@
 //! `BR-CL-01` (invoice vs credit-note type codes) and `BR-CL-10` (ICD plus a
 //! contextual `SEPA`) carry more than one list in one `test` expression.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
+
 mod common;
 
 use std::collections::BTreeSet;
@@ -411,7 +416,7 @@ fn the_syntax_rule_count_is_measured() {
     eprintln!("syntax rules (`en16931-formats`' job): {}", ids.len());
     assert_eq!(
         ids.len(),
-        1346,
+        common::docs::SYNTAX_RULES,
         "the documented syntax-rule count must match the artefacts"
     );
 }

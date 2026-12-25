@@ -1,15 +1,17 @@
 //! Getting the invoice out of the PDF: parse, find the embedded file by name,
 //! inflate it within [`Limits`], and compare the XMP metadata with the payload.
 //!
-//! ⚠ ZUGFeRD 2.1 and Factur-X embed `factur-x.xml`, ZUGFeRD 2.0
+//! ZUGFeRD 2.1 and Factur-X embed `factur-x.xml`, ZUGFeRD 2.0
 //! `zugferd-invoice.xml`, ZUGFeRD 1.0 `ZUGFeRD-invoice.xml`; the reader accepts
 //! every name in [`FILENAMES`], case-insensitively.
 
 use std::collections::{BTreeMap, HashSet};
 
+use en16931::fmt::Escaped;
+
 use super::{Error, IsInvoice, Limit, PdfStream, Profile, TreeDefect};
 
-/// Embedded filenames a ZUGFeRD or Factur-X invoice may use. ⚠
+/// Embedded filenames a ZUGFeRD or Factur-X invoice may use.
 ///
 /// Ordered by preference: a file carrying two resolves to the first listed.
 pub const FILENAMES: &[&str] = &[
@@ -27,16 +29,16 @@ pub const FILENAMES: &[&str] = &[
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Xmp {
-    /// `fx:DocumentType` — `INVOICE` or `ORDER`. ⚠
+    /// `fx:DocumentType` — `INVOICE` or `ORDER`.
     pub document_type: Option<String>,
     /// `fx:DocumentFileName` — the embedded file's name, as the metadata
-    /// claims it. May disagree with the file actually attached. ⚠
+    /// claims it. May disagree with the file actually attached.
     pub document_filename: Option<String>,
     /// `fx:Version`: the version of the Factur-X XMP schema (`1.0` in every
     /// conforming file), not of ZUGFeRD. No XMP property carries the ZUGFeRD
     /// version; the profile is [`conformance_level`](Self::conformance_level).
     pub version: Option<String>,
-    /// `fx:ConformanceLevel` — the profile, in the XMP's own vocabulary. ⚠
+    /// `fx:ConformanceLevel` — the profile, in the XMP's own vocabulary.
     pub conformance_level: Option<String>,
     /// `pdfaid:part`: which part of ISO 19005 the file claims. A hybrid invoice
     /// must say `3`; see [`Divergence::NotPdfA3`].
@@ -67,19 +69,16 @@ pub enum Divergence {
     },
     /// A full-invoice profile is attached as `/AFRelationship /Data`.
     ///
-    /// `Data` is right only for MINIMUM and BASIC WL; for profiles with lines
-    /// every source agrees it is wrong (they differ on `Alternative` vs
-    /// `Source`, which is not checked).
+    /// `Data` is right only for MINIMUM and BASIC WL. `Alternative` against
+    /// `Source` is not checked: the sources differ on it.
     Relationship {
         /// The value found.
         found: String,
         /// The profile the payload claims, which is what makes it wrong.
         profile: Profile,
     },
-    /// The PDF carries no XMP invoice metadata at all — no packet, or one
-    /// that is not well-formed XML.
-    ///
-    /// The embedded file was still found by name.
+    /// The PDF carries no XMP invoice metadata: no packet, one that cannot be
+    /// parsed, or one without the ZUGFeRD / Factur-X properties.
     NoXmp,
     /// The invoice is not listed in the document catalogue's `/AF` array.
     ///
@@ -120,8 +119,9 @@ impl std::fmt::Display for Divergence {
             ),
             Self::Relationship { found, profile } => write!(
                 f,
-                "the invoice is attached as /AFRelationship /{found}, but {profile:?} carries the \
-                 invoice itself rather than accompanying one — /Data says the pages are the invoice"
+                "the invoice is attached as /AFRelationship /{}, but {profile:?} carries the \
+                 invoice itself rather than accompanying one — /Data says the pages are the invoice",
+                Escaped(found)
             ),
             Self::NoXmp => f.write_str(
                 "the PDF carries no XMP invoice metadata; the payload was found by filename, and \
@@ -143,8 +143,9 @@ impl std::fmt::Display for Divergence {
             Self::NotPdfA3 { part } => match part {
                 Some(p) => write!(
                     f,
-                    "the PDF claims PDF/A-{p}; ZUGFeRD and Factur-X require PDF/A-3, and parts 1 \
-                     and 2 forbid embedding a file of arbitrary type at all"
+                    "the PDF claims PDF/A-{}; ZUGFeRD and Factur-X require PDF/A-3, and parts 1 \
+                     and 2 forbid embedding a file of arbitrary type at all",
+                    Escaped(p)
                 ),
                 None => f.write_str(
                     "the PDF claims no PDF/A conformance; ZUGFeRD and Factur-X require PDF/A-3, \
@@ -618,7 +619,7 @@ fn xref_streams_are_bounded(pdf: &[u8]) -> Result<(), Error> {
                     j += 1;
                 }
                 if pdf[j..].starts_with(b"stream") {
-                    match pdf[j..].windows(9).position(|w| w == b"endstream") {
+                    match memchr::memmem::find(&pdf[j..], b"endstream") {
                         Some(end) => i = j + end + 9,
                         None => return Ok(()),
                     }
@@ -1132,9 +1133,17 @@ fn diverge(
     }
 
     // ── what the metadata says ───────────────────────────────────────────────
+    let invoice = [
+        &xmp.document_type,
+        &xmp.document_filename,
+        &xmp.version,
+        &xmp.conformance_level,
+    ];
+    if invoice.into_iter().all(Option::is_none) {
+        out.push(Divergence::NoXmp);
+    }
     if *xmp == Xmp::default() {
         // No packet implies no PDF/A part; reported once.
-        out.push(Divergence::NoXmp);
         return out;
     }
     if xmp.pdfa_part.as_deref() != Some("3") {
@@ -1165,8 +1174,7 @@ fn diverge(
 
 /// The document-level XMP packet, if there is one, read by namespace.
 ///
-/// The packet is parsed as XML and a field is taken only from the namespaces
-/// that define it:
+/// A field is taken only from the namespaces that define it:
 ///
 /// * The invoice fields come from the ZUGFeRD / Factur-X family only —
 ///   Factur-X (`urn:factur-x:pdfa:…`), ZUGFeRD 2 (`urn:zugferd:pdfa:…`),
@@ -1175,9 +1183,9 @@ fn diverge(
 /// * `pdfaid:part` and `pdfaid:conformance` come from the PDF/A
 ///   identification namespace only.
 ///
-/// A packet that is not well-formed XML yields no fields
-/// ([`Divergence::NoXmp`]). The packet is inflated through the call's budget;
-/// over the limit is an error.
+/// A packet that is not well-formed XML, or that the readers' limits on nesting
+/// and attributes refuse, yields no fields ([`Divergence::NoXmp`]); one that
+/// inflates past the call's budget is an error.
 fn read_xmp(doc: &lopdf::Document, budget: &mut Budget) -> Result<Xmp, Error> {
     let Some(packet) = xmp_packet(doc, budget)? else {
         return Ok(Xmp::default());
@@ -1206,7 +1214,7 @@ fn invoice_family(uri: &str) -> Option<u8> {
 
 /// [`Xmp`] from a packet's text.
 fn parse_xmp(packet: &str) -> Xmp {
-    let Ok(doc) = roxmltree::Document::parse(packet) else {
+    let Ok(doc) = crate::xml::parse(packet) else {
         return Xmp::default();
     };
     // (rank, value) per field: the newest family wins, the first occurrence
@@ -1387,7 +1395,7 @@ mod tests {
             text_string(&literal(b"factur-x.xml")).as_deref(),
             Some("factur-x.xml")
         );
-        // 0xE4 is `ä` in PDFDocEncoding; `from_utf8_lossy` made it U+FFFD.
+        // 0xE4 is `ä` in PDFDocEncoding, and not UTF-8.
         assert_eq!(
             text_string(&literal(b"rechnung-\xE4.xml")).as_deref(),
             Some("rechnung-\u{e4}.xml")

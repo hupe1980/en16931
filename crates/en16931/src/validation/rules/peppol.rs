@@ -66,9 +66,8 @@ macro_rules! rule {
 /// Decided exactly: `|q × p ÷ b − x| ≤ s`, with `x` the net amount less the
 /// charges plus the allowances, is `(x − s) × b ≤ q × p ≤ (x + s) × b` for a
 /// positive base quantity (reversed for a negative one), two comparisons of
-/// products ([`cmp_products`]). No quotient is rounded, so the slack's boundary
-/// holds at every scale and no line is left unchecked by an overflow; only the
-/// expected amount a finding displays is rounded.
+/// products ([`cmp_products`]). Only the expected amount a finding displays is
+/// rounded.
 pub(crate) fn check_line_amount(
     inv: &Invoice,
     f: &mut Findings<'_>,
@@ -454,7 +453,6 @@ fn mod11(v: &str) -> bool {
     v.bytes().any(|b| b != b'0') && digit_values(check).next() == Some((11 - sum % 11) % 11)
 }
 
-/// Peppol's `u:mod97-0208` — the Belgian enterprise number's check pair.
 /// `^[01][0-9]{9}$` and `u:mod97-0208`: a Belgian enterprise number.
 fn belgian_ten(v: &str) -> bool {
     v.len() == 10 && v.starts_with(['0', '1']) && all_digits(v) && mod97_0208(v)
@@ -501,6 +499,7 @@ fn lu_matricule(v: &str) -> bool {
     d[10] == exp11 || (typecode == 24 && d[10] == exp12)
 }
 
+/// Peppol's `u:mod97-0208` — the Belgian enterprise number's check pair.
 fn mod97_0208(v: &str) -> bool {
     let (Some(body), Some(check)) = (v.get(..8), v.get(8..10)) else {
         return false;
@@ -976,17 +975,13 @@ mod tests {
 
     /// Runs `rule` alone on `inv` and returns its findings' hints.
     fn hints(rule: &'static Rule, inv: &Invoice) -> Vec<Option<String>> {
-        let mut out = Vec::new();
-        let mut sink = crate::validation::Findings::for_test(&mut out, rule);
-        (rule.eval)(inv, &mut sink);
+        let out = crate::validation::raised(rule, inv);
         out.into_iter().map(|f| f.hint).collect()
     }
 
     /// Runs `rule` alone on `inv` and returns its findings' paths.
     fn fired(rule: &'static Rule, inv: &Invoice) -> Vec<String> {
-        let mut out = Vec::new();
-        let mut sink = crate::validation::Findings::for_test(&mut out, rule);
-        (rule.eval)(inv, &mut sink);
+        let out = crate::validation::raised(rule, inv);
         out.iter().map(|f| f.path.to_string()).collect()
     }
 
@@ -1027,9 +1022,8 @@ mod tests {
         assert_eq!(fired(&P0112, &inv).len(), 1);
     }
 
-    /// 3.0.21-hotfix (RFC-607): 389 is German-only like 326, and 384 is also
-    /// allowed between two Slovak parties — by Peppol's `$supplierCountry`,
-    /// the VAT identifier's prefix before the address.
+    /// 326 and 389 are German-only; 384 is also allowed between two Slovak
+    /// parties, by the VAT identifier's prefix before the address.
     #[test]
     fn p0112_follows_the_3_0_21_hotfix() {
         let with = |code: &str, seller: &str, buyer: &str| {
@@ -1057,7 +1051,7 @@ mod tests {
         assert!(fired(&P0112, &inv).is_empty());
     }
 
-    /// 3.1.0: `P0100` admits 389; `P0112` still holds it to two German parties.
+    /// `P0100` admits 389; `P0112` holds it to two German parties.
     #[test]
     fn p0100_admits_389_and_p0112_still_guards_it() {
         let mut inv = Invoice {
@@ -1074,8 +1068,8 @@ mod tests {
         assert_eq!(fired(&P0112, &inv).len(), 1);
     }
 
-    /// 3.1.0's tightened tests: a GLN is exactly 13 digits; a Belgian
-    /// enterprise number starts 0 or 1, and a remainder of 0 wants check pair 97.
+    /// A GLN is exactly 13 digits; a Belgian enterprise number starts 0 or 1,
+    /// and a remainder of 0 wants check pair 97.
     #[test]
     fn r040_and_r043_follow_3_1_0() {
         let r040 = |v: &str| (COMMON_R040_OK)(v);
@@ -1170,11 +1164,10 @@ mod tests {
         }
     }
 
-    /// The slack's boundary at every scale, where a rounded quotient misses it.
-    /// Both judged by exact rational arithmetic: 2·10⁻¹⁹ × −8512733.89852706914
-    /// ÷ −10⁻²⁸ is 17025467797054138.28 exactly, 0.02 from the stated amount
-    /// (Decimal's division lost a digit and fired); the second quotient is
-    /// −2.2·10⁻²⁴, so 0.02 is just past the slack (rounded to zero, it passed).
+    /// The slack's boundary, where a rounded quotient misses it:
+    /// 2·10⁻¹⁹ × −8512733.89852706914 ÷ −10⁻²⁸ is 17025467797054138.28 exactly,
+    /// 0.02 from the stated amount; the second quotient is −2.2·10⁻²⁴, so 0.02
+    /// is just past the slack.
     #[test]
     fn r120_decides_the_boundary_exactly() {
         let d = |s: &str| Decimal::from_str_exact(s).unwrap();
@@ -1223,8 +1216,8 @@ mod tests {
         assert_eq!(fired(&R120, &difference_overflows).len(), 1);
     }
 
-    /// Quantity × price may overflow while quantity × (price / base quantity)
-    /// fits; that line is still checked, and here it is right.
+    /// A line whose quantity × price overflows but whose amount fits is checked,
+    /// and here it is right.
     #[test]
     fn r120_divides_first_when_the_product_alone_overflows() {
         let mut inv = one_line(
@@ -1237,8 +1230,8 @@ mod tests {
         assert!(fired(&R120, &inv).is_empty());
     }
 
-    /// Quantity and base quantity both at `Decimal::MAX`: dividing the price
-    /// first would round it to zero; dividing the quantity keeps the 2.00.
+    /// Quantity and base quantity both at `Decimal::MAX`: the amount is 2.00,
+    /// though price ÷ base quantity alone rounds to zero.
     #[test]
     fn r120_divides_the_larger_factor_when_the_product_overflows() {
         let mut inv = one_line(Decimal::MAX, Decimal::TWO, "0.00");
@@ -1348,7 +1341,7 @@ mod tests {
         }
     }
 
-    /// Quantity × price with 31 places is rounded at 28, not reported.
+    /// Quantity × price with 31 places is compared exactly, not refused.
     #[test]
     fn r120_accepts_a_product_with_more_than_28_places() {
         let d = |s: &str| Decimal::from_str_exact(s).unwrap();
@@ -1600,9 +1593,7 @@ mod tests {
             identifier: Some(bad),
             ..Default::default()
         });
-        let mut out = Vec::new();
-        let mut sink = crate::validation::Findings::for_test(&mut out, &COMMON_R040);
-        (COMMON_R040.eval)(&inv, &mut sink);
+        let out = crate::validation::raised(&COMMON_R040, &inv);
         let at: Vec<String> = out.iter().map(|f| f.path.to_string()).collect();
         assert_eq!(at.len(), 3, "{at:?}");
     }
@@ -2066,10 +2057,9 @@ by_type!(
 
 // ── The document type codes, per business process ─────────────────────────────
 
-/// `P0100` — BT-3 on an invoice, under billing process `01` or `02`. Since 3.1.0
-/// it admits `389` (self-billed), which `P0112` still holds to German pairs.
-/// Peppol's CII file, whose single `P0100` takes both lists, still omits `389`;
-/// this follows the UBL file, as the readers' common model must pick one.
+/// `P0100` — BT-3 on an invoice, under billing process `01` or `02`. `P0112`
+/// holds `389` (self-billed) to German pairs. This is the UBL file's list;
+/// Peppol's CII file omits `389`.
 const P0100_CODES: &[&str] = &[
     "102", "218", "219", "326", "331", "380", "382", "383", "384", "386", "388", "389", "393",
     "395", "553", "575", "623", "71", "780", "80", "817", "82", "84", "870", "875", "876", "877",
@@ -2277,9 +2267,8 @@ pub static FOR_XRECHNUNG: &[&Rule] = &[
 mod hint_tests {
     #[test]
     fn the_r001_hint_names_the_constant() {
-        let mut out = Vec::new();
         let inv = crate::Invoice::default();
-        (super::R001.eval)(&inv, &mut super::Findings::for_test(&mut out, &super::R001));
+        let out = crate::validation::raised(&super::R001, &inv);
         let hint = out[0].hint.as_deref().expect("R001 carries a hint");
         assert!(
             hint.contains(crate::profiles::PEPPOL_BILLING_PROCESS),
@@ -2341,14 +2330,8 @@ mod merge_tests {
                 ..Default::default()
             }
         };
-        let fires = |rule: &'static Rule, inv: &Invoice| {
-            let mut out = Vec::new();
-            (rule.eval)(
-                inv,
-                &mut crate::validation::Findings::for_test(&mut out, rule),
-            );
-            !out.is_empty()
-        };
+        let fires =
+            |rule: &'static Rule, inv: &Invoice| !crate::validation::raised(rule, inv).is_empty();
         for (price, holds) in [
             ("10.5", true),
             ("9.5", true),
