@@ -17,14 +17,8 @@ ignore  = [
 
 # ── Licence policy ───────────────────────────────────────────────────────────
 #
-# Note what is *not* here: EUPL-1.2. The CEN validation artefacts carry it, which
-# is why the reference corpus is fetched rather than committed and why the generated tables
-# hold facts about element placement rather than copied expressions. This list
-# is what keeps that true.
-#
-# The entries are measured, not guessed: `cargo deny list` shows exactly what the
-# graph resolves to, and `unused-allowed-license = "deny"` makes an entry that
-# stops being needed an error rather than a warning nobody reads.
+# EUPL-1.2 is absent on purpose: CEN's artefacts carry it, so the reference corpus
+# is fetched, never committed.
 [licenses]
 version                 = 2
 unused-allowed-license  = "deny"
@@ -33,12 +27,7 @@ allow = [
     "MIT",
     "Apache-2.0",
     "Unicode-3.0",   # unicode-ident
-    # `encoding_rs` is `(Apache-2.0 OR MIT) AND BSD-3-Clause` — the AND makes
-    # this one mandatory rather than an alternative. It arrives through `lopdf`,
-    # so it is in the graph only when `en16931-formats/zugferd` is on. `en16931`
-    # itself never sees it, which is the point of that feature being off by
-    # default.
-    "BSD-3-Clause",
+    "BSD-3-Clause",  # encoding_rs, through lopdf (`en16931-formats/zugferd`)
 ]
 
 [bans]

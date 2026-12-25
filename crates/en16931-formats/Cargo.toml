@@ -1,9 +1,9 @@
 [package]
 name        = "en16931-formats"
 description = """\
-UBL 2.1, UN/CEFACT CII and ZUGFeRD / Factur-X for the EN 16931 e-invoice: \
-read, receive, write and convert documents in both syntaxes, and extract or \
-embed the invoice in a PDF/A-3 hybrid. The business rules come from en16931.\
+Read, validate, write and convert EN 16931 e-invoices in UBL 2.1 and \
+UN/CEFACT CII, and extract or embed the XML of ZUGFeRD / Factur-X PDFs. \
+Supports XRechnung and Peppol BIS Billing 3.0.\
 """
 keywords   = ["einvoice", "en16931", "ubl", "zugferd", "xrechnung"]
 categories = ["finance", "encoding", "parser-implementations"]
@@ -14,6 +14,7 @@ edition.workspace      = true
 rust-version.workspace = true
 authors.workspace      = true
 license.workspace      = true
+homepage.workspace     = true
 repository.workspace   = true
 
 [package.metadata.docs.rs]
