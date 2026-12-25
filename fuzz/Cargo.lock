@@ -276,6 +276,7 @@ dependencies = [
  "en16931",
  "flate2",
  "lopdf",
+ "memchr",
  "roxmltree",
  "rust_decimal",
  "thiserror",

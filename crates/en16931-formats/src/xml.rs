@@ -174,9 +174,15 @@ pub(crate) fn raw_text(n: Node<'_, '_>) -> Option<String> {
 ///
 /// An empty or whitespace-only element is an absent term, in both syntaxes.
 pub(crate) fn text(n: Node<'_, '_>) -> Option<String> {
-    raw_text(n)
-        .map(|t| t.trim().to_owned())
-        .filter(|t| !t.is_empty())
+    let mut parts = n.children().filter(Node::is_text);
+    let first = parts.next()?.text().unwrap_or_default();
+    let whole = if parts.next().is_none() {
+        Cow::Borrowed(first)
+    } else {
+        Cow::Owned(raw_text(n)?)
+    };
+    let trimmed = whole.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 /// [`text`] of the first child named `want`.
@@ -517,6 +523,27 @@ pub(crate) fn duplicates<'a, 'i>(
     (found, absent)
 }
 
+/// The nodes `steps` reach from `n`.
+fn select<'a, 'i>(n: Node<'a, 'i>, steps: &[Step], out: &mut Vec<Node<'a, 'i>>) {
+    let Some((step, rest)) = steps.split_first() else {
+        out.push(n);
+        return;
+    };
+    let mut take = |c: Node<'a, 'i>| {
+        if name(c) == step.name && step.predicate.as_ref().is_none_or(|p| p.holds(c)) {
+            select(c, rest, out);
+        }
+    };
+    if step.descend {
+        n.descendants()
+            .skip(1)
+            .filter(Node::is_element)
+            .for_each(take);
+    } else {
+        kids(n).for_each(&mut take);
+    }
+}
+
 fn walk<'a, 'i>(
     n: Node<'a, 'i>,
     once: &Once,
@@ -526,6 +553,9 @@ fn walk<'a, 'i>(
 ) {
     stack.push(name(n));
     if let Some(rows) = once.by_context.get(name(n)) {
+        // A run of one name is one to compare: a thousand lines are one name.
+        let mut names: Vec<&str> = kids(n).map(name).collect();
+        names.dedup();
         for &i in rows {
             let row = &once.rows[i];
             let matches = if row.anchored {
@@ -536,21 +566,13 @@ fn walk<'a, 'i>(
             if !matches || row.when.as_ref().is_some_and(|p| !p.holds(n)) {
                 continue;
             }
-            let mut nodes = vec![n];
-            for step in &row.steps {
-                let mut next = Vec::new();
-                for x in nodes {
-                    let candidates: Box<dyn Iterator<Item = Node<'a, 'i>>> = if step.descend {
-                        Box::new(x.descendants().skip(1).filter(Node::is_element))
-                    } else {
-                        Box::new(kids(x))
-                    };
-                    next.extend(candidates.filter(|c| {
-                        name(*c) == step.name && step.predicate.as_ref().is_none_or(|p| p.holds(*c))
-                    }));
-                }
-                nodes = next;
+            // Most rows name a child that is not here.
+            let elsewhere = |s: &Step| !s.descend && !names.contains(&s.name);
+            if !row.required && row.steps.first().is_some_and(elsewhere) {
+                continue;
             }
+            let mut nodes = Vec::new();
+            select(n, &row.steps, &mut nodes);
             if row.required
                 && nodes.is_empty()
                 && let Some(last) = row.steps.last()
@@ -631,7 +653,8 @@ pub(crate) fn duplicate_entry(d: &Duplicate<'_, '_>, schema: &str) -> Entry {
 
 /// Peppol's `R008`: no child element, and nothing but white space.
 pub(crate) fn is_empty(n: Node<'_, '_>) -> bool {
-    kids(n).next().is_none() && text(n).is_none()
+    n.children()
+        .all(|c| !c.is_element() && (!c.is_text() || c.text().is_none_or(|t| t.trim().is_empty())))
 }
 
 /// `of type code 916`, or that there is none.
@@ -997,8 +1020,8 @@ pub(crate) struct Rules {
 /// An element under construction.
 #[derive(Clone)]
 pub(crate) struct XNode {
-    name: String,
-    attrs: Vec<(String, String)>,
+    name: &'static str,
+    attrs: Vec<(&'static str, String)>,
     text: Option<String>,
     children: Vec<XNode>,
     /// The business term the writer emitted this element for, when it said —
@@ -1026,10 +1049,14 @@ pub(crate) struct Xml {
 }
 
 impl Xml {
-    pub fn new(root: &str, attrs: Vec<(String, String)>, rules: &'static Rules) -> Self {
+    pub fn new(
+        root: &'static str,
+        attrs: Vec<(&'static str, String)>,
+        rules: &'static Rules,
+    ) -> Self {
         Self {
             stack: vec![XNode {
-                name: root.to_owned(),
+                name: root,
                 attrs,
                 text: None,
                 children: Vec::new(),
@@ -1081,13 +1108,10 @@ impl Xml {
     }
 
     /// `<name attrs>text</name>`.
-    pub fn leaf(&mut self, name: &str, attrs: &[(&str, &str)], text: &str) {
+    pub fn leaf(&mut self, name: &'static str, attrs: &[(&'static str, &str)], text: &str) {
         self.push(XNode {
-            name: name.to_owned(),
-            attrs: attrs
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-                .collect(),
+            name,
+            attrs: attrs.iter().map(|(k, v)| (*k, (*v).to_owned())).collect(),
             text: Some(text.to_owned()),
             children: Vec::new(),
             term: None,
@@ -1097,9 +1121,9 @@ impl Xml {
     /// Run `f` inside `name`, emitting nothing at all if `f` writes nothing.
     ///
     /// An empty aggregate is present-but-blank and rules count occurrences.
-    pub fn group(&mut self, name: &str, f: impl FnOnce(&mut Self)) {
+    pub fn group(&mut self, name: &'static str, f: impl FnOnce(&mut Self)) {
         self.stack.push(XNode {
-            name: name.to_owned(),
+            name,
             attrs: Vec::new(),
             text: None,
             children: Vec::new(),
@@ -1114,7 +1138,7 @@ impl Xml {
 
     /// [`Xml::group`], saying whether the group was emitted (had children).
     #[cfg(feature = "ubl")]
-    pub fn group_emitted(&mut self, name: &str, f: impl FnOnce(&mut Self)) -> bool {
+    pub fn group_emitted(&mut self, name: &'static str, f: impl FnOnce(&mut Self)) -> bool {
         let before = self.stack.last().map_or(0, |n| n.children.len());
         self.group(name, f);
         self.stack.last().map_or(0, |n| n.children.len()) > before
@@ -1126,9 +1150,9 @@ impl Xml {
     /// `ram:ApplicableHeaderTradeDelivery`, mandatory in D16B and possibly
     /// empty. CII only.
     #[cfg(feature = "cii")]
-    pub fn group_required(&mut self, name: &str, f: impl FnOnce(&mut Self)) {
+    pub fn group_required(&mut self, name: &'static str, f: impl FnOnce(&mut Self)) {
         self.stack.push(XNode {
-            name: name.to_owned(),
+            name,
             attrs: Vec::new(),
             text: None,
             children: Vec::new(),
@@ -1148,10 +1172,10 @@ impl Xml {
         let mut out = String::with_capacity(4096);
         out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         let mut dropped = std::mem::take(&mut self.notes);
-        let name = root.name.clone();
+        let mut path = root.name.to_owned();
         render(
             &mut root,
-            &name,
+            &mut path,
             0,
             &mut out,
             &mut dropped,
@@ -1182,7 +1206,7 @@ pub(crate) fn path_matches(path: &str, context: &str, relative: &str) -> bool {
     let Some((head, rest)) = path.split_once('/') else {
         return false;
     };
-    local(head) == local(ctx) && rest == relative
+    rest == relative && local(head) == local(ctx)
 }
 
 /// A prohibition table indexed by the last segment of its relative path, since
@@ -1221,7 +1245,8 @@ impl ProhibitionIndex {
 
 /// The last `/`-separated segment.
 fn tail_of(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
+    let start = path.bytes().rposition(|b| b == b'/').map_or(0, |i| i + 1);
+    &path[start..]
 }
 
 /// Whether `path` ends with `a/b`, on a segment boundary — without building it.
@@ -1246,7 +1271,7 @@ fn ends_with_segment_pair(path: &str, a: &str, b: &str) -> bool {
 
 /// The local name, as the order tables key them — `cac:Party` → `Party`.
 fn local(name: &str) -> &str {
-    name.rsplit(':').next().unwrap_or(name)
+    name.split_once(':').map_or(name, |(_, l)| l)
 }
 
 /// Sort `children` into sequence order, reporting any the sequence cannot place.
@@ -1257,7 +1282,7 @@ fn order_children(parent: &str, children: &mut Vec<XNode>, dropped: &mut Collect
         return; // no evidence for this parent; leave the writer's order alone
     };
     children.retain(|c| {
-        let known = seq.contains(&local(&c.name));
+        let known = seq.contains(&local(c.name));
         if !known {
             // Not in the parent's sequence (e.g. `cac:ProjectReference` under
             // `<CreditNote>`): emitting it would fail the schema.
@@ -1275,7 +1300,7 @@ fn order_children(parent: &str, children: &mut Vec<XNode>, dropped: &mut Collect
     });
     children.sort_by_key(|c| {
         seq.iter()
-            .position(|e| *e == local(&c.name))
+            .position(|e| *e == local(c.name))
             .unwrap_or(usize::MAX)
     });
 }
@@ -1285,7 +1310,7 @@ fn order_children(parent: &str, children: &mut Vec<XNode>, dropped: &mut Collect
 /// `&mut` so [`order_children`] sorts in place rather than cloning subtrees.
 fn render(
     node: &mut XNode,
-    path: &str,
+    path: &mut String,
     depth: usize,
     out: &mut String,
     dropped: &mut Collector,
@@ -1322,7 +1347,7 @@ fn render(
         }
         out.push('>');
         if escape(node.text.as_deref().unwrap_or_default(), out) {
-            dropped.push(unwritable_characters(path.to_owned(), node.term));
+            dropped.push(unwritable_characters(path.clone(), node.term));
         }
         let _ = writeln!(out, "</{}>", node.name);
         return;
@@ -1333,19 +1358,17 @@ fn render(
     let XNode { name, children, .. } = node;
     order_children(name, children, dropped, r);
     for c in children.iter_mut() {
-        let child_path = if path.is_empty() {
-            c.name.clone()
-        } else {
-            format!("{path}/{}", c.name)
-        };
+        let parent = path.len();
+        path.push('/');
+        path.push_str(c.name);
         // Enforced here for every element (e.g. `UBL-CR-244` forbids
         // `cbc:CompanyLegalForm` on the customer).
-        if let Some(rule) = (r.forbidden_path)(&child_path)
+        if let Some(rule) = (r.forbidden_path)(path)
             && !waived.contains(&rule)
         {
             let mut e = Entry::new(
                 Kind::Prohibited,
-                child_path,
+                path.clone(),
                 "CEN's syntax rules fence it out of the EN 16931 subset",
             )
             .rule(rule);
@@ -1353,9 +1376,10 @@ fn render(
                 e = e.term(t);
             }
             dropped.push(e);
-            continue;
+        } else {
+            render(c, path, depth + 1, out, dropped, r, waived);
         }
-        render(c, &child_path, depth + 1, out, dropped, r, waived);
+        path.truncate(parent);
     }
     for _ in 0..depth {
         out.push_str("  ");

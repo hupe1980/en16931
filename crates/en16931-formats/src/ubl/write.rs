@@ -59,9 +59,9 @@ pub(crate) fn write(inv: &Invoice, waived: &'static [&'static str]) -> Written {
     let mut x = Xml::new(
         root,
         vec![
-            ("xmlns".to_owned(), ns.to_owned()),
-            ("xmlns:cac".to_owned(), NS_CAC.to_owned()),
-            ("xmlns:cbc".to_owned(), NS_CBC.to_owned()),
+            ("xmlns", ns.to_owned()),
+            ("xmlns:cac", NS_CAC.to_owned()),
+            ("xmlns:cbc", NS_CBC.to_owned()),
         ],
         &RULES,
     )
@@ -514,14 +514,14 @@ pub(crate) fn write(inv: &Invoice, waived: &'static [&'static str]) -> Written {
 // helpers
 // ---------------------------------------------------------------------------
 
-fn opt(x: &mut Xml, name: &str, v: Option<&str>) {
+fn opt(x: &mut Xml, name: &'static str, v: Option<&str>) {
     if let Some(v) = v {
         x.leaf(name, &[], v);
     }
 }
 
 /// The identifier `term`, with `@schemeID` when present.
-fn ident(x: &mut Xml, name: &str, i: &Identifier, term: &str) {
+fn ident(x: &mut Xml, name: &'static str, i: &Identifier, term: &str) {
     if let Some(e) = scheme_version_entry(name, term, i) {
         x.note(e);
     }
@@ -529,13 +529,13 @@ fn ident(x: &mut Xml, name: &str, i: &Identifier, term: &str) {
     x.leaf(name, &attrs, i.content());
 }
 
-fn doc_ref(x: &mut Xml, name: &str, r: Option<&DocumentReference>) {
+fn doc_ref(x: &mut Xml, name: &'static str, r: Option<&DocumentReference>) {
     if let Some(r) = r {
         x.group(name, |x| x.leaf("cbc:ID", &[], r.as_str()));
     }
 }
 
-fn period(x: &mut Xml, name: &str, p: &Period, code: Option<&Code>, what: &str) {
+fn period(x: &mut Xml, name: &'static str, p: &Period, code: Option<&Code>, what: &str) {
     // An empty BG-14 is pruned; reported, since the model distinguishes it
     // from an absent one (`BR-CO-19` / `BR-CO-20`).
     if p.start.is_none() && p.end.is_none() && code.is_none() {
@@ -624,7 +624,7 @@ fn address_body(x: &mut Xml, a: &PostalAddress) {
 /// For the seller, `sepa_creditor` is BT-90: UBL carries it as a seller
 /// `cac:PartyIdentification` with `schemeID="SEPA"` (admitted by `BR-CL-10`),
 /// which `super::read` moves back into BG-19.
-fn party(x: &mut Xml, wrapper: &str, p: &Party, sepa_creditor: Option<&str>) -> bool {
+fn party(x: &mut Xml, wrapper: &'static str, p: &Party, sepa_creditor: Option<&str>) -> bool {
     let buyer = wrapper == "cac:AccountingCustomerParty";
     let [endpoint, identifier, registration] = if buyer {
         ["BT-49", "BT-46", "BT-47"]
@@ -801,7 +801,7 @@ fn payment_means(x: &mut Xml, p: &PaymentInstructions, due: Option<Date>) {
     }
 }
 
-fn tax_category(x: &mut Xml, v: &LineVat, wrapper: &str) {
+fn tax_category(x: &mut Xml, v: &LineVat, wrapper: &'static str) {
     x.group(wrapper, |x| {
         x.leaf("cbc:ID", &[], v.category.as_str());
         if let Some(r) = v.rate {
@@ -883,7 +883,7 @@ struct LineTerms<'a> {
 fn line_terms(
     x: &mut Xml,
     t: &LineTerms<'_>,
-    qty_name: &str,
+    qty_name: &'static str,
     group: &str,
     period_group: &str,
     ccy: &str,
@@ -994,7 +994,7 @@ fn line(
 
 /// A quantity leaf with its `unitCode`, or without one when the unit is absent
 /// or empty: an empty attribute reads back as a stated, empty unit.
-fn quantity_leaf(x: &mut Xml, name: &str, value: &str, unit: Option<&str>) {
+fn quantity_leaf(x: &mut Xml, name: &'static str, value: &str, unit: Option<&str>) {
     match unit.filter(|u| !u.is_empty()) {
         Some(u) => x.leaf(name, &[("unitCode", u)], value),
         None => x.leaf(name, &[], value),

@@ -28,7 +28,7 @@ ubl = ["dep:roxmltree"]
 cii = ["dep:roxmltree"]
 # ZUGFeRD / Factur-X: `extract` and `embed`. Off by default: it takes the graph
 # from 13 crates to 57 and does not build for `wasm32-unknown-unknown`.
-zugferd = ["dep:lopdf", "dep:flate2", "cii"]
+zugferd = ["dep:lopdf", "dep:flate2", "dep:memchr", "cii"]
 # `serde` on this crate's own public types.
 serde = ["dep:serde", "en16931/serde"]
 
@@ -45,6 +45,8 @@ roxmltree = { workspace = true, optional = true }
 lopdf = { version = "0.48", default-features = false, optional = true }
 # Strict, bounded `/FlateDecode` inflation. Already in the graph through `lopdf`.
 flate2 = { version = "1.1", optional = true }
+# Finds `endstream` in a large PDF. In the graph through `lopdf` too.
+memchr = { version = "2", optional = true }
 
 serde = { workspace = true, optional = true }
 

@@ -353,13 +353,13 @@ browser.
 ## Read, write and convert benchmarks
 
 ```text
-read/ubl/5              92.5 µs        write/ubl/5             72.7 µs
-read/cii/5              99.7 µs        write/cii/5             57.3 µs
-read/ubl/100           940 µs
-read/cii/100             1.23 ms
-read/ubl/1000            9.78 ms       write/ubl/1000           8.38 ms
-read/cii/1000           12.1 ms        write/cii/1000           6.18 ms
-convert/ubl-to-cii     155 µs          convert/cii-to-ubl     184 µs
+read/ubl/5              53.3 µs        write/ubl/5             29.5 µs
+read/cii/5              60.4 µs        write/cii/5             26.0 µs
+read/ubl/100           543 µs
+read/cii/100           702 µs
+read/ubl/1000            5.52 ms       write/ubl/1000           3.18 ms
+read/cii/1000            6.85 ms       write/cii/1000           2.82 ms
+convert/ubl-to-cii      85.0 µs        convert/cii-to-ubl      97.2 µs
 ```
 
 `cargo bench -p en16931-formats --all-features`, on the maintainer's machine —

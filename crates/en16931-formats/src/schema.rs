@@ -7,7 +7,7 @@
 //! leaves values to the readers. Repetition is the single-occurrence tables'.
 
 use crate::report::{Entry, Kind};
-use crate::xml::{Node, kid, kids, name, path_of, text};
+use crate::xml::{Node, is_empty, kid, kids, name, path_of};
 
 /// One syntax's tables.
 pub(crate) struct Schema {
@@ -72,7 +72,7 @@ impl Schema {
                 }
             }
         }
-        if first && self.never_blank.iter().any(|e| parent.ends_with(e)) && text(n).is_none() {
+        if first && self.never_blank.iter().any(|e| parent.ends_with(e)) && is_empty(n) {
             breach(
                 path_of(n),
                 format!("blank: {} wants a value in {parent}", self.name),

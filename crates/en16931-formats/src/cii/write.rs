@@ -31,7 +31,7 @@ fn amt(a: InvoiceAmount) -> String {
 /// `<ram:Foo><udt:DateTimeString format="102">20260115</udt:DateTimeString></ram:Foo>`
 ///
 /// The `format` attribute is always written.
-fn date(x: &mut Xml, wrapper: &str, d: Date) {
+fn date(x: &mut Xml, wrapper: &'static str, d: Date) {
     dated(x, wrapper, "udt:DateTimeString", d);
 }
 
@@ -40,7 +40,7 @@ fn date(x: &mut Xml, wrapper: &str, d: Date) {
 /// D16B types `ram:TaxPointDate` (BT-7) as `udt:DateType`, not
 /// `udt:DateTimeType`: its child is `udt:DateString`, and a
 /// `udt:DateTimeString` there fails the schema. It is the only such date.
-fn plain_date(x: &mut Xml, wrapper: &str, d: Date) {
+fn plain_date(x: &mut Xml, wrapper: &'static str, d: Date) {
     dated(x, wrapper, "udt:DateString", d);
 }
 
@@ -49,11 +49,11 @@ fn plain_date(x: &mut Xml, wrapper: &str, d: Date) {
 /// The same content as [`date`], in the other namespace: D16B types
 /// `ram:FormattedIssueDateTime` as `qdt:FormattedDateTimeType`, whose child is
 /// `qdt:DateTimeString`. A `udt:` child there fails the schema.
-fn formatted_date(x: &mut Xml, wrapper: &str, d: Date) {
+fn formatted_date(x: &mut Xml, wrapper: &'static str, d: Date) {
     dated(x, wrapper, "qdt:DateTimeString", d);
 }
 
-fn dated(x: &mut Xml, wrapper: &str, element: &str, d: Date) {
+fn dated(x: &mut Xml, wrapper: &'static str, element: &'static str, d: Date) {
     x.group(wrapper, |x| {
         x.leaf(
             element,
@@ -88,7 +88,7 @@ fn charge_indicator(x: &mut Xml, is_charge: bool) {
 }
 
 /// The identifier `term`, with `@schemeID` when present.
-fn ident(x: &mut Xml, name: &str, i: &Identifier, term: &str) {
+fn ident(x: &mut Xml, name: &'static str, i: &Identifier, term: &str) {
     if let Some(e) = scheme_version_entry(name, term, i) {
         x.note(e);
     }
@@ -146,10 +146,10 @@ pub(crate) fn write_as(inv: &Invoice, flavour: Flavour) -> Written {
     let mut x = Xml::new(
         "rsm:CrossIndustryInvoice",
         vec![
-            ("xmlns:rsm".to_owned(), ns::RSM.to_owned()),
-            ("xmlns:ram".to_owned(), ns::RAM.to_owned()),
-            ("xmlns:udt".to_owned(), ns::UDT.to_owned()),
-            ("xmlns:qdt".to_owned(), ns::QDT.to_owned()),
+            ("xmlns:rsm", ns::RSM.to_owned()),
+            ("xmlns:ram", ns::RAM.to_owned()),
+            ("xmlns:udt", ns::UDT.to_owned()),
+            ("xmlns:qdt", ns::QDT.to_owned()),
         ],
         &RULES,
     );
@@ -373,7 +373,7 @@ fn agreement(x: &mut Xml, inv: &Invoice) {
     });
 }
 
-fn doc_ref(x: &mut Xml, name: &str, r: Option<&DocumentReference>) {
+fn doc_ref(x: &mut Xml, name: &'static str, r: Option<&DocumentReference>) {
     if let Some(r) = r {
         x.group(name, |x| x.leaf("ram:IssuerAssignedID", &[], r.as_str()));
     }
@@ -402,7 +402,7 @@ fn attachment(x: &mut Xml, a: &SupportingDocument) {
 /// A trade party.
 ///
 /// `seller` selects the seller-only terms, such as BT-33.
-fn party(x: &mut Xml, wrapper: &str, p: &Party, seller: bool) {
+fn party(x: &mut Xml, wrapper: &'static str, p: &Party, seller: bool) {
     let [endpoint, identifier, registration] = if seller {
         ["BT-34", "BT-29", "BT-30"]
     } else {
@@ -772,7 +772,7 @@ fn settlement(x: &mut Xml, inv: &Invoice, ccy: &str, flavour: Flavour) {
     });
 }
 
-fn period(x: &mut Xml, wrapper: &str, p: &Period, what: &str) {
+fn period(x: &mut Xml, wrapper: &'static str, p: &Period, what: &str) {
     // An empty BG-14 is pruned; reported, since the model distinguishes it
     // from an absent one (`BR-CO-19` / `BR-CO-20`).
     if p.start.is_none() && p.end.is_none() {

@@ -622,7 +622,7 @@ fn xref_streams_are_bounded(pdf: &[u8]) -> Result<(), Error> {
                     j += 1;
                 }
                 if pdf[j..].starts_with(b"stream") {
-                    match pdf[j..].windows(9).position(|w| w == b"endstream") {
+                    match memchr::memmem::find(&pdf[j..], b"endstream") {
                         Some(end) => i = j + end + 9,
                         None => return Ok(()),
                     }
