@@ -665,11 +665,21 @@ fn a_further_price_in_extended_is_said() {
         .expect("writable")
         .xml;
     let base = read(xml.as_bytes()).expect("readable");
-    for (price, term) in [
-        ("ram:GrossPriceProductTradePrice", "BG-25[0]/BT-148"),
-        ("ram:NetPriceProductTradePrice", "BG-25[0]/BT-146"),
+    let gross = "ram:GrossPriceProductTradePrice";
+    let net = "ram:NetPriceProductTradePrice";
+    let amount = "<ram:ChargeAmount>7</ram:ChargeAmount>";
+    let quantity = "<ram:BasisQuantity unitCode=\"C62\">7</ram:BasisQuantity>";
+    let discount = "<ram:AppliedTradeAllowanceCharge><ram:ChargeIndicator>\
+                    <udt:Indicator>false</udt:Indicator></ram:ChargeIndicator>\
+                    <ram:ActualAmount>7</ram:ActualAmount></ram:AppliedTradeAllowanceCharge>";
+    for (price, child, term) in [
+        (gross, amount, "BG-25[0]/BT-148"),
+        (gross, quantity, "BG-25[0]/BT-149"),
+        (gross, discount, "BG-25[0]/BT-147"),
+        (net, amount, "BG-25[0]/BT-146"),
+        (net, quantity, "BG-25[0]/BT-149"),
     ] {
-        let more = format!("<{price}><ram:ChargeAmount>7</ram:ChargeAmount></{price}>");
+        let more = format!("<{price}>{child}</{price}>");
         let got = read(after(&xml, "", price, &more).as_bytes()).expect("readable");
         assert_eq!(got.invoice, base.invoice, "{price}");
         assert!(

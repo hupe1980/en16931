@@ -288,11 +288,7 @@ pub enum Error {
     },
     /// Nested deeper than [`MAX_DEPTH`], refused before parsing: the readers
     /// recurse per level, and a stack overflow aborts the process.
-    #[error(
-        "nested {depth} elements deep, and the limit is {limit}. A document this deep is \
-         not an invoice; it is a denial of service: reading it would abort the process \
-         rather than fail."
-    )]
+    #[error("nested {depth} elements deep, and the limit is {limit}")]
     TooDeep {
         /// How deep the document actually goes.
         depth: usize,

@@ -15,7 +15,7 @@ dependencies; builds for `wasm32`.
 
 ```toml
 [dependencies]
-en16931 = "0.15"
+en16931 = "0.16"
 rust_decimal = { version = "1", features = ["macros"] }
 ```
 

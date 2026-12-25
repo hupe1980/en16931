@@ -1711,3 +1711,11 @@ fn explain_says_how_a_type_retired_rule_is_held() {
         .stdout(contains("terms: BT-117"))
         .stdout(contains("held by: the model's types"));
 }
+
+/// The help names the schema the command prints.
+#[test]
+fn the_help_names_the_json_schema() {
+    let out = cli().args(["help", "validate"]).output().expect("runs");
+    let help = String::from_utf8(out.stdout).expect("UTF-8");
+    assert!(help.contains(en16931::report::SCHEMA), "{help}");
+}

@@ -34,7 +34,24 @@ const EXCEPTIONS: &[(Syntax, &str, &str)] = &[
         "/SpecifiedLogisticsServiceCharge",
         "reported with its amount, which the sweep's empty group lacks",
     ),
+    (
+        Syntax::Cii,
+        "/SpecifiedFinancialAdjustment",
+        "a group in EXTENDED, where the sweep writes text",
+    ),
+    (
+        Syntax::Cii,
+        "/LineStatusReasonCode",
+        "makes the line a grouping line, whose entries name the groups it has no place for",
+    ),
+    (
+        Syntax::Cii,
+        "/NetPriceProductTradePrice/TypeCode",
+        "makes the price a further one, reported by its amount and quantity without the unit",
+    ),
 ];
+
+const EXTENDED: &str = "urn:cen.eu:en16931:2017#conformant#urn:factur-x.eu:1p0:extended";
 
 /// Text no published document holds.
 const TEXT: &str = "SWEPT";
@@ -336,10 +353,21 @@ fn every_child_the_schema_declares_is_read_or_said() {
     let mut lines = vec!["children sweep".to_owned()];
     let mut silent: Vec<(Syntax, String, Vec<String>)> = Vec::new();
     let mut total = 0;
-    for (syntax, label) in [(Syntax::Ubl, "UBL"), (Syntax::Cii, "CII")] {
+    // EXTENDED again on its own: its readers take a further price, for one, and a
+    // core document showing the same parent would stand in for it.
+    for (syntax, label, extended) in [
+        (Syntax::Ubl, "UBL", false),
+        (Syntax::Cii, "CII", false),
+        (Syntax::Cii, "CII, EXTENDED", true),
+    ] {
         let mut seeds: Vec<Seed> = [common::maximal(), common::maximal_credit_note()]
-            .iter()
-            .map(|inv| write_unchecked(inv, syntax).expect("writable").xml)
+            .into_iter()
+            .map(|mut inv| {
+                if extended {
+                    inv.specification_id = Some(EXTENDED.to_owned());
+                }
+                write_unchecked(&inv, syntax).expect("writable").xml
+            })
             .map(|xml| Seed::new(format!("{label} fixture"), xml).expect("readable"))
             .collect();
         let mut published = common::authority_documents(syntax, "reader_children");
@@ -347,7 +375,7 @@ fn every_child_the_schema_declares_is_read_or_said() {
             return;
         }
         // Not the bulk samples: a megabyte of the same lines.
-        published.retain(|(_, xml)| xml.len() < 300_000);
+        published.retain(|(_, xml)| !extended && xml.len() < 300_000);
         published.sort_by_key(|(_, xml)| xml.len());
         seeds.extend(
             published

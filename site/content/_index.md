@@ -10,12 +10,12 @@ stats = [
   { n = "368", k = "rules registered" },
   { n = "313", k = "rules exercised by a failing fixture" },
   { n = "1 027", k = "CEN unit-test assertions run, none disagreeing" },
-  { n = "500", k = "published documents read, written and crossed" },
+  { n = "500", k = "published documents read, and written back or refused by name" },
 ]
 faq = [
   { q = "How do I validate an XRechnung invoice in Rust?", a = "Call `en16931_formats::receive(&bytes, &policy)` with `require: Some(&profiles::XRECHNUNG)`, or run `en16931 validate rechnung.xml -r xrechnung`. The verdict is accept, reject or undefined, as KoSIT's validator answers." },
   { q = "Does it give the same verdict as the KoSIT validator?", a = "Yes, with listed exceptions. The test suite runs KoSIT's validator on every XRechnung document of the corpus and on over 2,000 changed copies, and fails on any difference that is not listed with its reason." },
-  { q = "Does it need Java, Saxon or the KoSIT validator?", a = "No. The rules are Rust code on the semantic model, and nothing of the authorities' runs at validation time." },
+  { q = "Does it need Java, Saxon or the KoSIT validator?", a = "No. The rules are Rust code on the semantic model. The authorities' validators run only in this project's test suite." },
   { q = "Can it read and write ZUGFeRD / Factur-X PDFs?", a = "Yes. It extracts the XML of a hybrid PDF, validates every profile of ZUGFeRD 2.6 on receipt, and embeds a validated invoice into a PDF/A-3 file you rendered. It does not render PDFs." },
   { q = "How do I convert UBL to CII?", a = "Run `en16931 convert rechnung.xml --to cii`, or call `en16931_formats::convert`. The conversion goes through the semantic model and refuses to lose anything unless you allow it." },
   { q = "Which versions does it check against?", a = "EN 16931-1:2017+A1:2019 with CEN validation artefacts 1.3.17, XRechnung 3.0, Peppol BIS Billing 3.0 (release 3.1.0), and ZUGFeRD 2.6 / Factur-X 1.10 on receipt." },

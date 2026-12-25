@@ -177,11 +177,7 @@ deps:
     check "en16931-formats (ubl)"        13 en16931-formats
     check "en16931-formats (cii)"        13 en16931-formats --no-default-features --features cii
     check "en16931-formats (zugferd)"    57 en16931-formats --features zugferd
-    # The `billing` feature's whole claim is that the calculation engine costs
-    # nothing beyond what the model already has: `billing` 0.16 depends on
-    # `rust_decimal` alone, which is `en16931`'s own. If that ever stops being
-    # true the adapter's opening paragraph stops being true with it. Two
-    # `billing`s in the graph would also show here, as one more crate.
+    # `billing` depends on `rust_decimal` alone, so the feature adds one crate.
     check "en16931 (billing adapter)"    11 en16931 --features billing
     # No limit on `en16931-cli`: it is a binary, so its graph is in nobody's
     # dependency tree and the argument that shapes the libraries' does not apply.

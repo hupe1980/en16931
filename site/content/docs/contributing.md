@@ -49,7 +49,7 @@ missing, and fails under `EN16931_REQUIRE_SPEC=1`.
 | `just test` | unit and doc tests, default features — the fast loop |
 | `just test-all` | every crate, every feature |
 | `just test-doc` | the doc tests, every feature |
-| `just test-artefacts` | as above, but a missing reference corpus fails |
+| `just test-artefacts` | as `just test-all`, but a missing reference corpus fails |
 | `just lint` | Clippy over every target and feature, warnings as errors |
 | `just doc` | rustdoc, warnings as errors: a broken link fails |
 | `just wasm` | `en16931`, and `en16931-formats` without `zugferd`, still build for `wasm32` |
@@ -118,7 +118,8 @@ All three crates share one version, one tag and one entry in
 
 ```sh
 # 1. move the Unreleased section of CHANGELOG.md under the new version
-# 2. bump `[workspace.package] version` and the two dependency requirements
+# 2. bump `[workspace.package] version`, the two dependency requirements, and the
+#    install snippets (both library READMEs and getting-started.md)
 git tag "v$(cargo pkgid -p en16931 | sed 's/.*#//')" && git push --tags
 ```
 

@@ -26,8 +26,9 @@ use en16931::{Severity, ValidationReport};
 
 /// What an [`Entry`] is about.
 ///
-/// The first nine come from reading, the last two from writing, and
-/// [`Prohibited`](Self::Prohibited) from both. Each kind has one [`level`](Kind::level).
+/// [`Dropped`](Self::Dropped) and [`Derived`](Self::Derived) come from writing,
+/// [`Schema`](Self::Schema) and [`Prohibited`](Self::Prohibited) from both, the
+/// others from reading. Each kind has one [`level`](Kind::level).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]

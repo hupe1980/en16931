@@ -305,7 +305,7 @@ enum Format {
 enum ReportFormat {
     /// For a person.
     Text,
-    /// An array with one `en16931-report/4` object per document.
+    /// An array with one `en16931-report/5` object per document.
     Json,
     /// One XML document, for a tool that reads Schematron output.
     Svrl,

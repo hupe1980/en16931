@@ -164,7 +164,8 @@ Reading, writing and converting run over **500 published documents**: every UBL 
 instance in the CEN, KoSIT and OpenPeppol trees.
 
 The tree holds 326 UBL and 175 CII files, one of them deliberately not well-formed. The
-round trips run over the 500 that parse; the
+round trips run over the 500 that parse; one has no BT-2, which UBL requires, so the
+writers refuse it by name. The
 [depth guard](@/docs/syntaxes.md#the-document-is-hostile-until-it-parses)
 scans all 501 files.
 
@@ -220,8 +221,9 @@ that was there may go missing without one:
 children sweep
   UBL:                   6744  (under 160 parents; 1 more reported whole)
   CII:                   3289  (under 85 parents; 1 more reported whole)
-  cases:                10033
-  excused:                  3  (each with its reason)
+  CII, EXTENDED:         3259  (under 83 parents; 0 more reported whole)
+  cases:                13292
+  excused:                  6  (each with its reason)
   silent:                   0
 ```
 

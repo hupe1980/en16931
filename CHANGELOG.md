@@ -14,6 +14,8 @@ Before 1.0, a minor release may break; every break is listed here.
 
 ## [Unreleased]
 
+## [0.16.0] — 2026-12-25
+
 Nothing is lost in silence, and nothing hostile is expensive: the readers and writers
 report every element, attribute and term they do not carry, and a document costs time and
 memory in proportion to its size.
@@ -36,8 +38,8 @@ memory in proportion to its size.
   `cac:AdditionalDocumentReference` of type code `50`. In an invoice, `PaymentDueDate` is
   reported as unmapped; use `cbc:DueDate`.
 - The writers report as `Dropped` a scheme version on any identifier but BT-158, and a term
-  whose companion is absent: BT-111 without BT-6, BT-82 without BT-81 (UBL), BT-85 without
-  BT-84 (CII), BT-150 without BT-149, BT-7 and BT-8 without BG-23 (CII).
+  whose companion is absent: BT-111 without a BT-6 other than BT-5, BT-82 without BT-81 (UBL),
+  BT-85 without BT-84 (CII), BT-150 without BT-149, BT-7 and BT-8 without BG-23 (CII).
 - Attributes CEN forbids in UBL are `Prohibited` entries on reading, and all `Prohibited`
   entries belong to the schema layer.
 - Terms in entries carry the index of every repeated group: `BG-20[0]`, `BG-17[0]/BT-84`.
@@ -45,6 +47,8 @@ memory in proportion to its size.
 - `EN-EXT-01` reports each extension group the profile cannot hold at that group
   (`BG-X-45`, `BG-DEX-01`, `BG-DEX-09`, `BT-X-8`), not once at BT-113. `BR-DEX-10` to `-12`
   report at `BG-DEX-09[n]`, not BG-22.
+- `Received::reasons`, and `reasons` in the JSON, name each fatal rule once; the count
+  before them is still that of the findings.
 - `Profile::severity_of` is `None` for a check the profile does not run.
 - Text output escapes control characters, line separators and bidirectional controls of a
   document or file name. JSON and SVRL carry them verbatim; read values from there.
@@ -63,7 +67,9 @@ memory in proportion to its size.
 - `Profile::rules`; `en16931 rules --profile` lists exactly what each of the nine profiles
   runs.
 - `svrl::reports_to_svrl` writes several reports as one document.
-- `fmt::Escaped`, `ValidationReport::omitted` and `count`, `Group::extension`.
+- `fmt::Escaped`, `ValidationReport::omitted` and `count`, and `Group::extension` with the
+  groups `AdvancePayment`, `SubInvoiceLine` and `ThirdPartyPayment`.
+- The limits as constants: `MAX_ATTRIBUTES`, `MAX_PER_GROUP` and `MAX_WITHOUT_RULE`.
 - The man page documents every command, its options and the exit codes.
 
 ### Fixed
@@ -76,15 +82,26 @@ memory in proportion to its size.
   (#41).
 - The list version of an item classification (BT-158 `@listVersionID`) is read in both
   syntaxes and written in CII (#40).
+- The readers keep the first value of a term that occurs again and report each further one
+  with its value. In CII a second accounting account (BT-19, BT-133), tax registration
+  (BT-31, BT-32, BT-48), price or line total replaced the first or was lost; in UBL a
+  repeated reference, payment terms or trading name emptied the term.
+- What a UBL sub-line repeats is reported.
+- A credit transfer without an account is reported at its payment means
+  (`PaymentMeans[2]`, BG-16), not under the index of another BG-17.
+- A line's document reference other than BT-128 is reported by its identifier.
 - CII: a second `CountrySubDivisionName`, item `Name`, ship-to identifier or payee
   `GlobalID` is reported; it replaced the first or was lost.
 - UBL: a note that holds only a subject code reads as BT-21 without an empty BT-22.
-- Where BT-6 equals BT-5 and BT-111 equals BT-110, the writers emit one tax total, not two.
+- Where BT-6 equals BT-5, the writers emit one tax total, not two; a BT-111 that differs
+  from BT-110 is reported as dropped.
 - SVRL leaves out U+FFFE and U+FFFF, which XML forbids.
 
 ### Performance
 
-PERFORMANCE-FIGURES
+- Reading takes about 40 % less time than in 0.15.0, converting about 45 % less, and writing
+  less than half the time; the output is the same.
+- `zugferd::extract` skips large streams, such as scanned pages, several times faster.
 
 ### Security
 
@@ -100,21 +117,15 @@ PERFORMANCE-FIGURES
 
 ### Documentation
 
-- Every Rust example in the READMEs and on the site is compiled, and more of the figures are
-  compared with the code. Corrected: XRechnung merges 21 of Peppol's rules, not 31; 9 of
-  KoSIT's 55 rules are not fatal, not 5.
-- The site is shorter and answers first; each page has its own search title, and the
-  structured data matches what the page shows. The empty Atom feed is gone.
+- Every Rust example in the READMEs and on the site is compiled. Corrected: XRechnung
+  merges 21 of Peppol's rules, not 31; 9 of KoSIT's 55 rules are not fatal, not 5.
 
 ### Tests
 
-- Two sweeps hold the bindings: every child the schemas declare under every published parent,
-  and every field of a complete invoice emptied.
-- `just ci` runs what CI runs, except the fuzz targets.
-- `xmllint` runs in batches that fit a Windows command line (#39), and dependency counts are
-  measured for one fixed target (#38).
-- `cargo xtask watch` reports only releases newer than a pin. The site is built without
-  write permissions, from a Zola checked by SHA-256.
+- Two sweeps hold the bindings: every child the schemas declare under every published
+  parent, and every field of a complete invoice emptied.
+- `xmllint` runs in batches that fit a Windows command line (#39), and dependency counts
+  are measured for one fixed target (#38).
 
 ## [0.15.0] — 2026-12-23
 
@@ -1624,7 +1635,8 @@ directions, ZUGFeRD / Factur-X extraction, and the command.
 - `en16931-cli`: `validate`, `convert`, `diff`, `extract`, `inspect`, `explain`,
   `rules`, `profiles`, and CI-shaped exit codes.
 
-[Unreleased]: https://github.com/hupe1980/en16931/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/hupe1980/en16931/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/hupe1980/en16931/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/hupe1980/en16931/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/hupe1980/en16931/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/hupe1980/en16931/compare/v0.12.0...v0.13.0

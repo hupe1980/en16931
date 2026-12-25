@@ -96,11 +96,7 @@ jobs:
         run: cargo clippy -p en16931 --all-targets --no-default-features --features svrl -- -D warnings
       - name: en16931 · serde only
         run: cargo clippy -p en16931 --all-targets --no-default-features --features serde -- -D warnings
-      # The calculation-engine seam (`billing` 0.16). Its own combination, because
-      # `billing` is the only optional dependency that brings a whole domain model
-      # with it — and the seam tracks its API, so a `cargo update` that moves `billing`
-      # must fail here rather than in `--all-features`, where the message would
-      # be buried under everything else.
+      # `billing` alone: a release that moves its API fails here, by name.
       - name: en16931 · billing adapter
         run: cargo clippy -p en16931 --all-targets --no-default-features --features billing -- -D warnings
 

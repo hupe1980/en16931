@@ -126,6 +126,44 @@ impl Reader {
         }
     }
 
+    /// A gross or net price after the first: the model holds one of each.
+    fn further_price(&mut self, n: Node<'_, '_>, group: &str) {
+        let amount = match name(n) {
+            "GrossPriceProductTradePrice" => "BT-148",
+            _ => "BT-146",
+        };
+        further_group(
+            &mut self.entries,
+            n,
+            &[
+                ("ChargeAmount", Term::new(group, amount)),
+                ("BasisQuantity", Term::new(group, "BT-149")),
+            ],
+        );
+        self.further_discounts(n, 0, group);
+        self.unmapped.rest(
+            n,
+            &[
+                "ChargeAmount",
+                "BasisQuantity",
+                "AppliedTradeAllowanceCharge",
+            ],
+        );
+    }
+
+    /// The allowances of the price `n` after `read` of them.
+    fn further_discounts(&mut self, n: Node<'_, '_>, read: usize, group: &str) {
+        let allowances = kids(n).filter(|c| name(*c) == "AppliedTradeAllowanceCharge");
+        for a in allowances.skip(read) {
+            self.unmapped.rest(a, PRICE_ALLOWANCE);
+            further_group(
+                &mut self.entries,
+                a,
+                &[("ActualAmount", Term::new(group, "BT-147"))],
+            );
+        }
+    }
+
     /// The identifier of a document reference that has nothing else to give.
     fn reference(&mut self, n: Node<'_, '_>) -> Option<DocumentReference> {
         self.unmapped.rest(n, &["IssuerAssignedID"]);
@@ -1624,7 +1662,7 @@ impl Reader {
                             "GrossPriceProductTradePrice" | "NetPriceProductTradePrice"
                                 if self.extended && kid(p, "TypeCode").is_some() =>
                             {
-                                self.unmapped.rest(p, &[]);
+                                self.further_price(p, group);
                             }
                             "BuyerOrderReferencedDocument" => {
                                 self.unmapped.rest(p, &["LineID"]);
@@ -1632,17 +1670,11 @@ impl Reader {
                                     text(p, "LineID").map(DocumentReference::new);
                             }
                             "GrossPriceProductTradePrice" if gross_basis.is_some() => {
-                                further_group(
-                                    &mut self.entries,
-                                    p,
-                                    &[("ChargeAmount", Term::new(group, "BT-148"))],
-                                );
+                                self.further_price(p, group);
                             }
-                            "NetPriceProductTradePrice" if net_read => further_group(
-                                &mut self.entries,
-                                p,
-                                &[("ChargeAmount", Term::new(group, "BT-146"))],
-                            ),
+                            "NetPriceProductTradePrice" if net_read => {
+                                self.further_price(p, group);
+                            }
                             "GrossPriceProductTradePrice" => {
                                 self.unmapped.rest(
                                     p,
@@ -1661,17 +1693,7 @@ impl Reader {
                                     None => None,
                                 };
                                 // D16B allows several; BT-147 is one amount.
-                                for a in kids(p)
-                                    .filter(|c| name(*c) == "AppliedTradeAllowanceCharge")
-                                    .skip(1)
-                                {
-                                    self.unmapped.rest(a, PRICE_ALLOWANCE);
-                                    further_group(
-                                        &mut self.entries,
-                                        a,
-                                        &[("ActualAmount", Term::new(group, "BT-147"))],
-                                    );
-                                }
+                                self.further_discounts(p, 1, group);
                             }
                             "NetPriceProductTradePrice" => {
                                 net_read = true;

@@ -12,8 +12,8 @@ business rule.
 
 ```toml
 [dependencies]
-en16931 = "0.15"
-en16931-formats = { version = "0.15", features = ["ubl", "cii"] }
+en16931 = "0.16"
+en16931-formats = { version = "0.16", features = ["ubl", "cii"] }
 ```
 
 | Feature | Default | Graph | What |

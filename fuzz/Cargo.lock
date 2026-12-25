@@ -262,7 +262,7 @@ dependencies = [
 
 [[package]]
 name = "en16931"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "rust_decimal",
  "serde",
@@ -271,7 +271,7 @@ dependencies = [
 
 [[package]]
 name = "en16931-formats"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "en16931",
  "flate2",

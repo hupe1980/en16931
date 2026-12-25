@@ -34,7 +34,7 @@ and embedding.
 
 ```toml
 [dependencies]
-en16931 = "0.15"
+en16931 = "0.16"
 rust_decimal = { version = "1", features = ["macros"] }
 ```
 
@@ -42,7 +42,7 @@ rust_decimal = { version = "1", features = ["macros"] }
 `wasm32`. To read or write UBL, CII or ZUGFeRD, add the syntax layer:
 
 ```toml
-en16931-formats = { version = "0.15", features = ["ubl", "cii"] }
+en16931-formats = { version = "0.16", features = ["ubl", "cii"] }
 ```
 
 ## Build a first invoice

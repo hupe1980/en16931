@@ -97,8 +97,8 @@ proportion to it, and these are refused before or during parsing:
 | very many attributes | more than `MAX_ATTRIBUTES` on one element, or namespaces in scope, refused before parsing (`Error::TooManyAttributes`) |
 | a small document with a huge report | the report keeps the first 100 entries of each kind and rule, at most 1,000 of a kind that cite none, and counts the rest |
 
-The limit is 64; the deepest of the 501 published
-instances is **9**. At most 256 attributes are accepted; no published instance
+`MAX_DEPTH` is 64; the deepest of the 501 published
+instances is **9**. `MAX_ATTRIBUTES` is 256; no published instance
 has more than **54**. The XMP packet of a PDF is held to the same limits, and
 [a PDF to its own](@/docs/zugferd.md#limits-for-untrusted-pdfs).
 

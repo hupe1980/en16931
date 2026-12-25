@@ -14,7 +14,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 
-{% block head_title %}<title>{{ head_title }} · {{ config.title }}</title>{% endblock head_title %}
+{% block head_title %}<title>{{ head_title }}{% if head_title == page_title %} · {{ config.title }}{% endif %}</title>{% endblock head_title %}
 <meta name="description" content="{{ page_desc }}">
 {# A 404 has no canonical URL worth declaring and must not be indexed. #}
 {% block head_indexing %}<link rel="canonical" href="{{ current | safe }}">{% endblock head_indexing %}
