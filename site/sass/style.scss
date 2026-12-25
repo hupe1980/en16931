@@ -171,7 +171,7 @@ a:hover { text-decoration-thickness: 2px; }
 .card {
   display: block; padding: 1.2rem; border: 1px solid var(--line);
   border-radius: var(--radius); text-decoration: none; color: inherit; background: var(--bg-soft);
-  h3 { margin: 0 0 .4rem; font-size: 1.05rem; color: var(--accent); }
+  h2, h3 { margin: 0 0 .4rem; font-size: 1.05rem; color: var(--accent); }
   p { margin: 0; color: var(--fg-soft); font-size: .94rem; }
   &:hover { border-color: var(--accent); }
 }

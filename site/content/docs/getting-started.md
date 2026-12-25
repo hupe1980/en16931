@@ -1,10 +1,14 @@
 +++
 title = "Getting started"
 weight = 1
-description = "Install the en16931 Rust crates or CLI, validate an e-invoice, build an EN 16931 invoice, reconcile its totals and read the validation report."
+description = "Install the en16931 command or Rust crates, validate an e-invoice file, build an EN 16931 invoice in code and read the validation report."
+
+[extra]
+head_title = "Validate and build EN 16931 e-invoices in Rust"
 +++
 
-For a **file**, use the command; for **data in a program**, use the library.
+To check an invoice **file**, install the command. To build or check an invoice
+in a **program**, add the library.
 
 ## Validate a file from the command line
 
@@ -12,21 +16,19 @@ For a **file**, use the command; for **data in a program**, use the library.
 cargo install en16931-cli
 ```
 
-The binary is `en16931`. It reads UBL, CII and ZUGFeRD PDFs and picks the rule
-set from the document's BT-24 customization identifier.
+The binary is `en16931`. It reads UBL, CII and ZUGFeRD PDFs and picks the rules
+by the document's specification identifier (BT-24).
 
 ```sh
-en16931 validate rechnung.xml                # accept, reject or undefined — and why
-en16931 validate rechnung.xml -r xrechnung   # …and require a profile of it
-en16931 inspect  rechnung.pdf                # what *is* this file?
-en16931 convert  rechnung.xml --to cii       # through the model; refuses to lose anything
-en16931 extract  rechnung.pdf                # the embedded XML, verbatim
-en16931 embed    gerendert.pdf rechnung.xml -o rechnung.pdf   # a ZUGFeRD hybrid
+en16931 validate rechnung.xml                # accept, reject or undefined, and why
+en16931 validate rechnung.xml -r xrechnung   # …and require XRechnung
+en16931 inspect  rechnung.pdf                # what is this file?
 en16931 explain  BR-CO-14                    # what does this rule say, and who runs it?
 ```
 
 Exit `0` accepted, `1` rejected or undefined, `2` a file that could not be
-read. The [CLI page](@/docs/cli.md) covers every subcommand.
+read. [The command line](@/docs/cli.md) covers converting, comparing, extracting
+and embedding.
 
 ## Add the library
 
@@ -36,10 +38,8 @@ en16931 = "0.15"
 rust_decimal = { version = "1", features = ["macros"] }
 ```
 
-Two dependencies, `rust_decimal` and `thiserror`. No XML parser, no I/O, no
-async, no `unsafe`; it builds for `wasm32`.
-
-For reading or writing UBL, CII or ZUGFeRD, add the syntax layer:
+`en16931` has two dependencies, no XML parser and no I/O, and builds for
+`wasm32`. To read or write UBL, CII or ZUGFeRD, add the syntax layer:
 
 ```toml
 en16931-formats = { version = "0.15", features = ["ubl", "cii"] }
@@ -96,25 +96,19 @@ assert_eq!(invoice.totals.gross_total.to_string(), "3567.50");
 assert!(validate(&invoice).is_valid());
 ```
 
-**`Identifier::eas` is checked at the call**, not at validation time. `9958`,
-withdrawn on 2023-07-31, is rejected with its successor named; for a GLN
-(`0088`) the check digit is checked too.
+- **`build_reconciled` computes the totals** (BG-22) and the VAT breakdown (BG-23)
+  from the lines. Use `.build()` when your totals are authoritative and should be
+  checked, not replaced.
+- **`Identifier::eas` checks at the call**: the scheme, and the check digit of a
+  GLN (`0088`). The withdrawn `9958` is refused with its successor named.
+- **Mandatory terms are arguments** of `builder`. In `Invoice` they are `Option`,
+  so a received document without one can be read and reported on.
 
-**`build_reconciled` computes BG-22 and BG-23**, the document totals and the VAT
-breakdown, from the lines — the function that `BR-CO-10` … `BR-CO-16`, the `-08`
-and `-09` rows of all nine VAT category families, and `BR-CO-18` check. It also
-knows details such as BT-107 being *absent*, not zero, without allowances. Use
-`.build()` when the totals are authoritative and should be checked, not
-replaced.
+### Start from a valid example
 
-**Mandatory terms are arguments.** BT-24, BT-1, BT-2, BT-3 and BT-5 are
-arguments to `builder`. In `Invoice` they are `Option`, so a received document
-missing one can still be read and reported on (`BR-01` … `BR-05`).
-
-**Or start from a valid invoice.** `en16931::examples::for_profile(&profile)`
-returns a valid invoice for every shipped profile, and `examples::annex_a()` the
-eight worked examples of EN 16931-1 Annex A. Change one field and the report
-names exactly what broke:
+`examples::for_profile` returns a valid invoice for each profile, and
+`examples::annex_a()` the eight worked examples of EN 16931-1 Annex A. Change one
+field and the report names what broke:
 
 ```rust
 use en16931::{examples, profiles};
@@ -141,23 +135,15 @@ assert!(report.has("BR-16"));              // no invoice line
 assert_eq!(report.fatal().next().unwrap().path.to_string(), "BT-1");
 ```
 
-A report carries **every** finding in a stable order, so CI diffs are
-meaningful. `report.into_result()?` turns it into a `Result`.
-
-Rule ids normalise: EN 16931-1 writes `BR-CO-4`, the CEN artefacts `BR-CO-04`:
-
-```rust
-use en16931::validation::rules;
-
-assert_eq!(rules::explain("BR-CO-4").map(|r| r.id.as_str()), Some("BR-CO-04"));
-assert_eq!(rules::explain("br-1").map(|r| r.id.as_str()), Some("BR-01"));
-```
+Findings come in a stable order, so reports can be diffed.
+`report.into_result()?` turns a report into a `Result`, and
+[`rules::explain`](@/docs/validation.md#how-do-i-look-up-a-rule) looks up a rule
+id.
 
 ## Validate against XRechnung or Peppol
 
-Plain `validate` runs core EN 16931. A German public-sector invoice must also
-satisfy XRechnung. `Invoice::builder(&profiles::XRECHNUNG, …)` sets BT-24 and the
-Peppol BT-23 XRechnung requires; check it with a *proof*:
+`validate` runs the core rules. `Invoice::builder(&profiles::XRECHNUNG, …)` sets
+the BT-24 and BT-23 a German public-sector invoice needs, and a *proof* checks it:
 
 ```rust
 use en16931::profiles::XRechnung;
@@ -166,9 +152,8 @@ use en16931::validation::profile::Validated;
 let proof: Validated<XRechnung> = Validated::new(invoice)?;   // Err carries the report
 ```
 
-`Validated<XRechnung>` cannot be forged, so a serialiser that takes one cannot
-be given an unchecked invoice or one checked against another profile. See
-[profiles](@/docs/profiles.md).
+A writer that takes a `Validated<XRechnung>` cannot be given an unchecked
+invoice. See [profiles](@/docs/profiles.md).
 
 ## Read and write UBL or CII
 
@@ -182,7 +167,7 @@ use en16931_formats::{Policy, Recommendation, Syntax};
 let policy = Policy { require: Some(&profiles::XRECHNUNG), ..Policy::default() };
 let got = en16931_formats::receive(&bytes, &policy);
 if got.recommendation != Recommendation::Accept {
-    eprintln!("{got}");                 // the decision, why, and every layer's report
+    eprintln!("{got}");                 // the decision, why, and every finding
 }
 
 let out = en16931_formats::write(&proof, Syntax::Ubl);   // a proof in, BT-24 stamped
@@ -193,8 +178,6 @@ See [syntaxes](@/docs/syntaxes.md) for reading, writing and converting, and
 
 ## See also
 
-- **[The semantic model](@/docs/model.md)** — business terms, the ten data types, and why amounts are not `f64`.
-- **[Validation](@/docs/validation.md)** — the 368 rules, severity, tolerance regimes, and reports you can store and diff.
-- **[Profiles](@/docs/profiles.md)** — XRechnung, Peppol BIS Billing 3.0, CIUS versus Extension.
-- **[Syntaxes](@/docs/syntaxes.md)** — UBL 2.1 and UN/CEFACT CII, both directions.
-- **[Conformance](@/docs/conformance.md)** — what is measured, and against whose artefacts.
+- **[The semantic model](@/docs/model.md)** — business terms and data types.
+- **[Validation](@/docs/validation.md)** — rules, severities, tolerances, reports.
+- **[Conformance](@/docs/conformance.md)** — what is measured, and against whom.

@@ -1,9 +1,36 @@
 {% extends "base.html" %}
+{% block structured_data %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "TechArticle",
+      "headline": {{ page.title | json_encode | safe }},
+      "description": {{ page.description | json_encode | safe }},
+      "url": "{{ page.permalink | safe }}",
+      "inLanguage": "{{ config.default_language }}",
+      "image": "{{ get_url(path='social-card.png', trailing_slash=false) | safe }}",
+      "author": { "@type": "Person", "name": "{{ config.author }}", "url": "https://github.com/{{ config.author }}" },
+      "isPartOf": { "@type": "WebSite", "name": "{{ config.title }}", "url": "{{ config.base_url | safe }}/" }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "Home", "item": "{{ config.base_url | safe }}/" },
+        { "@type": "ListItem", "position": 2, "name": "Docs", "item": "{{ get_url(path='@/docs/_index.md') | safe }}" },
+        { "@type": "ListItem", "position": 3, "name": {{ page.title | json_encode | safe }}, "item": "{{ page.permalink | safe }}" }
+      ]
+    }
+  ]
+}
+</script>
+{% endblock structured_data %}
 {% block content %}
 <div class="wrap doc with-aside">
   <article>
     <nav class="crumbs" aria-label="Breadcrumb">
-      <a href="{{ config.base_url | safe }}">Home</a> ›
+      <a href="{{ config.base_url | safe }}/">Home</a> ›
       <a href="{{ get_url(path='@/docs/_index.md') | safe }}">Docs</a> ›
       <span aria-current="page">{{ page.title }}</span>
     </nav>

@@ -14,19 +14,107 @@ Before 1.0, a minor release may break; every break is listed here.
 
 ## [Unreleased]
 
+Nothing is lost in silence, and nothing hostile is expensive: the readers and writers
+report every element, attribute and term they do not carry, and a document costs time and
+memory in proportion to its size.
+
+### Breaking
+
+- `en16931-report/5`: a report and each of its layers carry `omitted`. A rule keeps its
+  first 100 findings; a layer the first 100 entries of each kind and rule, and at most
+  1,000 of a kind that cite none. Accept `/5`, and add `omitted` where you count findings.
+- `Read::entries`, `Written::entries`, `Unwritable::entries`, `Converted::written` and
+  `lost`, `ConvertError::Lossy::lost` and `Layer::entries` are `report::Entries`, not
+  `Vec<Entry>`. It derefs to a slice; `total()` counts what was left out too.
+- The readers report every unmapped element and identifier attribute, so `convert` with
+  `Loss::Refuse` refuses documents it converted before. Pass `Loss::Allow` to accept the
+  loss listed.
+- More than 256 attributes on one element, or namespaces in scope, are refused
+  (`Error::TooManyAttributes`). The XMP packet of a PDF is held to this and to the nesting
+  limit.
+- UBL credit notes: BT-9 is `cac:PaymentMeans/cbc:PaymentDueDate`, and BT-11 a
+  `cac:AdditionalDocumentReference` of type code `50`. In an invoice, `PaymentDueDate` is
+  reported as unmapped; use `cbc:DueDate`.
+- The writers report as `Dropped` a scheme version on any identifier but BT-158, and a term
+  whose companion is absent: BT-111 without BT-6, BT-82 without BT-81 (UBL), BT-85 without
+  BT-84 (CII), BT-150 without BT-149, BT-7 and BT-8 without BG-23 (CII).
+- Attributes CEN forbids in UBL are `Prohibited` entries on reading, and all `Prohibited`
+  entries belong to the schema layer.
+- Terms in entries carry the index of every repeated group: `BG-20[0]`, `BG-17[0]/BT-84`.
+  Adjust code that matches on them.
+- `EN-EXT-01` reports each extension group the profile cannot hold at that group
+  (`BG-X-45`, `BG-DEX-01`, `BG-DEX-09`, `BT-X-8`), not once at BT-113. `BR-DEX-10` to `-12`
+  report at `BG-DEX-09[n]`, not BG-22.
+- `Profile::severity_of` is `None` for a check the profile does not run.
+- Text output escapes control characters, line separators and bidirectional controls of a
+  document or file name. JSON and SVRL carry them verbatim; read values from there.
+- Command: SVRL for several files, or with `--require`, is one `<reports>` document with a
+  `svrl:schematron-output` per report. A single report is unchanged.
+- Command: `--without` and `--relevel` refuse an id no profile runs. `diff` and `inspect`
+  take `--format text|json` only.
+- Command: `rules` lists the profile restrictions too, and in the JSON a restriction of a
+  whole group has no `terms`; `restricts` names it.
+
+### Added
+
+- `en16931_formats::explain` and `en16931 explain` look up every rule id a report can
+  cite, syntax rules included. An unknown id is answered with the
+  closest one, where there is one.
+- `Profile::rules`; `en16931 rules --profile` lists exactly what each of the nine profiles
+  runs.
+- `svrl::reports_to_svrl` writes several reports as one document.
+- `fmt::Escaped`, `ValidationReport::omitted` and `count`, `Group::extension`.
+- The man page documents every command, its options and the exit codes.
+
 ### Fixed
 
-- `en16931 rules --profile xrechnung` states `BR-DE-17` and `BR-DE-21` as the
-  warnings they are; it said `fatal` for every restriction.
-- A writer's entry for an incomplete item attribute names its line:
-  `BG-25[1]/BG-32[0]/BT-161`, where it said `BG-32[0]/BT-161`.
-- The item classification's list version (BT-158 `@listVersionID`) is read in
-  both syntaxes and written in CII. It was lost in silence.
+- `validate` and `inspect` report the readable documents when a path cannot be read, and
+  exit 2. A closed standard error no longer makes the command panic.
+- `en16931 rules --profile xrechnung` states `BR-DE-17` and `BR-DE-21` as the warnings they
+  are (#43).
+- An entry for an incomplete item attribute names its line: `BG-25[1]/BG-32[0]/BT-161`
+  (#41).
+- The list version of an item classification (BT-158 `@listVersionID`) is read in both
+  syntaxes and written in CII (#40).
+- CII: a second `CountrySubDivisionName`, item `Name`, ship-to identifier or payee
+  `GlobalID` is reported; it replaced the first or was lost.
+- UBL: a note that holds only a subject code reads as BT-21 without an empty BT-22.
+- Where BT-6 equals BT-5 and BT-111 equals BT-110, the writers emit one tax total, not two.
+- SVRL leaves out U+FFFE and U+FFFF, which XML forbids.
+
+### Performance
+
+PERFORMANCE-FIGURES
+
+### Security
+
+- Reading is linear in the size of the input for repeated elements, VAT categories, tax
+  totals, attributes and namespaces; a few megabytes of them could take minutes.
+- A small document cannot make a huge report or conversion: entries are bounded, element
+  names in a path are cut at 64 bytes, and an overlong BT-5 is written once, not on every
+  amount.
+- No text of a document or file name can add a line to a report or send the terminal a
+  control sequence.
+- `roxmltree` 0.21.3, which resolves namespaces in linear time and refuses malformed
+  character references, and `lopdf` 0.48.
+
+### Documentation
+
+- Every Rust example in the READMEs and on the site is compiled, and more of the figures are
+  compared with the code. Corrected: XRechnung merges 21 of Peppol's rules, not 31; 9 of
+  KoSIT's 55 rules are not fatal, not 5.
+- The site is shorter and answers first; each page has its own search title, and the
+  structured data matches what the page shows. The empty Atom feed is gone.
 
 ### Tests
 
-- Split schema validation into smaller `xmllint` commands to respect the Windows
-  command-line limit.
+- Two sweeps hold the bindings: every child the schemas declare under every published parent,
+  and every field of a complete invoice emptied.
+- `just ci` runs what CI runs, except the fuzz targets.
+- `xmllint` runs in batches that fit a Windows command line (#39), and dependency counts are
+  measured for one fixed target (#38).
+- `cargo xtask watch` reports only releases newer than a pin. The site is built without
+  write permissions, from a Zola checked by SHA-256.
 
 ## [0.15.0] — 2026-12-23
 

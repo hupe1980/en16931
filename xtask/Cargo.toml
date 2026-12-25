@@ -6,24 +6,14 @@ description = "Build tasks for the en16931 workspace. Not published; not a depen
 
 edition.workspace      = true
 rust-version.workspace = true
-# Declared even though this member is never published: `cargo deny` walks every
-# node in the workspace graph, and an unlicensed one fails the licence gate. A
-# real field is a better answer than an exception that would also excuse the
-# next unpublished member added without thinking about it.
+# `cargo deny` checks unpublished members too.
 license.workspace      = true
 
 [dependencies]
-# Parsing a Schematron is parsing XML. `en16931` has no XML dependency and will
-# not gain one; this is an unpublished workspace member, so its dependencies
-# never reach a consumer's graph.
-#
-# It is also the same parser `en16931-formats` reads documents with — deriving
-# the binding tables with a *different* parser than the one that will read the
-# documents would make the tables agree with something nothing else uses.
+# The generators read Schematron and schemas with the parser `en16931-formats`
+# reads documents with.
 roxmltree.workspace = true
-# The OASIS UBL 2.1 schemas are published as an archive, pinned by its
-# SHA-256. Already in the lockfile through `lopdf`; no new crate.
+# Checks the archives pinned by SHA-256.
 sha2 = "0.11"
-# `cargo xtask watch` reads the Docker Hub tags API and writes its report as
-# JSON. Already in the lockfile through the workspace crates; no new crate.
+# `cargo xtask watch` reads the Docker Hub tags API and writes its report as JSON.
 serde_json = "1.0.157"
