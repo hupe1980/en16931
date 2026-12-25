@@ -900,7 +900,7 @@ impl InvoiceLine {
 
 /// BG-22 DOCUMENT TOTALS.
 ///
-/// The five `Option` terms distinguish absent from zero.
+/// The `Option` terms distinguish absent from zero.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DocumentTotals {
@@ -1288,9 +1288,8 @@ impl Invoice {
         v
     }
 
-    /// The VAT category semantics present anywhere in the document.
-    ///
-    /// Used by BR-O-11 … BR-O-14 and to decide which category families apply.
+    /// The VAT categories used on any line, allowance, charge or breakdown group,
+    /// each once.
     #[must_use]
     pub fn categories_used(&self) -> Vec<crate::VatCategory> {
         let mut v: Vec<_> = self

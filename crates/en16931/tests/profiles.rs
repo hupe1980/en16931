@@ -219,7 +219,7 @@ fn xrechnung_and_peppol_genuinely_disagree() {
     // An Austrian buyer: XRechnung's BR-DE-17 allows 389 between any parties.
     inv.buyer.address.country = Some(Code::new("AT"));
     assert!(!profiles::XRECHNUNG.validate(&inv).has("BR-DE-17"));
-    // Peppol 3.1.0's P0100 admits 389, and P0112 holds it to two German parties.
+    // Peppol's P0100 admits 389, and P0112 holds it to two German parties.
     let peppol = profiles::PEPPOL_BIS_3.validate(&inv);
     assert!(!peppol.has("PEPPOL-EN16931-P0100"));
     assert!(peppol.has("PEPPOL-EN16931-P0112"));
@@ -599,8 +599,7 @@ fn direct_debit_requires_its_own_terms_and_a_real_iban() {
     );
     assert!(report.has("BR-DE-31"), "BT-91 debited account: {report}");
 
-    // BT-89 via `PEPPOL-EN16931-R061`, which KoSIT merges into XRechnung in
-    // place of the withdrawn `BR-DE-29`.
+    // BT-89 via `PEPPOL-EN16931-R061`, which KoSIT merges into XRechnung.
     assert!(
         report.has("PEPPOL-EN16931-R061"),
         "R061 replaced BR-DE-29 and is merged into XRechnung:\n{report}"

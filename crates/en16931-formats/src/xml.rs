@@ -255,7 +255,7 @@ pub(crate) fn xs_decimal(text: &str) -> Result<rust_decimal::Decimal, String> {
 }
 
 /// A business-term path, `BG-23[0]` + `BT-117`, formatted only when an entry
-/// is recorded (eager formatting at every field read cost ~10 % read time).
+/// is recorded: eager formatting at every field read is measurable.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Term<'a> {
     group: &'a str,
@@ -666,7 +666,7 @@ pub(crate) fn of_type(code: Option<&str>) -> String {
 }
 
 /// The entry for a line's document reference that is not the invoiced object
-/// (BT-128), by its identifier in `id`.
+/// (BT-128); `id` and `code` name the elements of its identifier and type.
 pub(crate) fn other_line_document(n: Node<'_, '_>, id: &str, code: &str, group: &str) -> Entry {
     let parent = n.parent_element().map_or("", |p| name(p));
     let mut e = Entry::new(
@@ -683,8 +683,8 @@ pub(crate) fn other_line_document(n: Node<'_, '_>, id: &str, code: &str, group: 
 }
 
 /// The entry for the payment means `n`, the document's `index`th, whose credit
-/// transfer has no account. It is no BG-17 of the model, which the path makes up
-/// for with its position.
+/// transfer has no account. The model has no BG-17 for it, so the path carries
+/// its position.
 pub(crate) fn no_account(n: Node<'_, '_>, index: usize) -> Entry {
     Entry::new(
         Kind::Schema,
@@ -719,8 +719,7 @@ pub(crate) fn leaves_out(
         && b.tax_amount == en16931::InvoiceAmount::ZERO
 }
 
-/// The entry for a breakdown a writer left out ([`leaves_out`]).
-/// A term the standard gives the seller alone (BT-32, BT-33), found on another
+/// The entry for a term the standard gives the seller alone (BT-32, BT-33), found on another
 /// party and not read.
 pub(crate) fn sellers_only(n: Node<'_, '_>, term: &str, value: Option<String>) -> Entry {
     let e = Entry::new(
@@ -823,6 +822,7 @@ pub(crate) fn hierarchy_entry(inv: &en16931::Invoice, path: &'static str) -> Opt
     })
 }
 
+/// The entry for a breakdown a writer left out ([`leaves_out`]).
 pub(crate) fn left_out_entry(path: &str, i: usize) -> Entry {
     Entry::new(
         Kind::Dropped,
@@ -1033,11 +1033,8 @@ pub(crate) struct XNode {
 pub(crate) struct Xml {
     stack: Vec<XNode>,
     rules: &'static Rules,
-    /// Losses the *writer* knows about, as opposed to the ones the sequence
+    /// What the *writer* reports ([`Xml::note`]), before what the sequence
     /// tables and the prohibitions discover during rendering.
-    ///
-    /// E.g. CII nests BT-147 inside the gross-price aggregate, so a discount
-    /// without a gross price cannot be written.
     notes: Collector,
     /// Prohibition ids this document is permitted to violate.
     ///
@@ -1661,8 +1658,7 @@ mod tests {
         }
     }
 
-    /// Not well-formed, though the parser once let both through: a character
-    /// reference to no character, and one prefix declared twice.
+    /// A character reference to no character, and one prefix declared twice.
     #[test]
     fn what_xml_forbids_is_refused() {
         for bad in [

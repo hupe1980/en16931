@@ -45,15 +45,9 @@ jobs:
           echo "$ZOLA_SHA256  $archive" | sha256sum -c -
           tar -xzf "$archive" -C /usr/local/bin zola
 
-      # A missing page shows up here and not locally: the checkout has only the
-      # tracked files, so a page that is gitignored on a contributor's machine
-      # is simply absent, and any `@/…` link to it is broken. That has happened.
-      # `just tracked` is the local half of the same check — this is the half
-      # that cannot be skipped.
-      #
-      # `--drafts` is deliberately absent: a draft that reaches production is a
-      # page nobody proof-read. On a pull request the base URL is unknown, so
-      # the build only has to succeed — it is not deployed.
+      # Fails on an `@/…` link to a page that is not tracked, which a local build
+      # finds on disk (`just tracked` checks that side). Without `--drafts`, so no
+      # draft is deployed.
       - name: Build
         run: zola --root site build
 

@@ -184,11 +184,10 @@ impl GroupingLine {
 /// Its terms follow the XRechnung 3.0.2 specification, section 16. Sub-lines
 /// nest; `BR-DEX-02` sums a line's BT-131 over its children.
 ///
-/// The specification's table gives BT-129, BT-130 and BG-DEX-07 cardinality 1
-/// on a sub-line, but no KoSIT rule checks it, `BR-22`, `BR-23` and `BR-26`
-/// hold on `cac:InvoiceLine | cac:CreditNoteLine` only, and KoSIT's own
-/// `ubl-inv-br-dex-03-test.xml` leaves them out. So [`quantity`](Self::quantity)
-/// and [`price`](Self::price) are `None` when a sub-line does not state them.
+/// The specification makes BT-129, BT-130 and BG-DEX-07 mandatory on a
+/// sub-line, but no KoSIT rule checks it and KoSIT's own test documents leave
+/// them out, so [`quantity`](Self::quantity) and [`price`](Self::price) are
+/// optional.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubInvoiceLine {
@@ -267,7 +266,8 @@ impl From<InvoiceLine> for SubInvoiceLine {
 }
 
 impl SubInvoiceLine {
-    /// The sum of this sub-tree's leaf amounts, as `BR-DEX-02` computes it.
+    /// The sum of this sub-tree's leaf amounts — its BT-131 where `BR-DEX-02`
+    /// holds at every level.
     ///
     /// # Errors
     /// [`crate::AmountError::Overflow`].

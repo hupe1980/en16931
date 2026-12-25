@@ -7,7 +7,8 @@
 //! * `en16931_formats::write` takes a `Validated<P>` and stamps BT-24 from the
 //!   proved profile.
 //! * `Written::entries` names every term the target syntax had no place for
-//!   (UBL's `<CreditNote>` has no `cbc:DueDate`; CII's document element does).
+//!   (UBL's `<CreditNote>` has no `cbc:DueDate`, and BT-9 goes on the payment
+//!   means only where the invoice states BT-81).
 //! * `en16931_formats::convert` reads, writes, and reports what did not cross.
 
 use en16931::invoice::*;

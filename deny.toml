@@ -10,8 +10,7 @@ version = 2
 ignore  = [
     # `astral-tokio-tar` is unmaintained. Only `testcontainers` (a dev-dependency
     # of en16931-formats, for the veraPDF check in tests/zugferd_embed.rs) pulls
-    # it in; nothing that ships depends on it, and 0.28.0 is the latest
-    # testcontainers. Mirrored in .cargo/audit.toml.
+    # it in; nothing that ships depends on it. Mirrored in .cargo/audit.toml.
     { id = "RUSTSEC-2026-0440", reason = "unmaintained, dev-only via testcontainers 0.28" },
 ]
 

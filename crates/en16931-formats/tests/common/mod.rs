@@ -393,7 +393,7 @@ pub fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The syntax a document's element names, by its local name; `None` for
+/// The syntax a document's root element names, by its local name; `None` for
 /// anything else, malformed XML included.
 #[must_use]
 pub fn sniff(xml: &str) -> Option<en16931_formats::Syntax> {

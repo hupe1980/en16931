@@ -5,8 +5,11 @@
 //! | Regime | Rules | Tolerance | Whose |
 //! |---|---|---|---|
 //! | Totals chain | `BR-CO-10` … `BR-CO-16` | exact | CEN |
-//! | VAT derivation | `BR-CO-17`, `BR-S-08/09`, `BR-IG/IP-08/09` | ±1.00 | CEN artefacts |
+//! | VAT derivation | `BR-CO-17`, `BR-S/IG/IP-09` | ±1.00 | CEN artefacts |
 //! | Line & allowance derivation | `PEPPOL-EN16931-R120`, `-R040` | ±0.02 | Peppol |
+//!
+//! The `-08` rows (BT-116) are exact in one syntax's artefact and ±1.00 in the
+//! other's; see [`Binding`](crate::validation::Binding).
 //!
 //! Rounding follows XPath (ties towards +∞); see `arith`.
 
@@ -478,8 +481,7 @@ rule!(BR_CL_23, "BR-CL-23", Fatal, ArtefactOnly, terms: [bt::LINE_UNIT_CODE],
 |inv, f| {
     for (i, line) in inv.lines.iter().enumerate() {
         if !line.unit_code.is_blank() && !line.unit_code.is_in(lists::UNIT_CODES) {
-            // `"kwh"` for `KWH` is the single most common unit-code bug, and a
-            // list of 2 162 values is not something a reader greps by eye.
+            // Hinted (`"kwh"` for `KWH`): the list of 2 162 values is too long to scan.
             f.at_maybe_hinted(
                 Path::at_term(Group::Line, i, bt::LINE_UNIT_CODE),
                 crate::codes::guard::UNIT.advice(line.unit_code.as_str()),
@@ -488,14 +490,13 @@ rule!(BR_CL_23, "BR-CL-23", Fatal, ArtefactOnly, terms: [bt::LINE_UNIT_CODE],
     }
 });
 
-// ── Normative in the standard, absent from the artefacts ──────────────────────
+// ── Normative in the standard, absent from the UBL and CII artefacts ──────────
 
 rule!(BR_CO_25, "BR-CO-25", Fatal, StandardOnly, terms: [bt::DUE, bt::DUE_DATE, bt::PAYMENT_TERMS],
 "In case the Amount due for payment (BT-115) is positive, either the Payment due date (BT-9) \
  or the Payment terms (BT-20) shall be present.",
 |inv, f| {
-    // Invoices only: the artefact binds this to `ubl-invoice:Invoice`, and
-    // CEN's conformance suite has credit-note cases where it must not fire.
+    // Invoices only: CEN's unit tests have credit notes where it must not fire.
     if is_credit_note(inv) {
         return;
     }
@@ -744,8 +745,8 @@ mod registry_tests {
         let ids: Vec<&str> = CORE.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids.len(), CORE.len());
 
-        // Nine categories × the five rows whose ids end in these, plus BR-B-01,
-        // BR-O-11 and BR-O-14, and the `-01`/`-05` of nothing else.
+        // The five rows of the nine category families, plus every other core id
+        // with one of these endings.
         let family_rows = ids
             .iter()
             .filter(|id| {
@@ -789,7 +790,7 @@ mod registry_tests {
                 assert!(explain(&id).is_some(), "{id} missing");
             }
         }
-        // CEN's spellings before 1.3.17 reach nothing.
+        // CEN's older `BR-AF-*` / `BR-AG-*` spellings are not aliases.
         assert!(explain("BR-AF-8").is_none());
         assert!(explain("BR-AG-9").is_none());
     }
@@ -815,7 +816,7 @@ mod provenance_tests {
         }
     }
 
-    /// Exactly one core rule is in the standard and absent from the artefacts.
+    /// Exactly one core rule is in the standard and in neither syntax's artefact.
     #[test]
     fn br_co_25_is_the_only_standard_only_rule() {
         let ids: Vec<_> = CORE

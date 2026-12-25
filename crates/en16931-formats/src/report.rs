@@ -33,17 +33,17 @@ use en16931::{Severity, ValidationReport};
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub enum Kind {
-    /// An element the reader does not map: outside the EN 16931 subset, another
-    /// CIUS's addition, or an extension the declared profile does not define.
+    /// An element or attribute the reader does not map: outside the EN 16931
+    /// subset, another CIUS's addition, an extension the declared profile does
+    /// not define, or a further value of a term the model holds once.
     Unmapped,
     /// A value present and not representable in the model — `123` as a date,
     /// `yes` as a boolean, a code outside the binding's list. The term is left
     /// absent.
     Malformed,
-    /// A term the model requires that the document does not carry: the
-    /// element is absent or empty. The model's field cannot be absent, so it
-    /// holds a placeholder (its neutral value — zero, an empty code); this
-    /// entry says the placeholder is not the document's value.
+    /// A required element that is absent or empty. Where the model's field
+    /// cannot be absent it holds a placeholder (zero, an empty code), which is
+    /// not the document's value.
     Missing,
     /// A second or later occurrence of an element the syntax allows once. The
     /// first occurrence is read; this one is not.
@@ -52,9 +52,9 @@ pub enum Kind {
     /// CEN publishes as a warning (`CII-SR-475`: a second `ram:Name` in one
     /// BG-24). The first occurrence is read; the layer stays valid.
     Repeated,
-    /// A schema-level fact that is not a duplicate: a spelling the schema does
-    /// not admit and the reader accepted anyway, or (writing) a required
-    /// element the model lacks.
+    /// A breach of the schema or a syntax rule that is not a duplicate: an
+    /// element out of place, absent or blank, a spelling the schema does not
+    /// admit, or (writing) a required element the model lacks.
     Schema,
     /// The bytes could not be read as an invoice at all — not well-formed, an
     /// encoding refused, nested too deep, a PDF refused.
@@ -153,7 +153,8 @@ pub struct Entry {
     /// The value as the document carries it, when there is one.
     pub value: Option<String>,
     /// The artefact rule this entry cites, when one exists — `UBL-CR-646`,
-    /// `CII-SR-475`. Never a registry rule id: an entry is not a finding.
+    /// `CII-SR-475`, or a business rule whose assertion the syntax alone fails
+    /// (`BR-47` on a tax category that is not VAT).
     pub rule: Option<String>,
     /// The binding's statement of what happened and why.
     pub message: String,
@@ -212,10 +213,9 @@ impl Entry {
     }
 
     /// Whether this entry means document content did not reach the other side
-    /// of a conversion: an element not mapped, a value not held, a required
-    /// term the source lacks (its placeholder would be written as if it were
-    /// the document's), a duplicate not read, a term the target cannot carry
-    /// or may not carry.
+    /// of a conversion: an element not mapped, a value not held, a duplicate not
+    /// read, a term the target cannot or may not carry, or a required term the
+    /// source lacks, whose placeholder would be written as the document's value.
     #[must_use]
     pub fn is_loss(&self) -> bool {
         self.kind.is_loss()
@@ -556,7 +556,7 @@ impl fmt::Display for Validity {
 pub struct Layer {
     /// Whether it passed.
     pub validity: Validity,
-    /// What it has to say, in document order.
+    /// What it has to say, in the order reported.
     pub entries: Entries,
 }
 
@@ -634,9 +634,9 @@ pub struct RuleSet {
     /// The authority releases its rules were verified against —
     /// `CEN validation-1.3.17`.
     pub artefacts: Vec<String>,
-    /// Core rules the profile does not run: non-empty only for a totals-only
-    /// profile (ZUGFeRD MINIMUM, BASIC WL), so "no fatal finding" is never read
-    /// as "every rule passed".
+    /// Core rules the profile does not run, so that "no fatal finding" is not
+    /// read as "every rule passed". Non-empty for ZUGFeRD MINIMUM and BASIC WL,
+    /// and for EXTENDED, whose authority replaces some.
     pub left_out: Vec<String>,
 }
 
@@ -666,8 +666,9 @@ pub struct Report {
     pub container: Layer,
     /// Reading the syntax: unreadable bytes, unmapped elements, malformed values.
     pub syntax: Layer,
-    /// What this crate checks of the schema: single-occurrence elements and
-    /// spellings the schema does not admit. Not full XSD validation.
+    /// What this crate checks of the schema and the syntax rules: the place,
+    /// presence and repetition of elements, and blank values. Not full XSD
+    /// validation.
     pub schema: Layer,
     /// The business rules.
     pub semantic: Semantic,

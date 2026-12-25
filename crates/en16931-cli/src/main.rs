@@ -888,9 +888,8 @@ fn to_stderr(line: std::fmt::Arguments<'_>) {
     let _ = writeln!(std::io::stderr().lock(), "{line}");
 }
 
-/// The one place anything reaches standard output (or `path`).
-///
-/// Not `println!`, which panics on a closed pipe; a broken pipe is silent here.
+/// The one place anything reaches standard output (or `path`). A broken pipe is
+/// silent.
 fn write_out(path: Option<&std::path::Path>, bytes: &[u8]) -> Result<(), String> {
     match path {
         Some(p) => std::fs::write(p, bytes).map_err(|e| format!("{}: {e}", shown(p))),

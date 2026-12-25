@@ -1,6 +1,7 @@
-//! CEN's UBL syntax rules about what no term maps: the decimals of every amount,
-//! the attributes of every binary object, what a document reference of type 130
-//! (BT-18) may carry, and — warnings at CEN — the attributes outside the subset.
+//! The UBL rules the model cannot show a breach of: empty elements, the currency
+//! and decimals of amounts, the attributes of binary objects, what each document
+//! reference may carry, tax categories that are not VAT, and — warnings at CEN —
+//! the attributes outside the subset.
 
 use super::prohibitions::forbidden_attribute;
 use crate::report::{Entry, Kind};

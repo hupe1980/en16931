@@ -69,7 +69,6 @@ fn utf16be(name: &str) -> Object {
     )
 }
 
-/// A conforming hybrid PDF carrying `attachments`.
 /// A conforming hybrid PDF carrying `attachments`; the metadata names the
 /// first attachment, if any.
 fn pdf_with(attachments: &[(&str, &[u8])]) -> Vec<u8> {

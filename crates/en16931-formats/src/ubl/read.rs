@@ -423,8 +423,6 @@ impl Reader {
         } else {
             DocumentKind::Invoice
         };
-        // UBL splits allowances and charges by `ChargeIndicator`, and the totals
-        // by which `TaxTotal` carries subtotals. Both need a second pass.
         for c in kids(root) {
             match name(c) {
                 "CustomizationID" => inv.specification_id = non_empty(own_text(c)),
@@ -643,8 +641,8 @@ impl Reader {
                 continue;
             }
             if !is_doc && !is_tax {
-                // A total in a third currency: the model has no place for it,
-                // and as information it let BT-110 go missing unremarked.
+                // The model has no place for a third currency. Fatal, because
+                // BT-110 may be absent for it.
                 let e = Entry::new(
                     Kind::Malformed,
                     seen.path,
@@ -754,9 +752,8 @@ impl Reader {
                     if let Some(s) = kid(c, "TaxScheme") {
                         self.unmapped.rest(s, &["ID"]);
                     }
-                    // BT-31 versus BT-32 is decided by the tax scheme, not by
-                    // position: `VAT` is the VAT identifier, anything else the
-                    // registration identifier.
+                    // The scheme, not the position, tells BT-31 (`VAT`) from
+                    // BT-32 (anything else).
                     let scheme = kid(c, "TaxScheme").and_then(|s| text(s, "ID"));
                     let id = text(c, "CompanyID");
                     // CEN binds both by the scheme, so neither holds without one.
@@ -1098,10 +1095,8 @@ impl Reader {
         if let Some(s) = kid(n, "TaxScheme") {
             self.unmapped.rest(s, &["ID"]);
         }
-        // The category is read whatever the scheme: CEN's own `BR-CL-17` /
-        // `BR-CL-18` cases carry it with no `cac:TaxScheme` and expect it
-        // checked. A scheme stated as something other than VAT is said —
-        // EN 16931 carries VAT only, and `BR-47`'s binding would not count it.
+        // The category is read whatever the scheme: CEN's `BR-CL-17` /
+        // `BR-CL-18` cases have no `cac:TaxScheme` and expect it checked.
         if let Some(scheme) = kid(n, "TaxScheme").and_then(|s| text(s, "ID"))
             && !is_vat(Some(&scheme))
         {
@@ -1368,14 +1363,12 @@ impl Reader {
     }
 
     /// One line or sub-line; `group` is its term path, `BG-25[0]` or
-    /// `BG-25[0]/BG-DEX-01[1]`, passed in rather than counted, which would make
-    /// a document quadratic.
+    /// `BG-25[0]/BG-DEX-01[1]`.
     ///
-    /// Which absent term is reported is [`crate::required::requirement`]'s
-    /// call: no line rule holds beneath a sub-line, so a `cac:SubInvoiceLine`
-    /// may leave BT-129, BT-130 and BG-29 out (the KoSIT validator accepts it).
-    /// Present but empty is still refused there: UBL's schema requires a
-    /// value wherever the element is. A refused value is held as a placeholder.
+    /// [`crate::required::requirement`] decides which absent term is reported:
+    /// a `cac:SubInvoiceLine` may leave BT-129, BT-130 and BG-29 out. Present
+    /// but empty is refused there too, by UBL's schema, and held as a
+    /// placeholder.
     fn line(&mut self, n: Node<'_, '_>, group: &str) -> InvoiceLine {
         let sub = name(n) == "SubInvoiceLine";
         let group = group.to_owned();

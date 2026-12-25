@@ -2,14 +2,9 @@
 
 //! A reader never invents a value and never drops one silently.
 //!
-//! Two halves. The named regressions: each one a document a receiver was
-//! (or would have been) told to accept although a value in it was invented or
-//! lost — GitHub #14 and #15 among them, as their reporter wrote them. And the
-//! per-element sweep: every leaf of the maximal invoice and credit note, in
-//! both syntaxes, replaced by a value its term cannot hold and, separately,
-//! deleted; each case must either carry the document's value into the model
-//! or record an entry at that element. That sweep is the check that the
-//! readers record what they refuse.
+//! Named regressions first, then the per-element sweep
+//! ([`sweep_every_element_value_currency_and_absence`]), which is the check that
+//! the readers record what they refuse.
 
 #![allow(
     clippy::disallowed_methods,
@@ -76,10 +71,10 @@ const QUANTITY: [(Syntax, &str); 2] = [
     (Syntax::Ubl, "cbc:InvoicedQuantity"),
 ];
 
-// ── #14: a value the reader cannot read ─────────────────────────────────────
+// ── a value the reader cannot read ──────────────────────────────────────────
 
-/// GitHub #14, the reporter's program: a quantity that is not a number was
-/// read as 0, recorded nothing, and was accepted.
+/// GitHub #14: a quantity that is not a number is reported and rejected, not
+/// read as 0.
 #[test]
 fn issue_14_a_quantity_that_is_not_a_number_is_malformed() {
     for (syntax, tag) in QUANTITY {
@@ -105,9 +100,7 @@ fn issue_14_a_quantity_that_is_not_a_number_is_malformed() {
     }
 }
 
-/// The other numeric terms the readers parsed with a discarded error. Each
-/// value is read from its element's text; `1,50` is the decimal comma a real
-/// producer writes.
+/// So are a price with a decimal comma (`1,50`) and a rate with a percent sign.
 #[test]
 fn every_numeric_term_that_does_not_parse_is_malformed() {
     let cases: &[(Syntax, &str, &str)] = &[
@@ -157,10 +150,10 @@ fn every_numeric_term_that_does_not_parse_is_malformed() {
     }
 }
 
-// ── #15: a term the document does not carry ─────────────────────────────────
+// ── a term the document does not carry ──────────────────────────────────────
 
-/// GitHub #15, the reporter's program: an exempt breakdown without
-/// `ram:CalculatedAmount` read as BT-117 = 0.00, consistent, and accepted.
+/// GitHub #15: an exempt breakdown without `ram:CalculatedAmount` is reported
+/// and rejected, though the placeholder BT-117 = 0.00 is consistent.
 #[test]
 fn issue_15_an_absent_vat_category_tax_amount_is_missing() {
     // the shipped XRechnung example, all lines exempt (E, 0 %)
@@ -284,7 +277,7 @@ fn a_built_invoice_reads_back_with_no_entry() {
 
 // ── currency ────────────────────────────────────────────────────────────────
 
-/// An amount in another currency than BT-5 was read as if it were in BT-5.
+/// An amount in another currency than BT-5 is reported, naming both.
 #[test]
 fn an_amount_in_a_foreign_currency_is_malformed() {
     for (syntax, tag) in [
@@ -316,9 +309,10 @@ fn an_amount_in_a_foreign_currency_is_malformed() {
     }
 }
 
-// ── the remaining silent drops ──────────────────────────────────────────────
+// ── other values the model cannot hold ──────────────────────────────────────
 
-/// A CII price-level charge was read as a discount: the opposite sign.
+/// A CII price-level charge is reported, not read as a discount: it has the
+/// opposite sign.
 #[test]
 fn a_cii_price_level_charge_is_not_read_as_a_discount() {
     let mut inv = common::maximal();
@@ -349,7 +343,7 @@ fn a_cii_price_level_charge_is_not_read_as_a_discount() {
     }
 }
 
-/// Attachment content that is not base64 decoded into garbage, silently.
+/// Attachment content that is not base64 is reported.
 #[test]
 fn attachment_content_that_is_not_base64_is_malformed() {
     let inv = common::maximal();
@@ -369,10 +363,9 @@ fn attachment_content_that_is_not_base64_is_malformed() {
     }
 }
 
-/// A CII reference whose `TypeCode` is none of 50, 130, 916 cannot be told to
-/// be BT-17, BT-18 or BG-24; it was read as BG-24 without a word. A UBL
-/// `DocumentTypeCode` other than 130 is a supporting document by CEN's binding,
-/// and its code is now said, not dropped.
+/// A CII reference whose `TypeCode` is none of 50, 130, 916 is not BT-17, BT-18
+/// or BG-24, and is reported. A UBL `DocumentTypeCode` other than 130 is a
+/// supporting document by CEN's binding, and its code is reported.
 #[test]
 fn an_unknown_reference_type_code_is_reported() {
     let inv = common::maximal();
@@ -436,28 +429,18 @@ fn an_unknown_reference_type_code_is_reported() {
 
 // ── the per-element sweep ───────────────────────────────────────────────────
 
-/// One case the sweep may pass without a round trip or an entry, with why.
-/// Paths are local names from below the document element. The list is
-/// asserted exactly: an exception that stops being needed fails the sweep.
+/// The cases that may pass without a round trip or an entry, with why. Paths are
+/// local names from below the document element. Asserted exactly: an exception
+/// nothing needs fails the sweep.
 const EXCEPTIONS: &[(Syntax, Op, &str, &str)] = &[
-    // A tax category's scheme (UBL) or type code (CII) absent: the category
-    // is read regardless, as CEN's `BR-CL-17` / `BR-CL-18` cases read it, and
-    // the writer states VAT, the only tax EN 16931 carries. A scheme stated as
-    // something else is said (`Unmapped`).
-    // Any scheme other than VAT makes the company identifier BT-32 (CEN:
-    // `upper-case(cbc:ID) != 'VAT'`); the scheme's own value is not a term,
-    // and the writer writes BT-32 under its own.
+    // CEN's binding: `upper-case(cbc:ID) != 'VAT'`. The writer writes BT-32 under
+    // a scheme of its own.
     (
         Syntax::Ubl,
         Op::Value,
         "AccountingSupplierParty/Party/PartyTaxScheme/TaxScheme/ID",
         "a non-VAT scheme is BT-32; its value is no term",
     ),
-    // D16B makes a price allowance's indicator optional and CEN only warns
-    // (`CII-SR-119`): read as the discount it can only be, it is written back
-    // with the indicator stated.
-    // CII carries BT-149 on both prices; with the gross one deleted, the
-    // net one's value is written on both — the same term, not an invention.
     (
         Syntax::Cii,
         Op::Delete,
@@ -616,12 +599,11 @@ fn sweep(syntax: Syntax, seed: &str) -> (usize, Vec<(Op, String)>) {
     (cases, silent)
 }
 
-/// **The check that the readers record what they refuse**:
-/// every element of the maximal invoice and credit note, in both syntaxes —
-/// each leaf's value replaced by text no term can hold (and an out-of-range
-/// number where the value is one), each amount's currency by an invalid and a
-/// foreign code, and every element, groups included, deleted. Each case must
-/// carry the document's value into the model, not invent one, or be said.
+/// Every element of the maximal invoice and credit note, in both syntaxes: each
+/// leaf's value replaced by text no term can hold (and an out-of-range number
+/// where the value is one), each amount's currency by an invalid and a foreign
+/// code, and every element, groups included, deleted. Each case must carry the
+/// document's value into the model without inventing one, or record an entry.
 #[test]
 fn sweep_every_element_value_currency_and_absence() {
     let mut inv = common::maximal();

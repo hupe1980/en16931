@@ -51,8 +51,8 @@ pub enum Recommendation {
     /// Do not process it; [`Received::reasons`] says why.
     Reject,
     /// The document is not an EN 16931 invoice (ZUGFeRD MINIMUM, BASIC WL):
-    /// the totals its terms carry were checked, and whether to process it is a
-    /// business decision, not a validation result.
+    /// only the core rules on the terms it has ran, and whether to process it
+    /// is a business decision.
     Undefined,
 }
 
@@ -371,8 +371,8 @@ fn cen_only(rule: &str) -> bool {
 
 /// The schema layer as `profile` reads it.
 ///
-/// KoSIT's XRechnung configuration reports two of CEN's warning-level CII
-/// single-occurrence rules at error ([`crate::cii::KOSIT_RAISED`]); under a
+/// KoSIT's XRechnung configuration raises some of CEN's warning-level CII
+/// single-occurrence rules to error (`crate::cii::KOSIT_RAISED`); under a
 /// profile built on that configuration, such a repeat is a duplicate.
 fn schema_under(profile: &Profile, mut entries: Entries) -> Layer {
     if profile.artefacts.contains(&profiles::KOSIT_CONFIG) {

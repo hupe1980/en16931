@@ -45,8 +45,8 @@ pub struct Report {
     pub suppressed: Vec<String>,
     /// Rules reported at another severity than the authority publishes.
     pub relevelled: Vec<Relevelled>,
-    /// Core rules the profile does not run — non-empty only for a totals-only
-    /// profile (ZUGFeRD MINIMUM, BASIC WL).
+    /// Core rules the profile does not run — non-empty only for ZUGFeRD
+    /// MINIMUM, BASIC WL and EXTENDED ([`Profile::left_out`](crate::Profile::left_out)).
     pub left_out: Vec<String>,
     /// Where the document came from — a file name — when the caller knows.
     pub source: Option<String>,
@@ -146,8 +146,8 @@ pub struct Layer {
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentEntry {
-    /// What happened — `unmapped`, `malformed`, `duplicate`, `repeated`,
-    /// `schema`, `unreadable`, `container`, `ambiguous`, `dropped`,
+    /// What happened — `unmapped`, `malformed`, `missing`, `duplicate`,
+    /// `repeated`, `schema`, `unreadable`, `container`, `ambiguous`, `dropped`,
     /// `prohibited`, `derived`.
     pub kind: String,
     /// `fatal`, `warning` or `information`. A fatal entry makes its layer
@@ -159,7 +159,7 @@ pub struct DocumentEntry {
     pub term: Option<String>,
     /// The value as the document carries it.
     pub value: Option<String>,
-    /// The artefact rule the entry cites — never a registry rule id.
+    /// The artefact rule the entry cites, such as `UBL-CR-646`.
     pub rule: Option<String>,
     /// The binding's statement of what happened.
     pub message: String,
@@ -178,7 +178,7 @@ pub struct Artefact {
     pub authority: String,
     /// The repository, without the host, so the ref can be fetched.
     pub repo: String,
-    /// The release tag, verbatim.
+    /// The release tag, or the commit where there is none, verbatim.
     pub git_ref: String,
 }
 

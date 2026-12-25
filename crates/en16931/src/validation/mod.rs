@@ -170,7 +170,7 @@ impl core::error::Error for UnknownSeverity {}
 pub enum Source {
     /// In EN 16931-1's rule tables and in the CEN artefacts.
     Both,
-    /// Normative in EN 16931-1, **not shipped** as an artefact assertion.
+    /// Normative in EN 16931-1, asserted by neither the UBL nor the CII artefact.
     StandardOnly,
     /// Added by the artefacts, rendering normative prose as an assertion.
     ArtefactOnly,
@@ -322,7 +322,7 @@ impl ValidationReport {
 
     /// The authority releases the rules that ran were verified against.
     ///
-    /// Empty only for a report built by hand.
+    /// Empty for a deserialised report; [`crate::Report`] keeps them.
     #[must_use]
     pub fn artefacts(&self) -> &'static [profile::ArtefactRef] {
         self.artefacts
@@ -599,13 +599,16 @@ impl Collected {
     }
 }
 
-/// Which syntax's assertions a run holds the VAT breakdown to.
+/// Which syntax's assertions a run holds the VAT breakdown and BT-6 to.
 ///
-/// CEN writes `BR-*-01` and `BR-*-08` once per syntax, and the two disagree. For
-/// the taxed categories (S, L, M) the UBL artefact allows BT-116 to be up to
-/// 1.00 off and the CII one compares to the cent; for the untaxed ones it is the
-/// other way round. Which of them rejects a breakdown (BG-23) nothing uses is
-/// swapped in the same way.
+/// CEN's UBL and CII artefacts differ on:
+///
+/// * `BR-*-08`: for the taxed categories (S, L, M), UBL allows BT-116 to be
+///   less than 1.00 off and CII compares to the cent; for the untaxed ones it
+///   is the other way round, except `O`, exact in both.
+/// * `BR-*-01`: a breakdown (BG-23) nothing uses is rejected by UBL for the
+///   taxed categories and by CII for the others.
+/// * `BR-53`: only CII rejects a BT-6 equal to BT-5.
 ///
 /// A model has no syntax, so the default is what **both** accept: an invoice
 /// that passes can be written in either. A document already in one syntax is
@@ -650,7 +653,7 @@ pub(crate) fn raised(rule: &'static Rule, invoice: &Invoice) -> Vec<Finding> {
 }
 
 impl Findings<'_> {
-    /// The syntax this run holds the breakdown to.
+    /// The syntax whose assertions apply.
     pub(crate) const fn binding(&self) -> Binding {
         self.binding
     }

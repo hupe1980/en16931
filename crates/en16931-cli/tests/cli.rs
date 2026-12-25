@@ -1666,8 +1666,8 @@ fn embed_refuses_with_exit_one_and_misuse_with_two() {
     assert!(!out.exists(), "nothing is written on a refusal");
 }
 
-/// GitHub #14 and #15 through the command line: an unreadable quantity and an
-/// absent VAT category tax amount are rejected, each named by business term.
+/// An unreadable quantity and an absent VAT category tax amount are rejected,
+/// each named by business term.
 #[test]
 fn a_value_the_reader_cannot_read_or_a_missing_term_is_rejected_by_name() {
     let valid = valid_ubl();

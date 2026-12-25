@@ -54,7 +54,7 @@ pub struct Withdrawn {
     pub note: Option<&'static str>,
 }
 
-/// The EAS schemes withdrawn since CEN artefact `validation-1.2.0`.
+/// The withdrawn EAS schemes this crate has a hint for, not every one withdrawn.
 ///
 /// From the OpenPeppol eDEC code-list change log.
 pub static WITHDRAWN: &[Withdrawn] = &[

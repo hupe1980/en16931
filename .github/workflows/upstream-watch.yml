@@ -1,7 +1,7 @@
 name: Upstream watch
 
 # Is any pin behind its source? `cargo xtask watch` compares every pin in
-# `xtask/src/fetch.rs` (the fetched repositories and archive, the watched-only
+# `xtask/src/fetch.rs` (the fetched repositories and archives, the watched-only
 # repositories, the veraPDF images) with what upstream publishes now, tagged or
 # not. This job keeps one issue per source that moved, labelled
 # `upstream-watch`: opened or updated (with the run date) while it is behind,

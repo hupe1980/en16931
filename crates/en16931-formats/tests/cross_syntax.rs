@@ -212,7 +212,7 @@ fn bt_90_survives_the_crossing_in_both_directions() {
 /// BT-89 survives CII when the invoice has neither BT-20 nor BT-9.
 ///
 /// CII carries the mandate reference inside `ram:SpecifiedTradePaymentTerms`,
-/// which the writer used to emit only for payment terms or a due date.
+/// which must then be written for its sake alone.
 #[test]
 fn bt_89_survives_cii_without_payment_terms_or_due_date() {
     use en16931::invoice::{DirectDebit, PaymentInstructions};
@@ -390,9 +390,8 @@ fn a_number_that_is_not_one_is_reported() {
             let xml = if syntax == Syntax::Ubl { &ubl } else { &cii };
             let probe = with_text(xml, anchors, tag, value);
             let got = en16931_formats::read(probe.as_bytes()).expect("readable");
-            // CII's net BT-149 that is not read differs from the gross
-            // price's, which is its own entry; the probed value is reported
-            // exactly once.
+            // A net BT-149 that is not read also differs from the gross
+            // price's, a second entry with another value.
             let values: Vec<Option<&str>> = got
                 .entries_of(Kind::Malformed)
                 .map(|e| e.value.as_deref())

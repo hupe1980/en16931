@@ -3,9 +3,7 @@
 #
 # Three crates: `en16931` (the model and the rules), `en16931-formats` (the
 # syntax bindings) and `en16931-cli` (the command). Most recipes run over the
-# whole workspace; the ones that assert a *property of one crate* are named for
-# it, because "the workspace builds for wasm32" would be a weaker and less
-# useful claim than "en16931 does".
+# whole workspace.
 
 # ── Default ───────────────────────────────────────────────────────────────────
 # Show all available recipes.
@@ -43,21 +41,14 @@ check:
 
 # Clippy over the feature combinations a consumer can actually select.
 #
-# `just lint` runs `--all-features`, the one combination where nothing is
-# `cfg`-ed out — so it cannot see code that is dead without a feature, or code
-# that fails to compile without one. `Xml::waiving` is called only by the UBL
-# writer, and under `--features cii` alone it is dead code `-D warnings`
-# rejects.
-#
-# The same list as `.github/workflows/ci.yml`: CI calling this recipe would put
-# a `just` install in front of every job for one step's worth of sharing.
+# `just lint` runs `--all-features`, so it cannot see code that is dead or does
+# not compile without a feature. The same list as `.github/workflows/ci.yml`.
 [doc("Clippy over every feature combination CI checks.")]
 features:
     #!/usr/bin/env bash
     set -euo pipefail
     run() { echo "  $*"; cargo clippy -q "$@" -- -D warnings; }
-    # en16931 — the model. Its whole claim is that the default build is small,
-    # so every optional piece is checked alone.
+    # en16931 — the model: each optional piece alone.
     run -p en16931 --all-targets --no-default-features
     run -p en16931 --all-targets --no-default-features --features svrl
     run -p en16931 --all-targets --no-default-features --features serde
@@ -81,11 +72,10 @@ test *ARGS:
 test-all:
     cargo test --workspace --all-targets --all-features
 
-# As `test-all`, but a missing the reference corpus is a **failure** rather than a skip.
+# As `test-all`, but a missing reference corpus is a failure rather than a skip.
 #
-# What CI runs. Use it locally after `just references` to confirm the conformance and
-# corpus suites are really executing — a skipped suite and a passing one look
-# identical in the summary line, which is how 500 documents went unread.
+# What CI runs. Use it after `just references`: a skipped suite and a passing one
+# look the same in the summary line.
 [doc("As test-all, but a missing the reference corpus is a failure rather than a skip.")]
 test-artefacts:
     EN16931_REQUIRE_SPEC=1 cargo test --workspace --all-targets --all-features
@@ -131,9 +121,6 @@ msrv:
     cargo "+$v" build --workspace --no-default-features
 
 # ── Per-crate guarantees ──────────────────────────────────────────────────────
-#
-# These are the claims a workspace-wide command would quietly destroy. Running
-# them per crate is not tidiness; it is the assertion.
 
 # `en16931` must keep building for wasm32 — no I/O, no XML, no PDF.
 #
@@ -145,12 +132,10 @@ wasm:
     RUSTFLAGS="-D warnings" cargo build -p en16931 --target wasm32-unknown-unknown --no-default-features --features svrl,serde
     RUSTFLAGS="-D warnings" cargo build -p en16931-formats --target wasm32-unknown-unknown --features cii
 
-# Every dependency-graph size the documentation claims, measured. A number
-# repeated in five files is a number nobody rechecks.
+# Every dependency-graph size the documentation claims, measured.
 #
-# `--edges normal` excludes dev and build edges: this is the graph a *consumer*
-# gets. Counts include the crate itself. Raising a limit is a decision — the
-# small graph is why `en16931` reaches `wasm32`.
+# `--edges normal` excludes dev and build edges: this is the graph a consumer
+# gets. Counts include the crate itself.
 #
 # One target, whatever the host: the `zugferd` graph has no `libc` on Windows, so
 # the host's own graph is one crate smaller there. Nothing is built, so the target
@@ -179,8 +164,7 @@ deps:
     check "en16931-formats (zugferd)"    57 en16931-formats --features zugferd
     # `billing` depends on `rust_decimal` alone, so the feature adds one crate.
     check "en16931 (billing adapter)"    11 en16931 --features billing
-    # No limit on `en16931-cli`: it is a binary, so its graph is in nobody's
-    # dependency tree and the argument that shapes the libraries' does not apply.
+    # No limit on `en16931-cli`: a binary is in nobody's dependency graph.
     test "$fail" = 0 || {
       echo
       echo "A documented graph size is wrong. Either the dependency should not be"
@@ -231,18 +215,6 @@ tracked:
 
 # ── Do the roadmap and the specifications agree? ───────────────────────────────
 
-# The roadmap and the specifications agree, and nothing published points into
-# them. Local only, like `tracked`: `concepts/`, `specs/` and `.specify/` are
-# gitignored, so CI has neither side to compare.
-#
-# 1. Every roadmap item (### `#anchor`) in concepts/ROADMAP.md names one spec
-#    folder on a **Specified as:** line, and every folder under specs/ (outside
-#    archive/) is named by exactly one item.
-# 2. Nothing public — crates' src, tests, examples, benches, the READMEs, the
-#    CHANGELOG, the site, xtask, CI — cites a path into concepts/, specs/ or
-#    .specify/: its reader cannot open it. The reference corpus is no exception;
-#    its location lives in .cargo/config.toml (`EN16931_REFERENCE`) and the code
-#    reads the variable.
 # A tag or branch can be moved to other code; a commit cannot. Every action a
 # workflow runs is named by commit, with its tag or branch as a comment
 # (`owner/repo@<40 hex> # v1.2.3`). Local reusable workflows (`./…`) are ours.
@@ -261,6 +233,14 @@ pins:
     fi
     echo "  every action is pinned by commit ✓"
 
+# The roadmap and the specifications agree, and nothing published points into
+# them. Local only, like `tracked`: both are gitignored, so CI has neither.
+#
+# 1. Every roadmap item (### `#anchor`) names one spec folder on a **Specified
+#    as:** line, and every spec folder (outside archive/) is named by one item.
+# 2. Nothing public (the crates, the READMEs, the CHANGELOG, the site, xtask, CI)
+#    cites an internal path, which its reader cannot open. That includes the
+#    reference corpus: the code reads `EN16931_REFERENCE` (.cargo/config.toml).
 [doc("Check ROADMAP ↔ specs/, and that nothing published cites internal paths.")]
 concepts-check:
     #!/usr/bin/env bash
@@ -298,10 +278,7 @@ codegen-check:
 
 # ── Documentation ─────────────────────────────────────────────────────────────
 
-# Build the docs, warnings as errors.
-#
-# `-D warnings` is what catches a broken intra-doc link. Without it, a
-# `[`crate::foo`]` pointing at something deleted is a warning nobody reads.
+# Build the docs, warnings as errors: a broken intra-doc link fails.
 [doc("Build the docs, warnings as errors.")]
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
@@ -318,9 +295,8 @@ doc-open:
 
 # ── The documentation site ────────────────────────────────────────────────────
 #
-# `site/` is a Zola site — the landing page and the prose documentation. The API
-# reference is rustdoc's job and lives on docs.rs; this is the part that explains
-# *why*, which rustdoc is the wrong shape for.
+# `site/` is a Zola site: the landing page and the prose documentation. The API
+# reference is rustdoc's, on docs.rs.
 #
 # `just ci` builds and checks it; `.github/workflows/site.yml` deploys it on its
 # own, so a prose change does not wait for the conformance suites.
@@ -348,10 +324,8 @@ site-check: tracked
 
 # Re-render the Open Graph card from its SVG source.
 #
-# The PNG is committed because the build must not depend on a rasteriser being
-# installed, and because the PNG is what X, LinkedIn and Slack actually fetch —
-# none of them renders an SVG card, they just show none. Run after editing
-# `site/static/social-card.svg`.
+# X, LinkedIn and Slack show no SVG card, and the site build has no rasteriser, so
+# the PNG is committed. Run after editing `site/static/social-card.svg`.
 [doc("Re-render the Open Graph card PNG from its SVG source.")]
 site-card:
     rsvg-convert -w 1200 -h 630 site/static/social-card.svg -o site/static/social-card.png
@@ -414,17 +388,14 @@ fuzz TARGET SECS="60":
 
 # ── Mutation testing (cargo-mutants; config in .cargo/mutants.toml) ───────────
 #
-# Local only, not in CI. `mutants-diff` mutates the lines a change touches. The full
-# sweep (`mutants`) is optional and slow — run it by hand, or through the
-# `mutants.yml` workflow. Survivors are recorded in .cargo/mutants-baseline.txt,
-# one `survivor  # reason` per line; a run fails on a survivor that is not
-# recorded, and the full sweep also on a recorded one that is now caught.
+# Not part of CI: by hand, or the full sweep through the `mutants.yml` workflow.
+# Survivors are recorded in .cargo/mutants-baseline.txt, one `survivor  # reason`
+# per line; a run fails on a survivor that is not recorded, and the full sweep also
+# on a recorded one that is caught.
 #
-# One job, a per-mutant timeout, and only the fast suites (no reference corpus,
-# no Docker — see the config): a mutant that breaks a bound turns a hostile-input test into an
-# endless walk or a bomb, and those tests run their hostile call in a child
-# process under a 512 MiB / 10 s watchdog, so such a mutant is caught rather
-# than taking the machine.
+# One job, a per-mutant timeout, and only the fast suites (see the config). A mutant
+# that breaks a bound turns a hostile-input test into an endless walk or a bomb;
+# that test's own watchdog (512 MiB / 10 s, in a child process) stops it.
 
 # What the full sweep mutates: the hand-written rules.
 mutants_scope := "crates/en16931/src/validation/rules/*.rs"
@@ -450,7 +421,7 @@ mutants-diff-gate DIFF:
         --output target/mutants-diff
     just _mutants-check target/mutants-diff subset $?
 
-# What CI runs on a pull request, for what changed since BASE (committed and not).
+# Mutate the lines changed since BASE, committed or not; fails as `mutants-diff-gate`.
 mutants-diff BASE="origin/main":
     mkdir -p target && git diff {{ BASE }} > target/mutants.diff
     just mutants-diff-gate target/mutants.diff
@@ -468,8 +439,7 @@ _mutants-check OUTDIR MODE STATUS:
 # Dry-run the release.
 #
 # `--workspace` derives the order from the dependency graph and waits for the
-# index between crates, so the order is not a convention to remember. `xtask` is
-# `publish = false` and is skipped.
+# index between crates. `xtask` is `publish = false` and is skipped.
 [doc("Dry-run the release.")]
 publish-dry:
     cargo publish --workspace --dry-run

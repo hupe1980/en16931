@@ -125,7 +125,7 @@ fn adversarial_text() -> impl Strategy<Value = String> {
         Just("99999999999999999999999999999".to_owned()),
         Just("0.000000000000000000000000001".to_owned()),
         Just("2026-13-45".to_owned()),       // a date that is not one
-        Just("2026-07-31+02:00".to_owned()), // the zone that cost BT-2 once
+        Just("2026-07-31+02:00".to_owned()), // an xs:date with a time zone
         Just("１".to_owned()),               // a full-width digit
         Just("Müller & Söhne".to_owned()),
         Just("\u{1F9FE}".to_owned()),
@@ -172,8 +172,6 @@ fn mutation() -> impl Strategy<Value = Mutation> {
 }
 
 /// Every leaf text node that actually carries a value, as `(start, end)`.
-///
-///
 /// Whitespace-only gaps (indentation) are skipped.
 fn value_spans(xml: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
@@ -376,10 +374,8 @@ fn every_converter_meets_every_adversarial_value() {
          reaching the converters"
     );
 
-    // A reach measure, not the reporting check: with every value replaced at
-    // once a document records many entries, and one value dropped in silence
-    // hides among them. `reader_absence`'s per-element sweep is the check that
-    // the readers record what they refuse.
+    // A measure of reach: among so many entries, one value dropped in silence
+    // would not show (that is `reader_absence`'s to find).
     assert!(
         noticed * 2 >= readable,
         "only {noticed} of {readable} readable documents recorded an \
@@ -403,8 +399,6 @@ fn replace_every_value(xml: &str, value: &str) -> String {
 }
 
 /// The mutations reach the reader rather than dying at the parser.
-///
-/// A suite whose every case dies at the parser passes for the wrong reason.
 #[test]
 fn the_mutations_actually_reach_the_reader() {
     let seeds = seeds();

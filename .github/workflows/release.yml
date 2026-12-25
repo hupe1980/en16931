@@ -76,13 +76,10 @@ jobs:
         with:
           toolchain: stable
 
-      # `--workspace` resolves the publish order from the dependency graph and
-      # waits for the index between crates. Doing it by hand needs both, and
-      # gets the dry-run wrong: `cargo publish -p en16931-formats --dry-run`
-      # cannot succeed before `en16931` is on the index at the new version,
-      # because that is exactly what its requirement asks for.
-      #
-      # `xtask` is `publish = false`, so it is skipped without an --exclude.
+      # `--workspace` takes the publish order from the dependency graph and waits
+      # for the index between crates. Crate by crate, the dry run of
+      # `en16931-formats` fails until the new `en16931` is on the index. `xtask` is
+      # `publish = false` and skipped.
       - name: Dry run
         run: cargo publish --workspace --dry-run --locked
 

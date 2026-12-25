@@ -136,27 +136,16 @@ enum Outcome {
     Unreadable(String),
 }
 
-/// Where this crate's reading differs from the suite's, and why: (file, rule,
-/// cases, reason). Asserted exactly: a new disagreement fails, and so does a
-/// divergence that ends or changes its count.
-///
-/// - An empty element: UBL and CII can carry `<cbc:BuyerReference/>`, and the
-///   model cannot; an empty term is an absent one. Peppol's `R008` reports the
-///   element itself, so the fragment's other rule sees a term Peppol counts.
-/// - Not UBL: the fragment puts an element where UBL 2.1 does not define it.
-///   The reader reports it as unmapped, and its value never reaches the model.
-/// - BG-24: UBL's root `cbc:EmbeddedDocumentBinaryObject` and CII's root
-///   `ram:AttachmentBinaryObject` are not where either syntax carries BG-24.
-/// - BT-129: an absent quantity is a `0` placeholder reported missing, where
-///   Peppol defaults it to 1 before `R120`'s test.
-/// - BT-149: the model's base quantity is the net price's, and `R130` tests the
-///   gross price's.
+// The reasons `DIVERGENCES` gives.
 const WHY_A: &str = "an empty element is an absent term here (Peppol's R008 reports it)";
 const WHY_B: &str = "a cbc:CompanyID directly in cac:Party is not UBL";
 const WHY_C: &str = "the binary object is not at its syntax's BG-24 place";
 const WHY_D: &str = "cac:AccountingSellerParty is not UBL";
 const WHY_E: &str = "an absent BT-129 is reported missing, not read as 1";
 const WHY_F: &str = "a base quantity on the gross price only is not BT-149";
+/// Where this crate's reading differs from the suite's, and why: (file, rule,
+/// cases, reason). Asserted exactly: a new disagreement fails, and so does a
+/// divergence that ends or changes its count.
 const DIVERGENCES: &[(&str, &str, usize, &str)] = &[
     (
         "unit-UBL-PEPPOL/PEPPOL-COMMON-R054.xml",

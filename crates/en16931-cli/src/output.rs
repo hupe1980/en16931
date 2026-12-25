@@ -453,7 +453,7 @@ pub fn diff_json(
     Ok(())
 }
 
-// ── profiles ─────────────────────────────────────────────────────────────────
+// ── categories, profiles ─────────────────────────────────────────────────────
 
 /// `en16931 categories S O` — the verdict, and the way out of a refusal.
 ///

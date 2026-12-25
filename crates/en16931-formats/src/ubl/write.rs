@@ -1,8 +1,7 @@
 //! Writing the semantic model as UBL 2.1.
 //!
 //! Element order comes from [`super::order`], applied by the serialiser;
-//! prohibited elements are dropped and reported there too (`tests/order.rs`,
-//! `tests/subset.rs`).
+//! prohibited elements are dropped and reported there too.
 //!
 //! Every amount carries `@currencyID` from BT-5, except the VAT total in
 //! accounting currency (BT-111), which uses BT-6.
@@ -1144,8 +1143,6 @@ fn price(x: &mut Xml, p: &PriceDetails, group: &str, ccy: &str) {
         if p.price_discount.is_some() || p.gross_price.is_some() {
             x.group("cac:AllowanceCharge", |x| {
                 x.leaf("cbc:ChargeIndicator", &[], "false");
-                // No discount: `cbc:Amount` is mandatory, so zero is written
-                // (reads back as `Some(0)`).
                 let discount = p.price_discount.unwrap_or(en16931::UnitPriceAmount::ZERO);
                 x.leaf("cbc:Amount", &[("currencyID", ccy)], &discount.to_string());
                 if let Some(g) = p.gross_price {

@@ -4,10 +4,8 @@
 //! licence) and the vendor specifications carry their own terms, so keeping them
 //! out of the repository keeps the workspace `MIT OR Apache-2.0`.
 //!
-//! Only what the generators and test suites of both crates read is fetched: the
-//! code-list and preprocessed Schematron (the only form with every rule context
-//! resolved), every published UBL and CII instance (the element-order tables are
-//! derived from them), and the OASIS UBL 2.1 `xsd/` tree for the schema gate.
+//! Only what the generators and test suites of both crates read is fetched; each
+//! source's `purpose` says for what.
 //!
 //! `git`, `curl` and `unzip` are invoked as external tools; a missing one is
 //! reported by name and purpose. The archive digest is checked in Rust.
@@ -23,9 +21,7 @@
 //!
 //! The KoSIT pins name the XRechnung version their changelog states (`v2.6.0`:
 //! XRechnung 3.0); a KoSIT release for XRechnung 4.0 is a new profile, not a
-//! newer pin. [`CEN_REF`] must equal `en16931::ARTEFACT_VERSION` and the
-//! revision stamped into every generated table; `crates/en16931/tests/artefact_pin.rs`
-//! checks all three.
+//! newer pin.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

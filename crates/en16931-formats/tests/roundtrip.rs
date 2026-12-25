@@ -176,8 +176,8 @@ macro_rules! syntaxes {
                 assert_eq!(schema, expected, "{:?}", refused.entries);
             }
 
-            /// Several BG-17 accounts survive (one payment-means element
-            /// each); `tests/fidelity.rs` pins the wire shape.
+            /// Several BG-17 accounts survive; the tests on
+            /// `two_account_invoice` pin the wire shape.
             #[test]
             fn several_credit_transfer_accounts_survive_the_round_trip() {
                 use en16931::invoice::CreditTransfer;
@@ -822,8 +822,7 @@ fn a_logistics_service_charge_is_a_charge_only_under_an_extension() {
 /// A grouping `cac:SubInvoiceLine` (one with its own child) round-trips
 /// without `cbc:InvoicedQuantity` or `cac:Price`: the writer omits them when
 /// `en16931::SubInvoiceLine::quantity` / `price` are `None`, and the reader
-/// puts both back absent, not as a stated zero. Every other term the child
-/// carries, from its note to its allowances, comes back as written.
+/// puts both back absent, not as a stated zero.
 #[cfg(feature = "ubl")]
 #[test]
 fn a_grouping_sub_line_round_trips_without_quantity_or_price() {
@@ -1109,9 +1108,8 @@ fn a_credit_notes_sub_lines_are_dropped_with_their_term() {
 }
 
 /// A `cac:SubInvoiceLine` is UBL's `InvoiceLineType`, which has
-/// `cbc:InvoicedQuantity` only: a `cbc:CreditedQuantity` in it is refused by
-/// the schema (a credit note nests `cac:SubCreditNoteLine`), so the reader
-/// reports it rather than reading it as if it were allowed.
+/// `cbc:InvoicedQuantity` only (a credit note nests `cac:SubCreditNoteLine`): a
+/// `cbc:CreditedQuantity` in it is reported.
 #[cfg(feature = "ubl")]
 #[test]
 fn a_credited_quantity_in_a_sub_invoice_line_is_reported() {
@@ -1272,7 +1270,7 @@ fn ubl_reports_a_value_the_model_cannot_hold() {
 }
 
 /// BT-110 and BT-111 are both `cac:TaxTotal/cbc:TaxAmount`, told apart by
-/// `@currencyID`; a total in a third currency is an `Unmapped` entry at its path.
+/// `@currencyID`; a total in a third currency is a `Malformed` entry at its path.
 #[cfg(feature = "ubl")]
 #[test]
 fn ubl_reports_a_tax_total_in_a_third_currency() {

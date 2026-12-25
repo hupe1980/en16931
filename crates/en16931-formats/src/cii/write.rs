@@ -250,8 +250,7 @@ pub(crate) fn write_as(inv: &Invoice, flavour: Flavour) -> Written {
         });
     }
 
-    // BG-DEX-01 and BG-DEX-09 (XRechnung Extension) are not written, for
-    // different reasons. Sub invoice lines: XRechnung refuses them in CII
+    // Sub invoice lines (BG-DEX-01): XRechnung refuses them in CII
     // (`BR-DEX-15`, `not(exists(//ram:ParentLineID))`).
     for (i, subs) in &inv.extensions.sub_invoice_lines {
         for (j, s) in subs.iter().enumerate() {
@@ -269,8 +268,8 @@ pub(crate) fn write_as(inv: &Invoice, flavour: Flavour) -> Written {
             );
         }
     }
-    // Third party payments: no rule forbids them in CII, but this binding does
-    // not write them; reported as dropped.
+    // Third party payments (BG-DEX-09): no rule forbids them in CII, but this
+    // binding does not write them.
     for i in 0..inv.extensions.third_party_payments.len() {
         x.note(
             Entry::new(
@@ -498,14 +497,8 @@ fn address(x: &mut Xml, a: &PostalAddress) {
 // ---------------------------------------------------------------------------
 
 fn delivery(x: &mut Xml, inv: &Invoice) {
-    // `ram:ApplicableHeaderTradeDelivery` is mandatory in D16B (no
-    // `minOccurs`) and may be empty. KoSIT's CII translation of Peppol R008
-    // exempts it from the empty-element rule:
-    //
-    //   //*[not(name() = 'ram:ApplicableHeaderTradeDelivery')
-    //      and not(*) and not(normalize-space())]
-    //
-    // Do not omit it: that fails the XSD.
+    // Mandatory in D16B and possibly empty; KoSIT's CII form of Peppol's `R008`
+    // exempts it from the empty-element rule.
     x.group_required("ram:ApplicableHeaderTradeDelivery", |x| {
         if let Some(d) = &inv.delivery {
             if d.party_name.is_some() || d.location.is_some() || d.address.is_some() {
@@ -1080,9 +1073,8 @@ mod tests {
         );
     }
 
-    /// The Factur-X schema allows every `ram:InvoiceReferencedDocument`: a final
-    /// invoice names each advance-payment invoice it deducts, and nothing is
-    /// reported lost.
+    /// The Factur-X schema allows every `ram:InvoiceReferencedDocument`, and
+    /// nothing is reported lost.
     #[test]
     fn a_factur_x_payload_names_every_preceding_invoice() {
         let mut inv = Invoice::default();

@@ -15,9 +15,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-/// The workspace's artefacts, or a loud skip.
-///
-/// One tree at the workspace root serves both crates (see `tests/common/mod.rs`).
+/// The reference corpus, or a loud skip.
 fn spec_root() -> Option<PathBuf> {
     common::require("corpus")
 }
@@ -154,10 +152,9 @@ macro_rules! syntaxes {
 
 syntaxes! {
     // `UBLExtensions` is forbidden by UBL-CR-001 and appears only in negative
-    // instances; `CreditAccount` is a UBL payment element EN 16931 does not use.
-    //
-    // `InvoiceLine/DocumentReference`: a line reference other
-    // than BT-128 (Peppol `R101`).
+    // instances; `CreditAccount` is a UBL payment element EN 16931 does not use;
+    // `InvoiceLine/DocumentReference` is a line reference other than BT-128
+    // (Peppol `R101`).
     "ubl" => (ubl, Ubl, 200, &[
         "InvoiceLine/DocumentReference",
         // `BR-DEX-03`'s failing case: several VAT categories on a sub-line.

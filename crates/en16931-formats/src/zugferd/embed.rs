@@ -16,7 +16,7 @@
 //!
 //! The result is read back with [`super::extract`]; any [`Divergence`] refuses it.
 //!
-//! # ⚠ Provenance
+//! # Provenance
 //!
 //! The extension-schema description is PDFlib's from the Factur-X 1.0 info
 //! package (`Factur-X_extension_schema.xmp` in akretion/factur-x). Filenames
@@ -227,9 +227,9 @@ pub enum EmbedError {
 /// It is [`crate::write`]`(invoice, Syntax::Cii)`, except where the Factur-X /
 /// ZUGFeRD schema allows more than D16B: it names every preceding invoice
 /// (BG-3), as a final invoice does with the advance-payment invoices it
-/// deducts, where D16B allows one. The XRechnung profile keeps D16B, and
-/// [`crate::Written::entries`] reports the preceding invoices it leaves out;
-/// [`embed`] writes the XML alone.
+/// deducts, where D16B allows one; and BT-121 is in capitals, as `FeRD` lists
+/// it. The XRechnung profile keeps D16B, and [`crate::Written::entries`]
+/// reports the preceding invoices it leaves out; [`embed`] writes the XML alone.
 #[must_use]
 pub fn payload<P: Embeddable>(invoice: &Validated<P>) -> crate::Written {
     let flavour = if P::ZUGFERD.follows_factur_x_schema() {

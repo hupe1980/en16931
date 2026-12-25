@@ -89,10 +89,6 @@ impl Observations {
 /// Derive the order table for `syntax`: each parent element the corpus shows,
 /// with the whole `xsd:sequence` of its type.
 ///
-/// The schema gives the order and every child the type allows, so an element
-/// no instance happens to carry still has its place. The instances choose the
-/// parents and are checked against the schema.
-///
 /// # Errors
 ///
 /// No instance of this syntax was found, the schema is unreadable, an observed

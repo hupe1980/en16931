@@ -1,5 +1,7 @@
-//! CEN's fatal CII syntax rules about what no term maps: an attribute on a mapped
-//! element, a child outside the subset in an address, a period or a reference.
+//! The CII rules the model cannot show a breach of: CEN's fatal ones on
+//! attributes and on children outside the subset, assertions that count an
+//! element by an attribute or a type code, KoSIT's `BR-TMP-3`, and `FeRD`'s on
+//! elements of EXTENDED.
 //!
 //! The rules of one Schematron pattern apply to the first context a node matches
 //! and to no later one, so `CII-DT-010` to `-012` (behind `//ram:TypeCode`) never

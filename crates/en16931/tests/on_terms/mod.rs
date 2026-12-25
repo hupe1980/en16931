@@ -1,9 +1,9 @@
 //! A finding's path names a term its rule declares.
 //!
-//! `Rule::terms` is what `rules --term` and `explain` search. A path outside
-//! it is either the wrong term (a missing buyer identifier reported at the
-//! seller) or an incomplete declaration — both are bugs a user meets. A group-level path (`BG-23`) needs a rule that declares terms
-//! at all. Restrictions are exempt: their path *is* their declared term.
+//! A path outside `Rule::terms` is either the wrong term (a missing buyer
+//! identifier reported at the seller) or an incomplete declaration. A
+//! group-level path (`BG-23`) needs a rule that declares terms at all.
+//! Restrictions are exempt: their path *is* their declared term.
 
 #![allow(dead_code)] // each including suite uses a subset
 

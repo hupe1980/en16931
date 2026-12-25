@@ -1,7 +1,7 @@
 //! `cargo xtask watch`: is any pin behind its source?
 //!
 //! Every pin in [`crate::fetch`] is compared with what its source publishes now:
-//! the fetched repositories and archive, the watched-only repositories, and the
+//! the fetched repositories and archives, the watched-only repositories, and the
 //! images. A source is `current`, or has findings, each one of:
 //!
 //! - `released` — a newer release: a release tag, a release on the source's
@@ -15,7 +15,7 @@
 //! The report is one JSON document (see [`SourceReport::json`]), with each drifted
 //! source's issue title and body ready to post. Observing is `git ls-remote`, a
 //! fetch that asks for commits alone (whether the pin holds a QA branch), `curl`
-//! (the Docker Hub tags API, the release-notes page, the archive, hashed in memory);
+//! (the Docker Hub tags API, the release-notes page, the archives, hashed in memory);
 //! comparing is a pure function of what was observed. Nothing is written into the
 //! reference corpus and no pin moves.
 

@@ -265,8 +265,8 @@ fn first_single_occurrences(
     first
 }
 
-/// SC-005: every schema row of the generated set, duplicated in a published
-/// document, is reported once and changes nothing in the model.
+/// Every schema row of the generated set, duplicated in a published document, is
+/// reported once and changes nothing in the model.
 ///
 /// A row whose child the document carries once is doubled in place. A row no
 /// published document carries (the table holds every child the schema allows)

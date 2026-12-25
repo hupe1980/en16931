@@ -83,23 +83,18 @@ pub use validation::{Check, Finding, ProveError, Severity, ValidationReport, val
 ///
 /// EN 16931-1 and CEN/TS 16931-2 may be used in derivative works on condition
 /// that the work states it implements the semantic data model. The notice
-/// appears in the crate documentation, `README.md` and the header of every
-/// [`ValidationReport`]'s `Display`; it is one line so the byte-for-byte
-/// comparison against those places has no whitespace to disagree on.
+/// appears in the crate documentation, `README.md`, every [`Report`] and the
+/// header of every [`ValidationReport`]'s `Display`.
 pub const ATTRIBUTION: &str = "implementation of the EN 16931-1 semantic data model; © CEN, used under the 2018 CEN–EC licence agreement";
 
-/// The CEN validation-artefacts release this crate's rule metadata and code
-/// lists are generated from.
-///
-/// Exposed so a bug report can say which rule text was in force.
+/// The CEN validation-artefacts release this crate's code lists are generated
+/// from and its core rules are verified against.
 pub const ARTEFACT_VERSION: &str = "validation-1.3.17";
 
 /// The edition of EN 16931-1 this crate's core rule set targets by default.
 ///
-/// EN 16931-1:2026 is published and the 2017 edition formally withdrawn, but
-/// every deployed validator — XRechnung 3.0.2, Peppol BIS Billing 3.0,
-/// ZUGFeRD 2.x — is a usage specification of 2017+A1:2019. Leading with :2026
-/// would produce a crate that fails all of them. See [`Edition`].
+/// 2017+A1:2019 rather than :2026, because XRechnung 3.0, Peppol BIS Billing 3.0
+/// and ZUGFeRD 2.x are usage specifications of it. See [`Edition`].
 pub const DEFAULT_EDITION: Edition = Edition::En2017A1;
 
 /// Convenience glob import.

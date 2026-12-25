@@ -215,8 +215,7 @@ impl Reader {
 
     /// Whether the amount element `e` is in BT-5. A blank or absent
     /// `@currencyID` means BT-5; another currency is recorded and the amount
-    /// left out — reading it as BT-5 would change its value (`BR-CL-03`'s
-    /// premise that one document has one currency).
+    /// left out — reading it as BT-5 would change its value.
     fn in_document_currency(&mut self, e: Node<'_, '_>, path: &str, term: Term<'_>) -> bool {
         let Some(ccy) = e
             .attribute("currencyID")
@@ -628,9 +627,8 @@ impl Reader {
         let id = text(n, "IssuerAssignedID").unwrap_or_default();
         match text(n, "TypeCode").as_deref() {
             Some("50" | "130" | "916") => {}
-            // The code is what tells BT-17, BT-18 and BG-24 apart; without a
-            // known one, reading it as a supporting document is a guess. CEN's
-            // artefact has no rule against it, so the document stays valid.
+            // `Unmapped`, not `Malformed`: CEN's artefact has no rule against
+            // it, so the document stays valid.
             other => {
                 let mut e = Entry::new(
                     Kind::Unmapped,
@@ -1013,7 +1011,6 @@ impl Reader {
                     if inv.vat_point_date.is_none() {
                         inv.vat_point_date = self.date(c, "TaxPointDate", Term::new("", "BT-7"));
                     }
-                    // A repetition that differs (CII-SR-462) is reported.
                     if let Some(raw) = text(c, "DueDateTypeCode") {
                         match &bt8_first {
                             None => {
@@ -1822,10 +1819,8 @@ impl Reader {
         let term = Term::new(group, "BT-147");
         let raw = self.indicator(a);
         match raw.as_deref() {
-            // D16B makes the indicator optional and CEN's `CII-SR-119` only
-            // warns when it is missing beside an amount: an allowance on the
-            // gross price has one meaning — BT-147 is a discount — so it is
-            // read, as intarsys' corpus samples need.
+            // D16B makes the indicator optional and `CII-SR-119` only warns
+            // when it is missing: the amount can only be BT-147, so it is read.
             Some("false" | "0") | None => {}
             Some("true" | "1") => {
                 self.entries.push(

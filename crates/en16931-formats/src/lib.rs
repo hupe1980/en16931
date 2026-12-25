@@ -43,9 +43,9 @@
 //! first entries of a kind and counts the rest ([`report::Entries`]), so the cost
 //! is in proportion to the size. The size is the caller's to bound.
 //!
-//! Writers driven from the model cannot produce the elements CEN's syntax
-//! rules prohibit; the prohibitions extracted from CEN's Schematron are
-//! enforced anyway (see [`ubl::prohibitions`]).
+//! The writers leave out and report every element and attribute CEN's syntax
+//! rules prohibit, by tables extracted from CEN's Schematron
+//! ([`ubl::prohibitions`]).
 //!
 //! The bindings are derived from CEN's EUPL-1.2 validation artefacts; the
 //! attribution notice is [`ATTRIBUTION`].
@@ -138,8 +138,9 @@ pub struct Read {
     pub invoice: Invoice,
     /// The syntax the invoice was written in — CII for a hybrid PDF.
     pub syntax: Syntax,
-    /// Everything reading had to say: duplicates (in document order), then the
-    /// reader's malformed values and schema notes, then each unmapped path once.
+    /// Everything reading had to say: duplicates and absent required children,
+    /// then the reader's own entries and each unmapped path once, then the
+    /// breaches of the syntax rules and the schema.
     pub entries: Entries,
     /// For a hybrid PDF, the container: the payload's bytes, its filename, the
     /// ZUGFeRD profile, the XMP and every disagreement between them.
@@ -194,9 +195,7 @@ pub struct Written {
 /// A model the target syntax's schema has no form for, so nothing was written.
 ///
 /// UBL 2.1 requires `cbc:ID`, `cbc:IssueDate`, both parties and a line; D16B
-/// requires `ram:ID` and `ram:IssueDateTime`. A model without them would be a
-/// document every receiver's schema check rejects, and the writer will not
-/// emit one.
+/// requires `ram:ID` and `ram:IssueDateTime`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
     "not written: the target schema has no form for this model ({})",

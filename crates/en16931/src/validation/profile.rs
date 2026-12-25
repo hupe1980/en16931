@@ -604,9 +604,9 @@ impl Profile {
     /// Whether this profile is a conformant CIUS under §4.4.2: true unless
     /// [`levels`](Self::levels) relaxes a core rule to a lower severity.
     ///
-    /// False for the three XRechnung profiles: all relax `BR-CL-21` and
-    /// `BR-CL-23`, CVD also `BR-CL-13`, and the Extension also `BR-CO-16` and
-    /// further `BR-CL-*` rules. Matches the [`Underlies`] impls.
+    /// False for the three XRechnung profiles, which relax `BR-CL-*` rules (the
+    /// Extension also `BR-CO-16`), and for ZUGFeRD BASIC WL, BASIC and EXTENDED,
+    /// which relax `BR-CO-25`. [`Underlies`] is implemented only where this holds.
     #[must_use]
     pub fn is_conformant_cius(&self) -> bool {
         self.levels.iter().all(|(id, level)| {
