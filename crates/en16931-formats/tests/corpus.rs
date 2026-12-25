@@ -259,13 +259,13 @@ fn the_limits_clear_every_published_document() {
     common::assert_page_states(
         "syntaxes.md",
         &[
-            ("At most <N> attributes", widest),
+            ("`MAX_ATTRIBUTES` is <N>", widest),
             ("has more than **<N>**", most),
             (
                 "keeps the first <N> entries",
                 en16931_formats::report::MAX_PER_GROUP,
             ),
-            ("The limit is <N>;", limit),
+            ("`MAX_DEPTH` is <N>;", limit),
             ("the deepest of the <N> published", seen),
             ("instances is **<N>**", deepest),
         ],

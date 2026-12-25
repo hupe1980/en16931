@@ -105,10 +105,11 @@ reports a `<reports>` root with one per report, whose `file` and `role`
 (`as declared`, `as required`) say which.
 
 **Hostile input** is rejected before parsing: a document
-nested more than 64 elements deep, or with more than 256 attributes on one
-element. A report keeps the first 100 findings of a rule and counts the rest, in
-every format. In text output, control and bidirectional characters from a
-document show as `\u{…}`. More on
+nested more than 64 elements deep, or with
+more than 256 attributes on one element. A report
+keeps the first 100 findings of a rule and counts the rest, in every format. In
+text output, control and bidirectional characters from a document show as
+`\u{…}`. More on
 [untrusted XML](@/docs/syntaxes.md#the-document-is-hostile-until-it-parses).
 
 ### `convert`
