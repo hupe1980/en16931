@@ -208,7 +208,7 @@ fn the_limits_clear_every_published_document() {
             ("nested more than <N> elements", limit),
             ("more than <N> attributes on one element", widest),
             (
-                "the first <N> are printed",
+                "keeps the first <N> findings",
                 en16931_formats::report::MAX_PER_GROUP,
             ),
         ],
