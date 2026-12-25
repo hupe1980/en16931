@@ -107,7 +107,7 @@ fn the_readers_hints_are_the_ones_the_spec_names() {
     assert_eq!(
         text,
         [
-            "malformed    SpecifiedTradeAllowanceCharge/ChargeIndicator/Indicator = \"yes\" — \
+            "malformed    SpecifiedTradeAllowanceCharge/ChargeIndicator/Indicator (BG-20[0]) = \"yes\" — \
              not an xs:boolean [hint: the value must be `true` or `false`]",
             // The fixture's charge has no VAT category, and read as an
             // allowance it lacks BT-95.
@@ -115,7 +115,7 @@ fn the_readers_hints_are_the_ones_the_spec_names() {
              ApplicableHeaderTradeSettlement/SpecifiedTradeAllowanceCharge/CategoryTradeTax \
              (BG-20[0]/BT-95) — the VAT category code is absent; BR-32 requires it, and the \
              model holds a placeholder",
-            "unmapped     ApplicableHeaderTradeSettlement/SpecifiedLogisticsServiceCharge — a \
+            "unmapped     ApplicableHeaderTradeSettlement/SpecifiedLogisticsServiceCharge = \"5.00\" — a \
              logistics service charge, which the core does not count [CII-SR-396] [hint: declare \
              the extension in BT-24 (`#conformant#`), or send the charge as a document-level \
              charge (BG-21)]",

@@ -637,6 +637,65 @@ pub(crate) fn not_the_buyers(path: &str, term: &str, value: Option<&String>) -> 
     )
 }
 
+/// BT-111 and its currency, or the entry for one the syntax cannot carry. Both
+/// tell BT-111 from BT-110 by currency, so where BT-6 is BT-5 the element of
+/// BT-110 is both.
+pub(crate) fn accounting_vat_total<'a>(
+    inv: &'a en16931::Invoice,
+    path: &str,
+) -> Option<Result<(&'a str, en16931::InvoiceAmount), Entry>> {
+    let total = inv.totals.vat_total_accounting?;
+    let currency = inv
+        .vat_accounting_currency
+        .as_ref()
+        .map(en16931::invoice::Code::as_str);
+    let same = inv.currency.as_ref().map(en16931::invoice::Code::as_str) == currency;
+    match (currency, inv.totals.vat_total) {
+        (Some(_), Some(t)) if same && t == total => None,
+        (Some(c), t) if !same || t.is_none() => Some(Ok((c, total))),
+        _ => Some(Err(dropped_without(
+            path,
+            "BG-22/BT-111",
+            total.to_string(),
+            "a BT-6 other than BT-5",
+        ))),
+    }
+}
+
+/// The entry for what a writer leaves out because the term it hangs on is absent.
+pub(crate) fn dropped_without(
+    path: &str,
+    term: impl Into<String>,
+    value: impl Into<String>,
+    needs: &str,
+) -> Entry {
+    Entry::new(
+        Kind::Dropped,
+        path,
+        format!("this syntax carries it only beside {needs}, which is absent"),
+    )
+    .term(term)
+    .value(value)
+}
+
+/// The entry for a scheme version on any identifier but BT-158, the one term EN
+/// 16931 gives one.
+pub(crate) fn scheme_version_entry(
+    path: &str,
+    term: &str,
+    id: &en16931::Identifier,
+) -> Option<Entry> {
+    Some(
+        Entry::new(
+            Kind::Dropped,
+            format!("{path}/@schemeVersionID"),
+            "EN 16931 has a scheme version for BT-158 alone",
+        )
+        .term(term)
+        .value(id.scheme_version()?),
+    )
+}
+
 /// The line hierarchy of ZUGFeRD EXTENDED, which this crate reads and checks but
 /// does not write.
 pub(crate) fn hierarchy_entry(inv: &en16931::Invoice, path: &'static str) -> Option<Entry> {

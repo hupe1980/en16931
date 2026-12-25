@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 
 use super::prohibitions_generated::FORBIDDEN_PATHS;
 use crate::report::{Entry, Kind};
+use crate::unmapped::Unmapped;
 use crate::xml::{Node, child_text, is_empty, kid, kids, name, path_of, text};
 
 /// `(attribute, rule)` lists, by the element they are forbidden on.
@@ -32,6 +33,18 @@ const ID: Forbidden = &[
     ("schemeAgencyName", "CII-DT-102"),
     ("schemeDataURI", "CII-DT-103"),
     ("schemeURI", "CII-DT-104"),
+];
+/// The other mapped identifiers whose term has no scheme, which no rule of CEN's
+/// forbids one on.
+const WITHOUT_SCHEME: &[&str] = &[
+    "BuyerAssignedID",
+    "IssuerAssignedID",
+    "LineID",
+    "IBANID",
+    "ProprietaryID",
+    "BICID",
+    "CreditorReferenceID",
+    "DirectDebitMandateID",
 ];
 const TYPE_CODE: Forbidden = &[("name", "CII-DT-008"), ("listURI", "CII-DT-009")];
 const AMOUNT: Forbidden = &[
@@ -99,7 +112,11 @@ pub(crate) fn is_cen_only(rule: &str) -> bool {
 /// `extended` adds `FeRD`'s rules on elements the model does not have, for a
 /// document that declares ZUGFeRD / Factur-X EXTENDED.
 pub(crate) fn check(root: Node<'_, '_>, extended: bool, say: &mut dyn FnMut(Entry)) {
-    let mut c = Check { say, extended };
+    let mut c = Check {
+        say,
+        unmapped: Unmapped::default(),
+        extended,
+    };
     c.attributes(root, DOCUMENT);
     for n in root.descendants().filter(Node::is_element) {
         c.element(n);
@@ -107,10 +124,12 @@ pub(crate) fn check(root: Node<'_, '_>, extended: bool, say: &mut dyn FnMut(Entr
             c.ferd(n);
         }
     }
+    c.unmapped.into_entries().for_each(c.say);
 }
 
 struct Check<'s> {
     say: &'s mut dyn FnMut(Entry),
+    unmapped: Unmapped,
     extended: bool,
 }
 
@@ -135,6 +154,19 @@ impl Check<'_> {
                     Some(v.to_owned()),
                 );
             }
+        }
+    }
+
+    /// A scheme on an identifier that has none, and a scheme version, which
+    /// EN 16931 has for BT-158 alone (`@listVersionID`).
+    fn scheme(&mut self, n: Node<'_, '_>, local: &str) {
+        if let Some(v) = n.attribute("schemeVersionID") {
+            self.unmapped.attribute(n, "schemeVersionID", v);
+        }
+        if WITHOUT_SCHEME.contains(&local)
+            && let Some(v) = n.attribute("schemeID")
+        {
+            self.unmapped.attribute(n, "schemeID", v);
         }
     }
 
@@ -238,6 +270,9 @@ impl Check<'_> {
                         | ("SpecifiedTradeProduct", "SellerAssignedID")
                 );
                 self.attributes(n, if plain { PLAIN_ID } else { ID });
+                if !plain {
+                    self.scheme(n, local);
+                }
             }
             // The one amount that states its currency.
             "TaxTotalAmount" => {}

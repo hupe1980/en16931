@@ -1,12 +1,50 @@
-//! CEN's fatal UBL syntax rules about what no term maps: the decimals of every
-//! amount, the attributes of every binary object, and what a document reference
-//! of type 130 (BT-18) may carry.
+//! CEN's UBL syntax rules about what no term maps: the decimals of every amount,
+//! the attributes of every binary object, what a document reference of type 130
+//! (BT-18) may carry, and — warnings at CEN — the attributes outside the subset.
 
+use super::prohibitions::forbidden_attribute;
 use crate::report::{Entry, Kind};
+use crate::unmapped::Unmapped;
 use crate::xml::{Node, child_text, is_empty, kid, kids, name, path_of, text};
+
+/// `(parent, identifier)` of the mapped identifiers whose term has no scheme.
+/// A document reference of type 130 has one ([`has_no_scheme`]).
+const WITHOUT_SCHEME: &[(&str, &str)] = &[
+    ("Invoice", "CustomizationID"),
+    ("Invoice", "ProfileID"),
+    ("Invoice", "ID"),
+    ("CreditNote", "CustomizationID"),
+    ("CreditNote", "ProfileID"),
+    ("CreditNote", "ID"),
+    ("OrderReference", "ID"),
+    ("OrderReference", "SalesOrderID"),
+    ("InvoiceDocumentReference", "ID"),
+    ("DespatchDocumentReference", "ID"),
+    ("ReceiptDocumentReference", "ID"),
+    ("OriginatorDocumentReference", "ID"),
+    ("ContractDocumentReference", "ID"),
+    ("ProjectReference", "ID"),
+    ("AdditionalDocumentReference", "ID"),
+    ("PartyTaxScheme", "CompanyID"),
+    ("PaymentMeans", "PaymentID"),
+    ("PayeeFinancialAccount", "ID"),
+    ("FinancialInstitutionBranch", "ID"),
+    ("PayerFinancialAccount", "ID"),
+    ("PaymentMandate", "ID"),
+    ("CardAccount", "PrimaryAccountNumberID"),
+    ("PrepaidPayment", "ID"),
+    ("PrepaidPayment", "InstructionID"),
+    ("InvoiceLine", "ID"),
+    ("CreditNoteLine", "ID"),
+    ("SubInvoiceLine", "ID"),
+    ("OrderLineReference", "LineID"),
+    ("BuyersItemIdentification", "ID"),
+    ("SellersItemIdentification", "ID"),
+];
 
 /// Say every breach in the document.
 pub(crate) fn check(root: Node<'_, '_>, say: &mut dyn FnMut(Entry)) {
+    let mut attributes = Attributes::default();
     let mut push = |path: String, rule: &str, what: &str, value: Option<String>| {
         let mut e = Entry::new(Kind::Schema, path, what);
         e.rule = (!rule.is_empty()).then(|| rule.to_owned());
@@ -15,6 +53,7 @@ pub(crate) fn check(root: Node<'_, '_>, say: &mut dyn FnMut(Entry)) {
     };
     for n in root.descendants().filter(Node::is_element) {
         let local = name(n);
+        attributes.read(n);
         if is_empty(n) {
             push(path_of(n), "PEPPOL-EN16931-R008", "an empty element", None);
         }
@@ -120,6 +159,65 @@ pub(crate) fn check(root: Node<'_, '_>, say: &mut dyn FnMut(Entry)) {
             );
         }
     }
+    attributes.prohibited.into_iter().for_each(&mut *say);
+    attributes.unmapped.into_entries().for_each(say);
+}
+
+/// The attributes the reader does not map.
+#[derive(Default)]
+struct Attributes {
+    /// CEN's `UBL-DT-*` and `UBL-CR-663`, each once: it warns of the document,
+    /// not of the element.
+    prohibited: Vec<Entry>,
+    unmapped: Unmapped,
+}
+
+impl Attributes {
+    fn read(&mut self, n: Node<'_, '_>) {
+        for a in n.attributes().filter(|a| a.namespace().is_none()) {
+            match a.name() {
+                "currencyID" | "unitCode" => {}
+                "schemeID" if has_no_scheme(n) => {
+                    self.unmapped.attribute(n, "schemeID", a.value());
+                }
+                // EN 16931 has a scheme version for BT-158 alone, `@listVersionID`.
+                "schemeVersionID" => self.unmapped.attribute(n, "schemeVersionID", a.value()),
+                other => {
+                    let Some(rule) = forbidden_attribute(other) else {
+                        continue;
+                    };
+                    if !self
+                        .prohibited
+                        .iter()
+                        .any(|e| e.rule.as_deref() == Some(rule))
+                    {
+                        self.prohibited.push(
+                            Entry::new(
+                                Kind::Prohibited,
+                                format!("{}/@{other}", path_of(n)),
+                                "an attribute CEN's syntax rules fence out of the EN 16931 \
+                                 subset; not read",
+                            )
+                            .value(a.value())
+                            .rule(rule),
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Whether `n` is an identifier whose business term has no scheme.
+fn has_no_scheme(n: Node<'_, '_>) -> bool {
+    let parent = n.parent_element();
+    let key = (parent.map_or("", |p| name(p)), name(n));
+    WITHOUT_SCHEME.contains(&key)
+        && !(key.0 == "AdditionalDocumentReference"
+            && parent
+                .and_then(|p| child_text(p, "DocumentTypeCode"))
+                .as_deref()
+                == Some("130"))
 }
 
 /// The tax category child of `n`, and the rule that wants a VAT category code in

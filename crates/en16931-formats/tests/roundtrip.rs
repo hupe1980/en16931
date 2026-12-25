@@ -251,49 +251,81 @@ fn ubl_drops_nothing_it_should_not() {
     assert_eq!(entry.rule.as_deref(), Some("UBL-CR-244"), "{entry}");
 }
 
-/// A UBL credit note that carries BT-9 or BT-11 loses them, and reports it:
-/// `<CreditNote>` has no `cbc:DueDate` and no `cac:ProjectReference`.
+/// UBL's `<CreditNote>` has no `cbc:DueDate` and no `cac:ProjectReference`: BT-9
+/// is `cac:PaymentMeans/cbc:PaymentDueDate`, BT-11 a document reference of type 50.
 #[cfg(feature = "ubl")]
 #[test]
-fn a_ubl_credit_note_reports_what_it_cannot_carry() {
+fn a_ubl_credit_note_carries_bt_9_and_bt_11_elsewhere() {
     use en16931_formats::Syntax;
 
-    let mut cn = common::maximal_credit_note();
-    cn.due_date = Some(en16931::Date::parse("2026-02-15").expect("date"));
-    cn.project_reference = Some(en16931::DocumentReference::new("PRJ-1"));
-
+    let cn = common::maximal_credit_note();
+    assert!(cn.due_date.is_some() && cn.project_reference.is_some());
     let out = write(&cn, Syntax::Ubl);
-    assert_eq!(out.entries.len(), 2, "{:?}", out.entries);
+    assert!(out.entries.is_empty(), "{:?}", out.entries);
+    assert!(!out.xml.contains("<cbc:DueDate>") && !out.xml.contains("<cac:ProjectReference>"));
+    assert_eq!(out.xml.matches("<cbc:PaymentDueDate>").count(), 1);
+    let back = read(&out.xml, Syntax::Ubl);
+    assert_eq!(back.invoice, cn);
+    assert!(back.entries.is_empty(), "{:?}", back.entries);
+
+    // A second project: the first is BT-11, the other is said.
+    let reference = "<cac:AdditionalDocumentReference>\n    <cbc:ID>PRJ-2</cbc:ID>\n    \
+                     <cbc:DocumentTypeCode>50</cbc:DocumentTypeCode>\n  \
+                     </cac:AdditionalDocumentReference>\n  ";
+    let at = out.xml.find("<cac:AccountingSupplierParty>").expect("BG-4");
+    let two = format!("{}{reference}{}", &out.xml[..at], &out.xml[at..]);
+    let back = read(&two, Syntax::Ubl);
+    assert_eq!(back.invoice.project_reference, cn.project_reference);
     assert!(
-        out.entries.iter().all(|e| e.kind == Kind::Dropped),
+        back.entries_of(Kind::Unmapped)
+            .any(|e| e.term.as_deref() == Some("BT-11") && e.value.as_deref() == Some("PRJ-2")),
         "{:?}",
-        out.entries
+        back.entries
     );
-    // Each drop names the business term it loses, not only the element.
+
+    // Payment means want BT-81, so without it BT-9 has no place.
+    let mut cn = cn;
+    cn.payment.as_mut().expect("BG-16").means_code = None;
+    let out = write(&cn, Syntax::Ubl);
     assert!(
         out.entries
             .iter()
-            .any(|e| e.path.ends_with("cbc:DueDate") && e.term.as_deref() == Some("BT-9")),
-        "{:?}",
-        out.entries
-    );
-    assert!(
-        out.entries.iter().any(|e| e.path.ends_with("cac:ProjectReference")
-            && e.term.as_deref() == Some("BT-11")),
+            .any(|e| e.kind == Kind::Dropped && e.term.as_deref() == Some("BT-9")),
         "{:?}",
         out.entries
     );
 }
 
-/// Every `Dropped` entry either writer produces over the maximal fixtures —
-/// whichever mechanism noticed the loss — names its business term.
+/// In an `<Invoice>` BT-9 is `cbc:DueDate` alone (`UBL-CR-412`).
+#[cfg(feature = "ubl")]
+#[test]
+fn a_payment_due_date_in_an_invoice_is_reported() {
+    use en16931_formats::Syntax;
+
+    let xml = write(&common::maximal(), Syntax::Ubl).xml;
+    let given = xml.replacen(
+        "</cbc:PaymentMeansCode>",
+        "</cbc:PaymentMeansCode><cbc:PaymentDueDate>2030-01-01</cbc:PaymentDueDate>",
+        1,
+    );
+    assert_ne!(given, xml);
+    let back = read(&given, Syntax::Ubl);
+    assert_eq!(back.invoice.due_date, common::maximal().due_date);
+    assert!(
+        back.entries_of(Kind::Unmapped)
+            .any(|e| e.path == "PaymentMeans/PaymentDueDate"
+                && e.value.as_deref() == Some("2030-01-01")),
+        "{:?}",
+        back.entries
+    );
+}
+
+/// Every `Dropped` entry either writer produces — whichever mechanism noticed
+/// the loss — names its business term.
 #[test]
 fn every_drop_names_its_term() {
     use en16931_formats::Syntax;
 
-    let mut cn = common::maximal_credit_note();
-    cn.due_date = Some(en16931::Date::parse("2026-02-15").expect("date"));
-    cn.project_reference = Some(en16931::DocumentReference::new("PRJ-1"));
     let syntaxes = [
         #[cfg(feature = "ubl")]
         Syntax::Ubl,
@@ -301,31 +333,22 @@ fn every_drop_names_its_term() {
         Syntax::Cii,
     ];
     for syntax in syntaxes {
-        for inv in [common::maximal(), common::maximal_credit_note(), cn.clone()] {
+        for mut inv in [common::maximal(), common::maximal_credit_note()] {
+            inv.vat_accounting_currency = None;
+            inv.payment.as_mut().expect("BG-16").means_code = None;
             let written = write(&inv, syntax);
-            for e in written.entries.iter().filter(|e| e.kind == Kind::Dropped) {
-                assert!(e.term.is_some(), "{syntax:?}: {e}");
-            }
+            let mut dropped = written.entries.iter().filter(|e| e.kind == Kind::Dropped);
+            assert!(
+                dropped.clone().count() > 0,
+                "{syntax:?}: BT-111 went missing"
+            );
+            assert!(
+                dropped.all(|e| e.term.is_some()),
+                "{syntax:?}: {:?}",
+                written.entries
+            );
         }
     }
-}
-
-/// CII carries both terms UBL's credit note cannot: one document element
-/// serves both kinds.
-#[cfg(feature = "cii")]
-#[test]
-fn a_cii_credit_note_keeps_what_ubl_would_drop() {
-    use en16931_formats::Syntax;
-
-    let mut cn = common::maximal_credit_note();
-    cn.due_date = Some(en16931::Date::parse("2026-02-15").expect("date"));
-    cn.project_reference = Some(en16931::DocumentReference::new("PRJ-1"));
-
-    let out = write(&cn, Syntax::Cii);
-    assert!(out.entries.is_empty(), "{:?}", out.entries);
-    let back = read(&out.xml, Syntax::Cii).invoice;
-    assert_eq!(back.due_date, cn.due_date);
-    assert_eq!(back.project_reference, cn.project_reference);
 }
 
 /// An allowance/charge indicator written as a digit keeps the sign of the money.
@@ -1059,7 +1082,7 @@ fn a_sub_credit_note_line_is_reported_not_read() {
 }
 
 /// A credit note's line nests `cac:SubCreditNoteLine`, which no authority
-/// binds: its sub-lines are not written, and one note per line says so.
+/// binds: its sub-lines are not written, and one note each says so.
 #[cfg(feature = "ubl")]
 #[test]
 fn a_credit_notes_sub_lines_are_dropped_with_their_term() {
@@ -1082,7 +1105,7 @@ fn a_credit_notes_sub_lines_are_dropped_with_their_term() {
         .filter(|e| e.kind == Kind::Dropped && e.path.contains("Sub"))
         .map(|e| e.term.as_deref())
         .collect();
-    assert_eq!(notes, [Some("BG-25[0]/BG-DEX-01")]);
+    assert_eq!(notes, [Some("BG-25[0]/BG-DEX-01[0]")]);
 }
 
 /// A `cac:SubInvoiceLine` is UBL's `InvoiceLineType`, which has
@@ -1326,7 +1349,7 @@ fn an_overflowing_derived_vat_total_is_reported_not_a_panic() {
     assert!(
         out.entries
             .iter()
-            .any(|e| e.kind == Kind::Dropped && e.term.as_deref() == Some("BG-23")),
+            .any(|e| e.kind == Kind::Dropped && e.term.as_deref() == Some("BG-23[0]")),
         "{:?}",
         out.entries
     );

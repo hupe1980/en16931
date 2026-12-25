@@ -1,15 +1,14 @@
 //! Reading UN/CEFACT CII D16B into the semantic model.
 //!
-//! Every element walked is mapped or recorded as
-//! [`Unmapped`](crate::report::Kind::Unmapped) (`Parent/Child`). A value the
+//! Every element is mapped or recorded as
+//! [`Unmapped`](crate::report::Kind::Unmapped) (`Parent/Child`); where children
+//! are picked by name, [`Unmapped::rest`] records the others. A value the
 //! model cannot hold is recorded as [`Malformed`](crate::report::Kind::Malformed)
 //! and the field left absent.
 //!
 //! `ram:ID` and `ram:GlobalID` are both read into `Party::identifiers`. BT-7
 //! and BT-8, repeated on each tax breakdown entry, collapse to the document
 //! level; BT-8 is translated from UNTDID 2475 to 2005 (see [`super`]).
-
-use std::collections::BTreeSet;
 
 use en16931::extensions::{GroupingLine, SubLineQuantity, ThirdPartyPayment};
 use en16931::invoice::*;
@@ -18,14 +17,15 @@ use en16931::{
 };
 
 use crate::report::{Collector, Entry, Kind};
+use crate::unmapped::Unmapped;
 use crate::xml::Term;
 use crate::xml::{Node, kid, kids, name};
 
 /// Reads one `rsm:CrossIndustryInvoice` into an [`Invoice`].
 #[derive(Default)]
 pub(crate) struct Reader {
-    /// Element paths encountered and not mapped, as `Parent/Child`, each once.
-    unmapped: BTreeSet<String>,
+    /// Elements encountered and not mapped.
+    unmapped: Unmapped,
     /// Everything else the reader has to say, in document order.
     entries: Collector,
     /// BT-5, pre-scanned: lines come before the header settlement that
@@ -69,6 +69,29 @@ fn identifier(n: Node<'_, '_>) -> Identifier {
     }
 }
 
+/// What a tax on a line, an allowance or a charge is read for.
+const TRADE_TAX: &[&str] = &["TypeCode", "CategoryCode", "RateApplicablePercent"];
+
+/// What an allowance or charge is read for: the document's, then a line's,
+/// which has no tax of its own.
+const ALLOWANCE_CHARGE: &[&str] = &[
+    "ChargeIndicator",
+    "ActualAmount",
+    "BasisAmount",
+    "CalculationPercent",
+    "Reason",
+    "ReasonCode",
+    "CategoryTradeTax",
+];
+const LINE_ALLOWANCE_CHARGE: &[&str] = &[
+    "ChargeIndicator",
+    "ActualAmount",
+    "BasisAmount",
+    "CalculationPercent",
+    "Reason",
+    "ReasonCode",
+];
+
 impl Reader {
     /// A reader that adds to what is said of the document already.
     pub(crate) fn new(entries: Collector) -> Self {
@@ -78,29 +101,43 @@ impl Reader {
         }
     }
 
-    /// Note an element this reader does not map.
-    fn push_path(&mut self, parent: &str, child: &str) {
-        self.unmapped.insert(format!("{parent}/{child}"));
+    /// Note a value the model cannot hold.
+    fn malformed(
+        &mut self,
+        path: String,
+        term: Term<'_>,
+        message: impl Into<String>,
+        value: String,
+    ) {
+        self.entries.push(
+            Entry::new(Kind::Malformed, path, message)
+                .term(term.to_string())
+                .value(value),
+        );
     }
 
-    /// Note a value the model cannot hold.
-    fn malformed(&mut self, path: String, message: impl Into<String>, value: String) {
-        self.entries
-            .push(Entry::new(Kind::Malformed, path, message).value(value));
+    /// The identifier of a document reference that has nothing else to give.
+    fn reference(&mut self, n: Node<'_, '_>) -> Option<DocumentReference> {
+        self.unmapped.rest(n, &["IssuerAssignedID"]);
+        text(n, "IssuerAssignedID").map(DocumentReference::new)
+    }
+
+    /// BT-84 or BT-91: `ram:IBANID`, or `ram:ProprietaryID` for want of one.
+    fn account(&mut self, n: Node<'_, '_>) -> Option<String> {
+        let iban = text(n, "IBANID");
+        if iban.is_some()
+            && let Some(unread) = kid(n, "ProprietaryID")
+        {
+            self.unmapped.element(unread);
+        }
+        iban.or_else(|| text(n, "ProprietaryID"))
     }
 
     /// Everything the reader has to say: its own entries in document order, then
     /// each unmapped path once, sorted.
     pub(crate) fn finish(self) -> Collector {
         let mut out = self.entries;
-        out.extend(self.unmapped.into_iter().map(|path| {
-            Entry::new(
-                Kind::Unmapped,
-                path,
-                "not mapped: outside the EN 16931 subset, or an extension the declared \
-                 profile does not define",
-            )
-        }));
+        out.extend(self.unmapped.into_entries());
         out
     }
 
@@ -307,6 +344,7 @@ impl Reader {
     /// the caller's group gives them (BT-151/152 on a line, BT-95/96 on an
     /// allowance, BT-102/103 on a charge).
     fn trade_tax(&mut self, n: Node<'_, '_>, category: Term<'_>, rate: Term<'_>) -> LineVat {
+        self.unmapped.rest(n, TRADE_TAX);
         self.say_non_vat(n, category);
         LineVat {
             category: self.required_code(n, "CategoryCode", category, "the VAT category code"),
@@ -336,9 +374,11 @@ impl Reader {
     /// `ram:TaxPointDate` (BT-7) carries a `udt:DateString` instead. Either
     /// child is read on any wrapper; a format other than `102` is reported, not
     /// guessed at.
-    fn date(&mut self, n: Node<'_, '_>, want: &str) -> Option<Date> {
+    fn date(&mut self, n: Node<'_, '_>, want: &str, term: Term<'_>) -> Option<Date> {
         let wrapper = kid(n, want)?;
-        let s = kid(wrapper, "DateTimeString").or_else(|| kid(wrapper, "DateString"))?;
+        let s = kid(wrapper, "DateTimeString").or_else(|| kid(wrapper, "DateString"));
+        self.unmapped.rest(wrapper, s.map(|s| name(s)).as_slice());
+        let s = s?;
         let path = format!("{}/{want}/{}", name(n), name(s));
         let raw = own_text(s);
         // D16B types BT-7 `udt:DateType` (`udt:DateString`) and every other
@@ -358,6 +398,7 @@ impl Reader {
                          reported"
                     ),
                 )
+                .term(term.to_string())
                 .value(raw.clone()),
             );
         }
@@ -366,6 +407,7 @@ impl Reader {
             Some(other) => {
                 self.malformed(
                     path,
+                    term,
                     format!("format {other:?}; only 102 (CCYYMMDD) is permitted"),
                     raw,
                 );
@@ -373,23 +415,15 @@ impl Reader {
             }
         }
         if raw.len() != 8 || !raw.bytes().all(|b| b.is_ascii_digit()) {
-            self.malformed(path, "not CCYYMMDD", raw);
+            self.malformed(path, term, "not CCYYMMDD", raw);
             return None;
         }
         let f = format!("{}-{}-{}", &raw[0..4], &raw[4..6], &raw[6..8]);
         match Date::parse(&f) {
             Ok(d) => Some(d),
             Err(e) => {
-                self.malformed(path, e.to_string(), raw);
+                self.malformed(path, term, e.to_string(), raw);
                 None
-            }
-        }
-    }
-
-    fn note(&mut self, parent: &str, n: Node<'_, '_>) {
-        for c in kids(n) {
-            if !matches!(name(c), "Content" | "SubjectCode") {
-                self.push_path(parent, name(c));
             }
         }
     }
@@ -412,7 +446,7 @@ impl Reader {
                 "ExchangedDocumentContext" => self.context(&mut inv, c),
                 "ExchangedDocument" => self.document(&mut inv, c),
                 "SupplyChainTradeTransaction" => self.transaction(&mut inv, c),
-                other => self.push_path("CrossIndustryInvoice", other),
+                _ => self.unmapped.element(c),
             }
         }
         if kid(root, "SupplyChainTradeTransaction").is_none() {
@@ -439,12 +473,14 @@ impl Reader {
         for c in kids(n) {
             match name(c) {
                 "BusinessProcessSpecifiedDocumentContextParameter" => {
+                    self.unmapped.rest(c, &["ID"]);
                     inv.business_process = text(c, "ID");
                 }
                 "GuidelineSpecifiedDocumentContextParameter" => {
+                    self.unmapped.rest(c, &["ID"]);
                     inv.specification_id = text(c, "ID");
                 }
-                other => self.push_path("ExchangedDocumentContext", other),
+                _ => self.unmapped.element(c),
             }
         }
     }
@@ -454,15 +490,17 @@ impl Reader {
             match name(c) {
                 "ID" => inv.number = non_empty(own_text(c)),
                 "TypeCode" => inv.type_code = Some(Code::new(own_text(c))),
-                "IssueDateTime" => inv.issue_date = self.date(n, "IssueDateTime"),
+                "IssueDateTime" => {
+                    inv.issue_date = self.date(n, "IssueDateTime", Term::new("", "BT-2"));
+                }
                 "IncludedNote" => {
-                    self.note("IncludedNote", c);
+                    self.unmapped.rest(c, &["Content", "SubjectCode"]);
                     inv.notes.push(InvoiceNote {
                         subject_code: code(c, "SubjectCode"),
                         note: text(c, "Content"),
                     });
                 }
-                other => self.push_path("ExchangedDocument", other),
+                _ => self.unmapped.element(c),
             }
         }
     }
@@ -474,7 +512,7 @@ impl Reader {
                 "ApplicableHeaderTradeAgreement" => self.agreement(inv, c),
                 "ApplicableHeaderTradeDelivery" => self.delivery(inv, c),
                 "ApplicableHeaderTradeSettlement" => self.settlement(inv, c),
-                other => self.push_path("SupplyChainTradeTransaction", other),
+                _ => self.unmapped.element(c),
             }
         }
         // No settlement at all: BG-22's required amounts are not there either.
@@ -495,31 +533,42 @@ impl Reader {
                 "SellerTradeParty" => inv.seller = self.party(c, true),
                 "BuyerTradeParty" => inv.buyer = self.party(c, false),
                 "SellerTaxRepresentativeTradeParty" => {
+                    self.unmapped.rest(
+                        c,
+                        &["Name", "SpecifiedTaxRegistration", "PostalTradeAddress"],
+                    );
                     inv.tax_representative = Some(TaxRepresentative {
                         name: text(c, "Name"),
-                        vat_identifier: Self::tax_registration(c, "VA"),
+                        vat_identifier: self.vat_registration(c),
                         address: kid(c, "PostalTradeAddress")
                             .map(|a| self.address(a))
                             .unwrap_or_default(),
                     });
                 }
                 "SellerOrderReferencedDocument" => {
-                    inv.sales_order_reference =
-                        text(c, "IssuerAssignedID").map(DocumentReference::new);
+                    inv.sales_order_reference = self.reference(c);
                 }
                 "BuyerOrderReferencedDocument" => {
-                    inv.purchase_order_reference =
-                        text(c, "IssuerAssignedID").map(DocumentReference::new);
+                    inv.purchase_order_reference = self.reference(c);
                 }
                 "ContractReferencedDocument" => {
-                    inv.contract_reference =
-                        text(c, "IssuerAssignedID").map(DocumentReference::new);
+                    inv.contract_reference = self.reference(c);
                 }
                 "AdditionalReferencedDocument" => self.additional_document(inv, c),
                 "SpecifiedProcuringProject" => {
+                    self.unmapped.rest(c, &["ID", "Name"]);
+                    // D16B requires a name and no term holds it; BT-11 again or
+                    // the customary filler says nothing.
+                    if let Some(n) = kid(c, "Name").filter(|n| {
+                        let name = own_text(*n);
+                        Some(&name) != text(c, "ID").as_ref()
+                            && !name.eq_ignore_ascii_case("Project reference")
+                    }) {
+                        self.unmapped.element(n);
+                    }
                     inv.project_reference = text(c, "ID").map(DocumentReference::new);
                 }
-                other => self.push_path("ApplicableHeaderTradeAgreement", other),
+                _ => self.unmapped.element(c),
             }
         }
     }
@@ -560,6 +609,18 @@ impl Reader {
                 "the referenced document's identifier",
             );
         }
+        let read: &[&str] = match text(n, "TypeCode").as_deref() {
+            Some("50") => &["IssuerAssignedID", "TypeCode"],
+            Some("130") => &["IssuerAssignedID", "TypeCode", "ReferenceTypeCode"],
+            _ => &[
+                "IssuerAssignedID",
+                "URIID",
+                "TypeCode",
+                "Name",
+                "AttachmentBinaryObject",
+            ],
+        };
+        self.unmapped.rest(n, read);
         match text(n, "TypeCode").as_deref() {
             Some("50") => inv.tender_reference = Some(DocumentReference::new(id)),
             Some("130") => {
@@ -570,6 +631,7 @@ impl Reader {
                 inv.object_identifier = Some(i);
             }
             _ => {
+                let term = format!("BG-24[{}]/BT-125", inv.attachments.len());
                 let attachment = kid(n, "AttachmentBinaryObject").and_then(|b| {
                     let bytes = match crate::xml::decode_base64(&own_text(b)) {
                         Ok(bytes) => bytes,
@@ -580,7 +642,7 @@ impl Reader {
                                     "AdditionalReferencedDocument/AttachmentBinaryObject",
                                     e,
                                 )
-                                .term("BT-125"),
+                                .term(term.clone()),
                             );
                             return None;
                         }
@@ -598,7 +660,7 @@ impl Reader {
                                     "AdditionalReferencedDocument/AttachmentBinaryObject",
                                     e.to_string(),
                                 )
-                                .term("BT-125"),
+                                .term(term.clone()),
                             );
                             None
                         }
@@ -621,7 +683,7 @@ impl Reader {
             return;
         };
         if self.extended {
-            self.push_path("DefinedTradeContact", "DepartmentName");
+            self.unmapped.element(department);
             return;
         }
         let (term, rule) = if seller {
@@ -650,24 +712,42 @@ impl Reader {
                 "Name" => p.name = non_empty(own_text(c)),
                 "Description" if seller => p.additional_legal_information = non_empty(own_text(c)),
                 "SpecifiedLegalOrganization" => {
+                    self.unmapped.rest(c, &["ID", "TradingBusinessName"]);
                     p.legal_registration = kid(c, "ID").map(identifier);
                     p.trading_name = text(c, "TradingBusinessName");
                 }
                 "DefinedTradeContact" => {
+                    self.unmapped.rest(
+                        c,
+                        &[
+                            "PersonName",
+                            "DepartmentName",
+                            "TelephoneUniversalCommunication",
+                            "EmailURIUniversalCommunication",
+                        ],
+                    );
                     self.one_contact_name(c, seller);
+                    let phone = kid(c, "TelephoneUniversalCommunication");
+                    if let Some(t) = phone {
+                        self.unmapped.rest(t, &["CompleteNumber"]);
+                    }
+                    let email = kid(c, "EmailURIUniversalCommunication");
+                    if let Some(e) = email {
+                        self.unmapped.rest(e, &["URIID"]);
+                    }
                     p.contact = Contact {
                         name: text(c, "PersonName").or_else(|| text(c, "DepartmentName")),
-                        phone: kid(c, "TelephoneUniversalCommunication")
-                            .and_then(|t| text(t, "CompleteNumber")),
-                        email: kid(c, "EmailURIUniversalCommunication")
-                            .and_then(|e| text(e, "URIID")),
+                        phone: phone.and_then(|t| text(t, "CompleteNumber")),
+                        email: email.and_then(|e| text(e, "URIID")),
                     };
                 }
                 "PostalTradeAddress" => p.address = self.address(c),
                 "URIUniversalCommunication" => {
+                    self.unmapped.rest(c, &["URIID"]);
                     p.electronic_address = kid(c, "URIID").map(identifier);
                 }
                 "SpecifiedTaxRegistration" => {
+                    self.unmapped.rest(c, &["ID"]);
                     let Some(id) = kid(c, "ID") else { continue };
                     // `VA` is BT-31/BT-48; anything else is BT-32, the seller's.
                     if id.attribute("schemeID") == Some("VA") {
@@ -682,18 +762,26 @@ impl Reader {
                         ));
                     }
                 }
-                other => self.push_path("TradeParty", other),
+                _ => self.unmapped.element(c),
             }
         }
         p
     }
 
-    fn tax_registration(n: Node<'_, '_>, scheme: &str) -> Option<String> {
-        kids(n)
-            .filter(|c| name(*c) == "SpecifiedTaxRegistration")
-            .filter_map(|c| kid(c, "ID"))
-            .find(|id| id.attribute("schemeID") == Some(scheme))
-            .map(own_text)
+    /// BT-63. BG-11 has no other registration.
+    fn vat_registration(&mut self, n: Node<'_, '_>) -> Option<String> {
+        let mut vat = None;
+        for c in kids(n).filter(|c| name(*c) == "SpecifiedTaxRegistration") {
+            self.unmapped.rest(c, &["ID"]);
+            if let Some(id) = kid(c, "ID") {
+                if vat.is_none() && id.attribute("schemeID") == Some("VA") {
+                    vat = non_empty(own_text(id));
+                } else {
+                    self.unmapped.element(id);
+                }
+            }
+        }
+        vat
     }
 
     fn address(&mut self, n: Node<'_, '_>) -> PostalAddress {
@@ -706,11 +794,34 @@ impl Reader {
                 "LineThree" => a.line3 = non_empty(own_text(c)),
                 "CityName" => a.city = non_empty(own_text(c)),
                 "CountryID" => a.country = Some(Code::new(own_text(c))),
-                "CountrySubDivisionName" => a.subdivision = non_empty(own_text(c)),
-                other => self.push_path("PostalTradeAddress", other),
+                "CountrySubDivisionName" if a.subdivision.is_none() => {
+                    a.subdivision = non_empty(own_text(c));
+                }
+                _ => self.unmapped.element(c),
             }
         }
         a
+    }
+
+    /// The identifier of a party that has one term for it: its first
+    /// `ram:GlobalID`, else its first `ram:ID`. Any other is reported.
+    fn party_id(&mut self, party: Node<'_, '_>, term: &str) -> Option<Identifier> {
+        let mut ids: Vec<_> = kids(party)
+            .filter(|c| matches!(name(*c), "ID" | "GlobalID"))
+            .collect();
+        ids.sort_by_key(|c| name(*c) == "ID");
+        for further in ids.iter().skip(1) {
+            self.entries.push(
+                Entry::new(
+                    Kind::Unmapped,
+                    crate::xml::path_of(*further),
+                    "a further identifier; the first is read, a ram:GlobalID before a ram:ID",
+                )
+                .term(term)
+                .value(own_text(*further)),
+            );
+        }
+        ids.first().copied().map(identifier)
     }
 
     // ---- delivery -------------------------------------------------------
@@ -721,12 +832,11 @@ impl Reader {
         for c in kids(n) {
             match name(c) {
                 "ShipToTradeParty" => {
+                    d.location = self.party_id(c, "BT-71");
+                    any |= d.location.is_some();
                     for g in kids(c) {
                         match name(g) {
-                            "ID" | "GlobalID" => {
-                                d.location = Some(identifier(g));
-                                any = true;
-                            }
+                            "ID" | "GlobalID" => {}
                             "Name" => {
                                 d.party_name = non_empty(own_text(g));
                                 any = true;
@@ -735,23 +845,22 @@ impl Reader {
                                 d.address = Some(self.address(g));
                                 any = true;
                             }
-                            other => self.push_path("ShipToTradeParty", other),
+                            _ => self.unmapped.element(g),
                         }
                     }
                 }
                 "ActualDeliverySupplyChainEvent" => {
-                    d.date = self.date(c, "OccurrenceDateTime");
+                    self.unmapped.rest(c, &["OccurrenceDateTime"]);
+                    d.date = self.date(c, "OccurrenceDateTime", Term::new("BG-13", "BT-72"));
                     any |= d.date.is_some();
                 }
                 "DespatchAdviceReferencedDocument" => {
-                    inv.despatch_advice_reference =
-                        text(c, "IssuerAssignedID").map(DocumentReference::new);
+                    inv.despatch_advice_reference = self.reference(c);
                 }
                 "ReceivingAdviceReferencedDocument" => {
-                    inv.receiving_advice_reference =
-                        text(c, "IssuerAssignedID").map(DocumentReference::new);
+                    inv.receiving_advice_reference = self.reference(c);
                 }
-                other => self.push_path("ApplicableHeaderTradeDelivery", other),
+                _ => self.unmapped.element(c),
             }
         }
         if any {
@@ -781,24 +890,16 @@ impl Reader {
                 "TaxCurrencyCode" => inv.vat_accounting_currency = Some(Code::new(own_text(c))),
                 "InvoiceCurrencyCode" => inv.currency = Some(Code::new(own_text(c))),
                 "PayeeTradeParty" => {
-                    let ids = (kid(c, "GlobalID"), kid(c, "ID"));
-                    if let (Some(_), Some(id)) = ids {
-                        self.entries.push(
-                            Entry::new(
-                                Kind::Unmapped,
-                                crate::xml::path_of(id),
-                                "a second payee identifier; ram:GlobalID is read",
-                            )
-                            .term("BT-60")
-                            .value(own_text(id)),
-                        );
+                    self.unmapped
+                        .rest(c, &["ID", "GlobalID", "Name", "SpecifiedLegalOrganization"]);
+                    let organisation = kid(c, "SpecifiedLegalOrganization");
+                    if let Some(o) = organisation {
+                        self.unmapped.rest(o, &["ID"]);
                     }
                     let payee = Payee {
                         name: text(c, "Name"),
-                        identifier: ids.0.or(ids.1).map(identifier),
-                        legal_registration: kid(c, "SpecifiedLegalOrganization")
-                            .and_then(|l| kid(l, "ID"))
-                            .map(identifier),
+                        identifier: self.party_id(c, "BT-60"),
+                        legal_registration: organisation.and_then(|o| kid(o, "ID")).map(identifier),
                     };
                     let number =
                         |i: &Option<Identifier>| i.as_ref().map(|i| i.content().to_owned());
@@ -815,9 +916,23 @@ impl Reader {
                     have_payment = true;
                 }
                 "ApplicableTradeTax" => {
+                    self.unmapped.rest(
+                        c,
+                        &[
+                            "CalculatedAmount",
+                            "TypeCode",
+                            "ExemptionReason",
+                            "BasisAmount",
+                            "CategoryCode",
+                            "ExemptionReasonCode",
+                            "TaxPointDate",
+                            "DueDateTypeCode",
+                            "RateApplicablePercent",
+                        ],
+                    );
                     // BT-7/BT-8 repeat per entry; the first wins.
                     if inv.vat_point_date.is_none() {
-                        inv.vat_point_date = self.date(c, "TaxPointDate");
+                        inv.vat_point_date = self.date(c, "TaxPointDate", Term::new("", "BT-7"));
                     }
                     // A repetition that differs (CII-SR-462) is reported.
                     if let Some(raw) = text(c, "DueDateTypeCode") {
@@ -869,9 +984,17 @@ impl Reader {
                         exemption_reason_code: code(c, "ExemptionReasonCode"),
                     });
                 }
-                "BillingSpecifiedPeriod" => inv.invoicing_period = Some(self.period(c)),
+                "BillingSpecifiedPeriod" => {
+                    inv.invoicing_period = Some(self.period(c, "BG-14", ["BT-73", "BT-74"]));
+                }
                 "SpecifiedTradeAllowanceCharge" => {
-                    let is_charge = self.is_charge(c, "SpecifiedTradeAllowanceCharge");
+                    self.unmapped.rest(c, ALLOWANCE_CHARGE);
+                    let as_allowance = format!("BG-20[{}]", inv.allowances.len());
+                    let is_charge = self.is_charge(
+                        c,
+                        "SpecifiedTradeAllowanceCharge",
+                        Term::new("", &as_allowance),
+                    );
                     let (g, [amount, base, pct, cat]) = if is_charge {
                         (
                             format!("BG-21[{}]", inv.charges.len()),
@@ -922,6 +1045,8 @@ impl Reader {
                         s.contains("#conformant#") || s.contains(":conformant:")
                     }) =>
                 {
+                    self.unmapped
+                        .rest(c, &["Description", "AppliedAmount", "AppliedTradeTax"]);
                     let g = format!("BG-21[{}]", inv.charges.len());
                     let vat = self.required_trade_tax(
                         c,
@@ -945,8 +1070,8 @@ impl Reader {
                 }
                 // Under the core: CII-SR-396 says it should not be present and
                 // BR-CO-12 does not count it. Not mapped.
-                "SpecifiedLogisticsServiceCharge" => self.entries.push(
-                    Entry::new(
+                "SpecifiedLogisticsServiceCharge" => {
+                    let mut e = Entry::new(
                         Kind::Unmapped,
                         "ApplicableHeaderTradeSettlement/SpecifiedLogisticsServiceCharge",
                         "a logistics service charge, which the core does not count",
@@ -955,13 +1080,19 @@ impl Reader {
                     .hint(
                         "declare the extension in BT-24 (`#conformant#`), or send the charge \
                          as a document-level charge (BG-21)",
-                    ),
-                ),
+                    );
+                    e.value = text(c, "AppliedAmount");
+                    self.entries.push(e);
+                }
                 "SpecifiedTradePaymentTerms" => {
+                    self.unmapped.rest(
+                        c,
+                        &["Description", "DueDateDateTime", "DirectDebitMandateID"],
+                    );
                     // Not trimmed: `BR-DE-18` requires the Skonto block to
                     // end with a newline.
                     inv.payment_terms = kid(c, "Description").and_then(crate::xml::raw_text);
-                    inv.due_date = self.date(c, "DueDateDateTime");
+                    inv.due_date = self.date(c, "DueDateDateTime", Term::new("", "BT-9"));
                     mandate = text(c, "DirectDebitMandateID");
                 }
                 "SpecifiedTradeSettlementHeaderMonetarySummation" => {
@@ -969,21 +1100,25 @@ impl Reader {
                     self.totals(inv, c);
                 }
                 "InvoiceReferencedDocument" => {
+                    self.unmapped
+                        .rest(c, &["IssuerAssignedID", "FormattedIssueDateTime"]);
+                    let g = format!("BG-3[{}]", inv.preceding_invoices.len());
                     if text(c, "IssuerAssignedID").is_none() {
-                        let term = format!("BG-3[{}]/BT-25", inv.preceding_invoices.len());
-                        self.missing(c, Term::new("", &term), "the preceding invoice reference");
+                        self.missing(c, Term::new(&g, "BT-25"), "the preceding invoice reference");
                     }
                     inv.preceding_invoices.push(PrecedingInvoice {
                         reference: text(c, "IssuerAssignedID")
                             .map_or_else(|| DocumentReference::new(""), DocumentReference::new),
-                        issue_date: self.date(c, "FormattedIssueDateTime"),
+                        issue_date: self.date(c, "FormattedIssueDateTime", Term::new(&g, "BT-26")),
                     });
                 }
                 "ReceivableSpecifiedTradeAccountingAccount" => {
+                    self.unmapped.rest(c, &["ID"]);
                     inv.accounting_reference = text(c, "ID");
                 }
                 // BT-179, an amount collected for a third party.
                 "SpecifiedFinancialAdjustment" if self.extended => {
+                    self.unmapped.rest(c, &["ActualAmount", "Reason"]);
                     let term = format!("BG-DEX-09[{}]", inv.extensions.third_party_payments.len());
                     let payment = ThirdPartyPayment {
                         payment_type: None,
@@ -992,7 +1127,7 @@ impl Reader {
                     };
                     inv.extensions.third_party_payments.push(payment);
                 }
-                other => self.push_path("ApplicableHeaderTradeSettlement", other),
+                _ => self.unmapped.element(c),
             }
         }
         // BG-22 is required, and its four required amounts with it.
@@ -1016,12 +1151,13 @@ impl Reader {
             .is_some_and(|c| matches!(c.as_str(), "30" | "58"))
             && !payment.credit_transfers.is_empty()
         {
-            for m in kids(n).filter(|m| name(*m) == "SpecifiedTradeSettlementPaymentMeans") {
+            let means = kids(n).filter(|m| name(*m) == "SpecifiedTradeSettlementPaymentMeans");
+            for (i, m) in means.enumerate() {
                 let account = kid(m, "PayeePartyCreditorFinancialAccount");
                 if account.is_none_or(|a| kid(a, "IBANID").or(kid(a, "ProprietaryID")).is_none()) {
                     self.syntax_rule(
                         m,
-                        "BT-84",
+                        &format!("BG-17[{i}]/BT-84"),
                         "CII-SR-470",
                         "a credit transfer without an account identifier",
                     );
@@ -1056,22 +1192,27 @@ impl Reader {
                     }
                 }
                 "ApplicableTradeSettlementFinancialCard" => {
+                    self.unmapped.rest(c, &["ID", "CardholderName"]);
                     p.card = Some(PaymentCard {
                         primary_account_number: text(c, "ID"),
                         holder_name: text(c, "CardholderName"),
                     });
                 }
                 "PayerPartyDebtorFinancialAccount" => {
-                    p.direct_debit.get_or_insert_default().debited_account =
-                        text(c, "IBANID").or_else(|| text(c, "ProprietaryID"));
+                    self.unmapped.rest(c, &["IBANID", "ProprietaryID"]);
+                    let debited = self.account(c);
+                    p.direct_debit.get_or_insert_default().debited_account = debited;
                 }
                 "PayeePartyCreditorFinancialAccount" => {
+                    self.unmapped
+                        .rest(c, &["IBANID", "ProprietaryID", "AccountName"]);
                     let t: &mut CreditTransfer = account.get_or_insert_default();
-                    t.account_identifier = text(c, "IBANID").or_else(|| text(c, "ProprietaryID"));
+                    t.account_identifier = self.account(c);
                     t.account_name = text(c, "AccountName");
                 }
                 // BT-86 is a sibling of its account.
                 "PayeeSpecifiedCreditorFinancialInstitution" => {
+                    self.unmapped.rest(c, &["BICID"]);
                     if let Some(bic) = text(c, "BICID") {
                         let t: &mut CreditTransfer = account.get_or_insert_default();
                         t.provider_identifier = Some(bic);
@@ -1086,8 +1227,9 @@ impl Reader {
                         "BR-DE-25-b",
                         "the debtor's bank beside a SEPA direct debit",
                     );
+                    self.unmapped.element(c);
                 }
-                other => self.push_path("SpecifiedTradeSettlementPaymentMeans", other),
+                _ => self.unmapped.element(c),
             }
         }
         p.credit_transfers.extend(account);
@@ -1145,6 +1287,7 @@ impl Reader {
                         self.malformed(
                             "SpecifiedTradeSettlementHeaderMonetarySummation/TaxTotalAmount"
                                 .to_owned(),
+                            Term::new("BG-22", "BT-110"),
                             "not an amount the model can hold (at most two decimals)",
                             raw,
                         );
@@ -1194,7 +1337,7 @@ impl Reader {
                 "TotalPrepaidAmount" => {
                     t.paid = self.amount(n, "TotalPrepaidAmount", Term::new("BG-22", "BT-113"));
                 }
-                other => self.push_path("SpecifiedTradeSettlementHeaderMonetarySummation", other),
+                _ => self.unmapped.element(c),
             }
         }
         t.line_total = self.required_amount(
@@ -1224,21 +1367,27 @@ impl Reader {
         inv.totals = t;
     }
 
-    fn period(&mut self, n: Node<'_, '_>) -> Period {
+    fn period(&mut self, n: Node<'_, '_>, group: &str, [start, end]: [&str; 2]) -> Period {
+        self.unmapped.rest(n, &["StartDateTime", "EndDateTime"]);
         Period {
-            start: self.date(n, "StartDateTime"),
-            end: self.date(n, "EndDateTime"),
+            start: self.date(n, "StartDateTime", Term::new(group, start)),
+            end: self.date(n, "EndDateTime", Term::new(group, end)),
         }
+    }
+
+    /// The text of `ram:ChargeIndicator/udt:Indicator`.
+    fn indicator(&mut self, n: Node<'_, '_>) -> Option<String> {
+        let wrapper = kid(n, "ChargeIndicator")?;
+        self.unmapped.rest(wrapper, &["Indicator"]);
+        kid(wrapper, "Indicator").map(own_text)
     }
 
     /// `ram:ChargeIndicator/udt:Indicator` — `true` is a charge.
     ///
     /// All four `xs:boolean` lexical forms are accepted; anything else is
-    /// reported, never defaulted to an allowance.
-    fn is_charge(&mut self, n: Node<'_, '_>, at: &str) -> bool {
-        let raw = kid(n, "ChargeIndicator")
-            .and_then(|i| kid(i, "Indicator"))
-            .map(own_text);
+    /// reported under `term`, what the element is then read as.
+    fn is_charge(&mut self, n: Node<'_, '_>, at: &str, term: Term<'_>) -> bool {
+        let raw = self.indicator(n);
         match raw.as_deref() {
             Some("true" | "1") => true,
             Some("false" | "0") => false,
@@ -1251,6 +1400,7 @@ impl Reader {
                         None => "absent, and CII requires it",
                     },
                 )
+                .term(term.to_string())
                 .hint("the value must be `true` or `false`");
                 self.entries.push(match raw {
                     Some(v) => e.value(v),
@@ -1391,16 +1541,19 @@ impl Reader {
             match name(c) {
                 "AssociatedDocumentLineDocument" => {
                     l.id = text(c, "LineID").unwrap_or_default();
-                    l.note = kid(c, "IncludedNote").and_then(|x| text(x, "Content"));
+                    if let Some(x) = kid(c, "IncludedNote") {
+                        self.unmapped.rest(x, &["Content"]);
+                        l.note = text(x, "Content");
+                    }
                     for x in kids(c) {
                         match name(x) {
                             "LineID" | "IncludedNote" => {}
                             "ParentLineID" | "LineStatusReasonCode" if self.extended => {}
-                            other => self.push_path("AssociatedDocumentLineDocument", other),
+                            _ => self.unmapped.element(x),
                         }
                     }
                 }
-                "SpecifiedTradeProduct" => l.item = self.item(c),
+                "SpecifiedTradeProduct" => l.item = self.item(c, group),
                 "SpecifiedLineTradeAgreement" => {
                     for p in kids(c) {
                         match name(p) {
@@ -1409,13 +1562,22 @@ impl Reader {
                             "GrossPriceProductTradePrice" | "NetPriceProductTradePrice"
                                 if self.extended && kid(p, "TypeCode").is_some() =>
                             {
-                                self.push_path(name(p), "TypeCode");
+                                self.unmapped.rest(p, &[]);
                             }
                             "BuyerOrderReferencedDocument" => {
+                                self.unmapped.rest(p, &["LineID"]);
                                 l.order_line_reference =
                                     text(p, "LineID").map(DocumentReference::new);
                             }
                             "GrossPriceProductTradePrice" => {
+                                self.unmapped.rest(
+                                    p,
+                                    &[
+                                        "ChargeAmount",
+                                        "BasisQuantity",
+                                        "AppliedTradeAllowanceCharge",
+                                    ],
+                                );
                                 l.price.gross_price =
                                     self.unit_price(p, "ChargeAmount", Term::new(group, "BT-148"));
                                 gross_basis = Some(p);
@@ -1426,6 +1588,7 @@ impl Reader {
                                 };
                             }
                             "NetPriceProductTradePrice" => {
+                                self.unmapped.rest(p, &["ChargeAmount", "BasisQuantity"]);
                                 l.price.net_price = self
                                     .unit_price(p, "ChargeAmount", Term::new(group, "BT-146"))
                                     .unwrap_or_default();
@@ -1439,11 +1602,12 @@ impl Reader {
                                     .filter(|u| !u.trim().is_empty())
                                     .map(Code::new);
                             }
-                            other => self.push_path("SpecifiedLineTradeAgreement", other),
+                            _ => self.unmapped.element(p),
                         }
                     }
                 }
                 "SpecifiedLineTradeDelivery" => {
+                    self.unmapped.rest(c, &["BilledQuantity"]);
                     if let Some(q) = kid(c, "BilledQuantity") {
                         l.quantity = self
                             .decimal(c, "BilledQuantity", Term::new(group, "BT-129"))
@@ -1454,7 +1618,7 @@ impl Reader {
                     }
                 }
                 "SpecifiedLineTradeSettlement" => self.line_settlement(&mut l, c, group),
-                other => self.push_path("IncludedSupplyChainTradeLineItem", other),
+                _ => self.unmapped.element(c),
             }
         }
         // CII carries BT-149 on both prices; the net price's is read, and is 1
@@ -1468,7 +1632,13 @@ impl Reader {
                 .price
                 .base_quantity
                 .map_or(rust_decimal::Decimal::ONE, Quantity::into_decimal);
-            if gross != net {
+            let unit = |q: Node<'_, '_>| q.attribute("unitCode").map(|u| Code::new(u.trim()));
+            let gross_unit = kid(p, "BasisQuantity").and_then(unit);
+            if gross != net
+                || gross_unit
+                    .filter(|u| !u.is_blank())
+                    .is_some_and(|u| l.price.base_quantity_code.as_ref() != Some(&u))
+            {
                 self.entries.push(
                     Entry::new(
                         Kind::Unmapped,
@@ -1540,10 +1710,9 @@ impl Reader {
     /// has no term in EN 16931, and reading its amount as a discount would
     /// reverse its sign.
     fn price_discount(&mut self, a: Node<'_, '_>, group: &str) -> Option<en16931::UnitPriceAmount> {
+        self.unmapped.rest(a, &["ChargeIndicator", "ActualAmount"]);
         let term = Term::new(group, "BT-147");
-        let raw = kid(a, "ChargeIndicator")
-            .and_then(|i| kid(i, "Indicator"))
-            .map(own_text);
+        let raw = self.indicator(a);
         match raw.as_deref() {
             // D16B makes the indicator optional and CEN's `CII-SR-119` only
             // warns when it is missing beside an amount: an allowance on the
@@ -1588,11 +1757,15 @@ impl Reader {
                     l.vat =
                         self.trade_tax(c, Term::new(group, "BT-151"), Term::new(group, "BT-152"));
                 }
-                "BillingSpecifiedPeriod" => l.period = Some(self.period(c)),
+                "BillingSpecifiedPeriod" => {
+                    l.period = Some(self.period(c, group, ["BT-134", "BT-135"]));
+                }
                 "SpecifiedTradeAllowanceCharge" => {
+                    self.unmapped.rest(c, LINE_ALLOWANCE_CHARGE);
                     let is_charge = self.is_charge(
                         c,
                         "IncludedSupplyChainTradeLineItem/SpecifiedTradeAllowanceCharge",
+                        Term::new(group, &format!("BG-27[{}]", l.allowances.len())),
                     );
                     let (sub, [amount, base, pct]) = if is_charge {
                         (
@@ -1628,6 +1801,7 @@ impl Reader {
                     }
                 }
                 "SpecifiedTradeSettlementLineMonetarySummation" => {
+                    self.unmapped.rest(c, &["LineTotalAmount"]);
                     // Its absence is said by `require_line_terms`.
                     l.net_amount = self
                         .amount(c, "LineTotalAmount", Term::new(group, "BT-131"))
@@ -1655,6 +1829,8 @@ impl Reader {
                     );
                 }
                 "AdditionalReferencedDocument" => {
+                    self.unmapped
+                        .rest(c, &["IssuerAssignedID", "TypeCode", "ReferenceTypeCode"]);
                     let id = text(c, "IssuerAssignedID").unwrap_or_default();
                     l.object_identifier = Some(match text(c, "ReferenceTypeCode") {
                         Some(s) => Identifier::schemed(id, s),
@@ -1662,27 +1838,32 @@ impl Reader {
                     });
                 }
                 "ReceivableSpecifiedTradeAccountingAccount" => {
+                    self.unmapped.rest(c, &["ID"]);
                     l.accounting_reference = text(c, "ID");
                 }
-                other => self.push_path("SpecifiedLineTradeSettlement", other),
+                _ => self.unmapped.element(c),
             }
         }
     }
 
-    fn item(&mut self, n: Node<'_, '_>) -> Item {
+    fn item(&mut self, n: Node<'_, '_>, group: &str) -> Item {
         let mut i = Item::default();
         for c in kids(n) {
             match name(c) {
                 "GlobalID" => i.standard_identifier = Some(identifier(c)),
                 "SellerAssignedID" => i.seller_identifier = non_empty(own_text(c)),
                 "BuyerAssignedID" => i.buyer_identifier = non_empty(own_text(c)),
-                "Name" => i.name = non_empty(own_text(c)),
+                "Name" if i.name.is_none() => i.name = non_empty(own_text(c)),
                 "Description" => i.description = non_empty(own_text(c)),
-                "ApplicableProductCharacteristic" => i.attributes.push(ItemAttribute {
-                    name: text(c, "Description"),
-                    value: text(c, "Value"),
-                }),
+                "ApplicableProductCharacteristic" => {
+                    self.unmapped.rest(c, &["Description", "Value"]);
+                    i.attributes.push(ItemAttribute {
+                        name: text(c, "Description"),
+                        value: text(c, "Value"),
+                    });
+                }
                 "DesignatedProductClassification" => {
+                    self.unmapped.rest(c, &["ClassCode"]);
                     if let Some(cc) = kid(c, "ClassCode") {
                         let mut id = identifier(cc);
                         if let Some(v) = cc.attribute("listVersionID") {
@@ -1692,12 +1873,18 @@ impl Reader {
                     }
                 }
                 "OriginTradeCountry" => {
+                    self.unmapped.rest(c, &["ID"]);
                     i.origin_country = code(c, "ID");
                     if kid(c, "ID").is_none() {
-                        self.syntax_rule(c, "BT-159", "CII-SR-090", "a country without its code");
+                        self.syntax_rule(
+                            c,
+                            &format!("{group}/BT-159"),
+                            "CII-SR-090",
+                            "a country without its code",
+                        );
                     }
                 }
-                other => self.push_path("SpecifiedTradeProduct", other),
+                _ => self.unmapped.element(c),
             }
         }
         i

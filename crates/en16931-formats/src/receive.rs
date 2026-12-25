@@ -319,7 +319,12 @@ pub(crate) fn document_layers(read: &Read) -> (Layer, Layer, Layer) {
 
 /// The entries of the container, syntax and schema layers of a read document.
 fn document_entries(read: &Read) -> (Vec<Entry>, Entries, Entries) {
-    let schema = |k| matches!(k, Kind::Duplicate | Kind::Repeated | Kind::Schema);
+    let schema = |k| {
+        matches!(
+            k,
+            Kind::Duplicate | Kind::Repeated | Kind::Schema | Kind::Prohibited
+        )
+    };
     (
         container_entries(read),
         read.entries.of_kind(|k| !schema(k)),

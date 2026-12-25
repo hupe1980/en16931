@@ -2,6 +2,10 @@
 //! authority publishes.
 
 #![cfg(all(feature = "ubl", feature = "cii"))]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "roxmltree on documents of this repository and its reference corpus"
+)]
 
 mod common;
 

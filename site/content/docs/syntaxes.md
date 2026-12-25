@@ -45,11 +45,12 @@ obliges: UTF-8, UTF-8 with a byte-order mark, UTF-16 with one. Any other,
 declared or detected, is refused by name.
 
 Every entry has a kind, the syntax path, the business term where the binding
-knows it, the value, the artefact rule it cites and, where known, a hint:
+knows it, with the index of each repeated group (`BG-25[0]/BG-27[1]/BT-139`),
+the value, the artefact rule it cites and, where known, a hint:
 
 | Kind | Means |
 |---|---|
-| `Unmapped` | an element outside the EN 16931 subset — another CIUS's addition, an extension |
+| `Unmapped` | an element or attribute no business term holds — another CIUS's addition, an extension, a scheme on an identifier that has none; one entry a path, with its first value and how often it occurs |
 | `Malformed` | present, and not representable — a third decimal, a timestamp where a date belongs, `abc` as a quantity, an amount in another currency than BT-5 |
 | `Missing` | a term the model requires that the document does not carry — no `ram:CalculatedAmount` in a VAT breakdown; the field holds a placeholder |
 | `Duplicate` | a second occurrence of an element the schema (or a CEN syntax rule) allows once; the first is read |
@@ -59,7 +60,7 @@ knows it, the value, the artefact rule it cites and, where known, a hint:
 | `Container` | a hybrid PDF's metadata disagrees with its payload without changing what it declares |
 | `Ambiguous` | the PDF's XMP profile and the payload's BT-24 disagree |
 | `Dropped` | writing: a term the target document has no place for |
-| `Prohibited` | writing: an element CEN's syntax rules fence out of the EN 16931 subset |
+| `Prohibited` | CEN's syntax rules fence it out of the EN 16931 subset: an element not written, an attribute not read |
 | `Derived` | writing: a value the syntax requires and the model lacked, derived |
 
 `Unmapped`, `Malformed` and `Missing` are not errors on their own, and none is silent.
@@ -84,7 +85,7 @@ reported once, by the schema.
 `Display` on an entry is the one text rendering:
 
 ```text
-malformed    …/ChargeIndicator/Indicator (BG-20) = "yes" — not an xs:boolean [hint: the value must be `true` or `false`]
+malformed    …/ChargeIndicator/Indicator (BG-20[0]) = "yes" — not an xs:boolean [hint: the value must be `true` or `false`]
 ```
 
 To validate as well and get a decision, read with
@@ -163,14 +164,19 @@ let proof: Validated<XRechnung> = Validated::new(invoice)?;
 let out = en16931_formats::write(&proof, Syntax::Ubl);
 
 out.xml;
-out.entries;          // e.g. a `Dropped` BT-9 on a credit note
+out.entries;          // what UBL could not carry: none for most invoices
 ```
 
 `write` takes a **proof** and stamps BT-24 from the profile that was proved, so
 an unvalidated invoice cannot be serialised, and a document cannot claim
 XRechnung 3.0 after being checked only against the core model. Every written
-document comes back with its entries: UBL's `<CreditNote>` has no `cbc:DueDate`
-and no `cac:ProjectReference`, and dropping them is reported, not silent.
+document comes back with its entries. A term that hangs on another one is
+`Dropped` without it: BT-111 without BT-6, whose currency marks it, or BT-85
+without BT-84 in CII.
+
+UBL's `<CreditNote>` has no `cbc:DueDate` and no `cac:ProjectReference`: BT-9 is
+`cac:PaymentMeans/cbc:PaymentDueDate` there, which needs BT-81 beside it, and
+BT-11 a `cac:AdditionalDocumentReference` of type code `50`.
 
 **A model nobody validated** — a document you did not author, on its way to
 another syntax — goes through `write_unchecked`:
