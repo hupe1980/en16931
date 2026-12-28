@@ -194,6 +194,7 @@ fn br_de_18_reads_past_a_number_sign_in_prose() {
         "$\nRef #a#\r#\n",
         "$\nRef #a#\r",
         "$\n#x\n",
+        "$\u{a0}\n$\n",
         "#SKONTO#TAGE=14#PROZENT=2.0#\n",
         "#skonto#TAGE=14#PROZENT=2.00#\n",
     ] {

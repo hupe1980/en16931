@@ -213,7 +213,7 @@ tracked:
     }
     echo "  every source file the build reads is tracked ✓"
 
-# ── Do the roadmap and the specifications agree? ───────────────────────────────
+# ── Are the workflow actions pinned? ──────────────────────────────────────────
 
 # A tag or branch can be moved to other code; a commit cannot. Every action a
 # workflow runs is named by commit, with its tag or branch as a comment
@@ -232,6 +232,8 @@ pins:
       exit 1
     fi
     echo "  every action is pinned by commit ✓"
+
+# ── Do the roadmap and the specifications agree? ──────────────────────────────
 
 # The roadmap and the specifications agree, and nothing published points into
 # them. Local only, like `tracked`: both are gitignored, so CI has neither.

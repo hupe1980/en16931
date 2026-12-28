@@ -14,10 +14,20 @@ Before 1.0, a minor release may break; every break is listed here.
 
 ## [Unreleased]
 
+## [0.16.1] — 2026-12-28
+
+`BR-DE-18` judges a Skonto in BT-20 as KoSIT does.
+
 ### Fixed
 
-- `BR-DE-18` accepts a valid Skonto line followed by prose such as `Ref #5`.
-  A lone number sign no longer triggers the newline check.
+- `BR-DE-18` accepts a valid Skonto line followed by prose such as `Ref #5`, and prose
+  that names a Skonto without starting a line with `#` (#45).
+- `BR-DE-18` rejects a Skonto line that ends in a non-breaking space or another blank XML
+  does not count as whitespace, also when a valid Skonto line follows (#45).
+
+### Documentation
+
+- The billing guide lists why `BR-DE-18` rejects a Skonto.
 
 ## [0.16.0] — 2026-12-25
 
