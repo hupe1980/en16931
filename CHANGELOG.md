@@ -14,6 +14,11 @@ Before 1.0, a minor release may break; every break is listed here.
 
 ## [Unreleased]
 
+### Fixed
+
+- `BR-DE-18` accepts a valid Skonto line followed by prose such as `Ref #5`.
+  A lone number sign no longer triggers the newline check.
+
 ## [0.16.0] — 2026-12-25
 
 Nothing is lost in silence, and nothing hostile is expensive: the readers and writers

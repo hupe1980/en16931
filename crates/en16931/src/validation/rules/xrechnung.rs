@@ -843,25 +843,39 @@ rule!(BR_DE_18, "BR-DE-18", Fatal, terms: [bt::PAYMENT_TERMS],
     let Some(terms) = inv.payment_terms.as_deref() else {
         return;
     };
-    // XRechnung's regex, parsed by hand.
-    let mut bad = terms
+    // KoSIT checks the trailing newline only if a line starts with '#'
+    // after trimming XML whitespace.
+    let mut lines = terms
         .lines()
-        .map(str::trim)
-        .any(|line| line.starts_with('#') && !is_skonto_line(line));
-
-    // KoSIT's second assertion: everything after the last `#…#` must begin
-    // with a newline.
-    if let Some(last_hash) = terms.rfind('#') {
-        let tail = &terms[last_hash + 1..];
-        if terms.contains("#SKONTO#") && !tail.trim_start_matches([' ', '\t', '\r']).starts_with('\n')
-        {
-            bad = true;
-        }
-    }
-    if bad {
+        .map(|l| l.trim_matches([' ', '\t', '\r']))
+        .filter(|l| l.starts_with('#'))
+        .peekable();
+    if lines.peek().is_some()
+        && !(lines.all(is_skonto_line) && newline_follows_last_block(terms))
+    {
         f.at(Path::term(bt::PAYMENT_TERMS));
     }
 });
+
+/// Whether what follows the last `#.+#` starts with a newline, blanks aside:
+/// KoSIT's `matches(tokenize(., '#.+#')[last()], '^\s*\n')`. The match is greedy
+/// and stays on one line, so a later line with a single `#` ("Ref #5") holds none.
+fn newline_follows_last_block(terms: &str) -> bool {
+    // The dot excludes both CR and LF. Check the suffix in the original
+    // field because the whitespace before LF may include CR.
+    let mut start = terms.len();
+    for line in terms.split_inclusive(['\r', '\n']).rev() {
+        start -= line.len();
+        if let (Some(first), Some(last)) = (line.find('#'), line.rfind('#'))
+            && last > first + 1
+        {
+            return terms[start + last + 1..]
+                .trim_start_matches([' ', '\t', '\r'])
+                .starts_with('\n');
+        }
+    }
+    false
+}
 
 /// XRechnung's `$XR-SKONTO-REGEX`, hand-parsed.
 ///
