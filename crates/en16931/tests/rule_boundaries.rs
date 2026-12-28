@@ -158,3 +158,45 @@ fn a_tax_that_cannot_be_checked_names_the_reason() {
         "{range:?}"
     );
 }
+
+/// A lone number sign in prose does not end a Skonto block (BT-20).
+#[test]
+fn br_de_18_reads_past_a_number_sign_in_prose() {
+    let fires = |terms: &str| {
+        let mut inv = en16931::examples::for_profile(&profiles::XRECHNUNG).expect("shipped");
+        inv.payment_terms = Some(terms.replace('$', "#SKONTO#TAGE=14#PROZENT=2.00#"));
+        profiles::XRECHNUNG.validate(&inv).has("BR-DE-18")
+    };
+    for lawful in [
+        "$\n",
+        "$ \r\n",
+        "$\nRef #5",
+        "$\nRef #a\r# x",
+        "$\nRef #a#\r\n",
+        "$\nRef #a#\r \t\n",
+        "$\nRef #5\n",
+        "$\nRef ##\n",
+        "$\nRef ## x",
+        "Ref #5\n$\n",
+        "$\n#SKONTO#TAGE=30#PROZENT=1.00#\n",
+        "Zahlung $\n",
+        "Zahlung $",
+        "Rechnung #5 zahlen",
+        "\u{a0}#5 zahlen",
+    ] {
+        assert!(!fires(lawful), "{lawful:?}");
+    }
+    for unlawful in [
+        "$",
+        "$ sofort",
+        "$\nabc #x# def\n",
+        "$\nRef #a# x",
+        "$\nRef #a#\r#\n",
+        "$\nRef #a#\r",
+        "$\n#x\n",
+        "#SKONTO#TAGE=14#PROZENT=2.0#\n",
+        "#skonto#TAGE=14#PROZENT=2.00#\n",
+    ] {
+        assert!(fires(unlawful), "{unlawful:?}");
+    }
+}
