@@ -97,9 +97,8 @@ Zahlbar innerhalb 30 Tagen ohne Abzug.
 ⏎
 ```
 
-`BR-DE-18` is fatal and asks for more than the pattern shows: the percentage has exactly
-two decimals (`PROZENT=3` is invalid), and a line break must follow the last `#…#`.
-`PaymentTerms` renders both correctly, with or without the `billing` feature:
+`PaymentTerms` renders the line and the line break after it, with or without the `billing`
+feature:
 
 ```rust
 use en16931::{EarlyPaymentDiscount, PaymentTerms, Percentage};
@@ -112,6 +111,18 @@ header.payment_terms = Some(terms.to_string());
 
 A zero-day period, a percentage outside 0–100 or with more than two decimals, and prose
 with a line starting with `#` are refused with an error naming BT-20.
+
+### Why does `BR-DE-18` reject my Skonto?
+
+`BR-DE-18` is fatal in XRechnung. The usual causes:
+
+- **No line break** follows the last `#…#` of BT-20.
+- **The percentage has not exactly two decimals**: `PROZENT=3` is invalid,
+  `PROZENT=3.00` valid. The same holds for `BASISBETRAG`.
+- **A line starts with `#` and is not a Skonto**, or has lower-case keywords or text after
+  the closing `#`.
+
+A lone `#` within a line of prose, as in `Ref #5`, is allowed.
 
 ## See also
 
